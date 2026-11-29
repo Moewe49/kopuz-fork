@@ -156,7 +156,11 @@ pub fn SidebarPlaylists(props: SidebarPlaylistsProps) -> Element {
         )
     };
     // Cover rows are one uniform height whether or not a playlist has art.
-    let row_pad = if covers { "px-2.5 py-1.5" } else { "px-2.5 py-2" };
+    let row_pad = if covers {
+        "px-2.5 py-1.5"
+    } else {
+        "px-2.5 py-2"
+    };
 
     rsx! {
         div { class: "mt-2 px-1",
