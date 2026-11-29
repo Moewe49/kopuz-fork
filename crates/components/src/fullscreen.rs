@@ -446,7 +446,9 @@ pub fn Fullscreen(
             )
         };
 
-        let new_key = format!("{title}|{track_path}");
+        // read (not peek): toggling word-sync must reload the lyrics on screen
+        let word_sync = config.read().prefer_word_synced_lyrics;
+        let new_key = format!("{title}|{track_path}|ws{word_sync}");
         if *last_key.peek() == new_key {
             return;
         }
@@ -469,7 +471,7 @@ pub fn Fullscreen(
             path: track_path,
         };
 
-        if let Some(cached) = hooks::lyrics::cached(&track) {
+        if let Some(cached) = hooks::lyrics::cached(&track, &settings) {
             lyrics.set(Some(hooks::lyrics::display_cached(cached)));
             return;
         }

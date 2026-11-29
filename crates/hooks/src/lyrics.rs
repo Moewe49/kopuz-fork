@@ -36,6 +36,7 @@ pub struct LyricsSettings {
     pub server_token: Option<String>,
     pub server_user_id: Option<String>,
     pub prefer_local: bool,
+    pub word_sync: bool,
 }
 
 impl LyricsSettings {
@@ -53,18 +54,20 @@ impl LyricsSettings {
             server_token,
             server_user_id,
             prefer_local: conf.prefer_local_lyrics,
+            word_sync: conf.prefer_word_synced_lyrics,
         }
     }
 }
 
 /// Answer already in the in-memory cache, if any.
-pub fn cached(track: &LyricsTrack) -> Option<Option<Lyrics>> {
+pub fn cached(track: &LyricsTrack, settings: &LyricsSettings) -> Option<Option<Lyrics>> {
     utils::lyrics::cached_lyrics(
         &track.artist,
         &track.title,
         &track.album,
         track.duration,
         &track.path,
+        settings.word_sync,
     )
 }
 
@@ -84,6 +87,7 @@ pub async fn load(
         server_token: settings.server_token.as_deref(),
         server_user_id: settings.server_user_id.as_deref(),
         prefer_local: settings.prefer_local,
+        word_sync: settings.word_sync,
     })
     .await
 }

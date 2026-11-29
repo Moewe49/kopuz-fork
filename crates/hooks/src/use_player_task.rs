@@ -474,7 +474,11 @@ pub fn use_player_task(ctrl: PlayerController) {
                     let next_track_key = next_track.path.to_string_lossy().to_string();
                     if last_lyrics_prefetch_track.as_ref() != Some(&next_track_key) {
                         last_lyrics_prefetch_track = Some(next_track_key);
-                        let settings = crate::lyrics::LyricsSettings::from_config(&config.read());
+                        // no word-sync lookups for a track that is not playing yet (mobile data, battery)
+                        let settings = crate::lyrics::LyricsSettings {
+                            word_sync: false,
+                            ..crate::lyrics::LyricsSettings::from_config(&config.read())
+                        };
                         let lyrics_track = crate::lyrics::LyricsTrack::from_track(&next_track);
 
                         // A failed prefetch is not cached, so the lyrics view retries.

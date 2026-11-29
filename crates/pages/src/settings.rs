@@ -1061,6 +1061,16 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                         }
                         // port/lyrics
                         SettingItem {
+                            title: i18n::t("prefer_word_synced_lyrics").to_string(),
+                            control: rsx! {
+                                ToggleSetting {
+                                    enabled: config.read().prefer_word_synced_lyrics,
+                                    on_change: move |val| config.write().prefer_word_synced_lyrics = val,
+                                }
+                            }
+                        }
+                        p { class: "text-xs text-white/50 -mt-2", "{i18n::t(\"prefer_word_synced_lyrics_description\")}" }
+                        SettingItem {
                             title: i18n::t("lyrics_offset").to_string(),
                             control: rsx! {
                                 div { class: "flex items-center gap-3 min-w-[220px]",

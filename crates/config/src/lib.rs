@@ -724,6 +724,9 @@ pub struct AppConfig {
     /// Extra per-track offsets in ms, keyed by `lyrics_track_key`.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub lyrics_track_offsets: HashMap<String, i32>,
+    /// Keep looking for word-timed lyrics (extra network requests) even when line-timed ones exist.
+    #[serde(default)]
+    pub prefer_word_synced_lyrics: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1037,6 +1040,7 @@ impl Default for AppConfig {
             // port/lyrics
             lyrics_offset_ms: 0,
             lyrics_track_offsets: HashMap::new(),
+            prefer_word_synced_lyrics: false,
         }
     }
 }

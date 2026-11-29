@@ -61,11 +61,24 @@ pub fn LyricsView(
                 let activeClass = "{active_class}";
                 let inactiveClass = "{inactive_class}";
 
-                window.__{layout}_updateLyrics = (nextIndex) => {{
+                // Word-timed lines hold one span per word with its start in data-cs.
+                let paintWords = (el, time) => {{
+                    for (const w of el.children) {{
+                        w.style.opacity = time >= +w.dataset.cs ? '' : '0.45';
+                    }}
+                }};
+                let clearWords = (el) => {{
+                    for (const w of el.children) {{
+                        w.style.opacity = '';
+                    }}
+                }};
+
+                window.__{layout}_updateLyrics = (nextIndex, time) => {{
                     let nextEl = document.getElementById(`{layout}-lyrics-${{nextIndex}}`)
                     if (currEl != nextEl) {{
                         if (currEl) {{
                             currEl.className = inactiveClass;
+                            clearWords(currEl);
                         }}
 
                         if (nextEl) {{
@@ -74,6 +87,9 @@ pub fn LyricsView(
                         }}
 
                         currEl = nextEl;
+                    }}
+                    if (nextEl) {{
+                        paintWords(nextEl, time);
                     }}
                 }}
             "#,
@@ -111,7 +127,7 @@ pub fn LyricsView(
                         }
                     {
                         let _ = eval(&format!(
-                            "window.__{layout}_updateLyrics({current_line_index})"
+                            "window.__{layout}_updateLyrics({current_line_index}, {current_time})"
                         ));
 
                         sleep_duration_ms = times
@@ -122,7 +138,7 @@ pub fn LyricsView(
                             .unwrap_or(50);
                     } else {
                         // we are before the first line, invalidate current line
-                        let _ = eval(&format!("window.__{layout}_updateLyrics(-1)"));
+                        let _ = eval(&format!("window.__{layout}_updateLyrics(-1, 0)"));
                         sleep_duration_ms = 50;
                     }
 
@@ -165,7 +181,17 @@ pub fn LyricsView(
                                                 current_song_progress.set(target as u64);
                                             }
                                         },
-                                        "{line.text}"
+                                        if line.chunks.is_empty() {
+                                            "{line.text}"
+                                        } else {
+                                            for (j, chunk) in line.chunks.iter().enumerate() {
+                                                span {
+                                                    key: "{j}",
+                                                    "data-cs": "{chunk.start_time}",
+                                                    "{chunk.text}"
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }

@@ -570,3 +570,5 @@ lyrics_offset_later = Lyrics later
 lyrics_offset_reset = Reset this track's offset
 lyrics_offset_reset_all = Reset
 lyrics_offset_clear_tracks = Clear per-track offsets ({ $count })
+prefer_word_synced_lyrics = Look for word-synced lyrics
+prefer_word_synced_lyrics_description = Keeps searching an online source (NetEase Cloud Music) for lyrics timed per word, even when line-timed lyrics were found. Uses more network requests and sends the title and artist to music.163.com. Ignored when "Prefer local lyrics" is on.

@@ -4,6 +4,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
+mod netease;
+
 #[derive(Debug, Deserialize)]
 struct LrcLibResponse {
     #[serde(rename = "syncedLyrics")]
@@ -12,16 +14,35 @@ struct LrcLibResponse {
     plain_lyrics: Option<String>,
 }
 
+/// One word or syllable of a word-timed line.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LyricChunk {
+    pub start_time: f64,
+    pub text: String,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct LyricLine {
     pub start_time: f64,
     pub text: String,
+    /// Empty for line-timed lyrics.
+    pub chunks: Vec<LyricChunk>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Lyrics {
     Synced(Vec<LyricLine>),
     Plain(String),
+}
+
+impl Lyrics {
+    /// True when at least one line carries per-word timing.
+    pub fn has_word_timing(&self) -> bool {
+        match self {
+            Lyrics::Synced(lines) => lines.iter().any(|l| !l.chunks.is_empty()),
+            Lyrics::Plain(_) => false,
+        }
+    }
 }
 
 /// Why a lyrics lookup did not reach a conclusion. A failure is never cached, so the next
@@ -102,6 +123,8 @@ pub struct LyricsRequest<'a> {
     pub server_token: Option<&'a str>,
     pub server_user_id: Option<&'a str>,
     pub prefer_local: bool,
+    /// Keep looking for word-timed lyrics even when line-timed ones were found.
+    pub word_sync: bool,
 }
 
 const LYRICS_CACHE_CAPACITY: usize = 256;
@@ -258,18 +281,14 @@ struct SubsonicPlainLyricsData {
 /// `Ok(None)` means every source answered and none has lyrics (cached). `Err` means no lyrics
 /// were found and at least one source could not be reached (not cached, so it is retried).
 pub async fn fetch_lyrics(req: &LyricsRequest<'_>) -> Result<Option<Lyrics>, LyricsFailure> {
-    let LyricsRequest {
-        artist,
-        title,
-        album,
-        duration,
-        track_path,
-        server_url,
-        server_token,
-        server_user_id,
-        prefer_local,
-    } = *req;
-    let cache_key = lyrics_cache_key(artist, title, album, duration, track_path);
+    let cache_key = lyrics_cache_key(
+        req.artist,
+        req.title,
+        req.album,
+        req.duration,
+        req.track_path,
+        req.word_sync,
+    );
     if let Some(cached) = cache_get(&cache_key) {
         return Ok(cached);
     }
@@ -301,19 +320,41 @@ pub async fn fetch_lyrics(req: &LyricsRequest<'_>) -> Result<Option<Lyrics>, Lyr
         }
     };
 
+    let (result, upgradable) = lookup_chain(req).await;
+    let result = if req.word_sync && upgradable {
+        upgrade_to_word_timing(req, result).await
+    } else {
+        result
+    };
+    settle_lookup(cache_key, result)
+}
+
+/// Runs the provider chain. The flag says whether a word-timed upgrade may replace the answer:
+/// not when the user's own local file or the "prefer local" setting decided it.
+async fn lookup_chain(req: &LyricsRequest<'_>) -> (Result<Option<Lyrics>, LyricsFailure>, bool) {
+    let LyricsRequest {
+        artist,
+        title,
+        album,
+        duration,
+        track_path,
+        server_url,
+        server_token,
+        server_user_id,
+        prefer_local,
+        ..
+    } = *req;
     let is_server = track_path.starts_with("jellyfin:")
         || track_path.starts_with("subsonic:")
         || track_path.starts_with("custom:");
 
     // 1. Local .lrc file (only for local tracks)
     if !is_server && let Some(lyrics) = fetch_local_lrc(track_path).await {
-        cache_put(cache_key, Some(lyrics.clone()));
-        return Ok(Some(lyrics));
+        return (Ok(Some(lyrics)), false);
     }
 
     if prefer_local && !is_server {
-        cache_put(cache_key, None);
-        return Ok(None);
+        return (Ok(None), false);
     }
 
     // 2. Server lyrics
@@ -347,10 +388,7 @@ pub async fn fetch_lyrics(req: &LyricsRequest<'_>) -> Result<Option<Lyrics>, Lyr
             None
         };
         match server_result {
-            Some(ProviderResult::Found(lyrics)) => {
-                cache_put(cache_key, Some(lyrics.clone()));
-                return Ok(Some(lyrics));
-            }
+            Some(ProviderResult::Found(lyrics)) => return (Ok(Some(lyrics)), true),
             Some(ProviderResult::Failed(f)) => first_failure = Some(f),
             Some(ProviderResult::NotFound) | None => {}
         }
@@ -358,7 +396,38 @@ pub async fn fetch_lyrics(req: &LyricsRequest<'_>) -> Result<Option<Lyrics>, Lyr
 
     // 3. lrclib fallback
     let lrclib = fetch_from_lrclib(artist, title, album, duration).await;
-    settle_lookup(cache_key, combine_with_lrclib(first_failure, lrclib))
+    (combine_with_lrclib(first_failure, lrclib), true)
+}
+
+/// "Look for word-synced lyrics": ask the word-timed provider even when line-timed lyrics were
+/// found. Word-timed lyrics replace the answer; a line-timed result only fills a gap.
+async fn upgrade_to_word_timing(
+    req: &LyricsRequest<'_>,
+    base: Result<Option<Lyrics>, LyricsFailure>,
+) -> Result<Option<Lyrics>, LyricsFailure> {
+    if matches!(&base, Ok(Some(l)) if l.has_word_timing()) {
+        return base;
+    }
+    let Some(candidate) =
+        netease::fetch_from_netease(req.artist, req.title, req.duration).await
+    else {
+        return base;
+    };
+    prefer_word_timed(base, candidate)
+}
+
+/// A word-timed candidate always wins; a line-timed one only fills a gap, and nothing ever
+/// replaces word-timed lyrics with line-timed ones.
+fn prefer_word_timed(
+    base: Result<Option<Lyrics>, LyricsFailure>,
+    candidate: Lyrics,
+) -> Result<Option<Lyrics>, LyricsFailure> {
+    let has_line_timing = matches!(&base, Ok(Some(Lyrics::Synced(_))));
+    if candidate.has_word_timing() || !has_line_timing {
+        Ok(Some(candidate))
+    } else {
+        base
+    }
 }
 
 /// A miss is only conclusive when no earlier provider failed.
@@ -410,8 +479,9 @@ pub fn cached_lyrics(
     album: &str,
     duration: u64,
     track_path: &str,
+    word_sync: bool,
 ) -> Option<Option<Lyrics>> {
-    let cache_key = lyrics_cache_key(artist, title, album, duration, track_path);
+    let cache_key = lyrics_cache_key(artist, title, album, duration, track_path, word_sync);
     lyrics_cache()
         .lock()
         .ok()
@@ -439,24 +509,32 @@ fn try_begin_lyrics_fetch(key: &str) -> bool {
     }
 }
 
-fn lyrics_cache_key(
+/// Cache key for a lookup. Word-sync lookups get their own namespace so turning the setting on
+/// asks the providers again, and turning it off finds the old answers intact.
+pub fn lyrics_cache_key(
     artist: &str,
     title: &str,
     album: &str,
     duration: u64,
     track_path: &str,
+    word_sync: bool,
 ) -> String {
-    if !track_path.trim().is_empty() {
-        return track_path.trim().to_string();
+    let base = if !track_path.trim().is_empty() {
+        track_path.trim().to_string()
+    } else {
+        format!(
+            "{}|{}|{}|{}",
+            artist.trim().to_lowercase(),
+            title.trim().to_lowercase(),
+            album.trim().to_lowercase(),
+            duration
+        )
+    };
+    if word_sync {
+        format!("ws:on|{base}")
+    } else {
+        base
     }
-
-    format!(
-        "{}|{}|{}|{}",
-        artist.trim().to_lowercase(),
-        title.trim().to_lowercase(),
-        album.trim().to_lowercase(),
-        duration
-    )
 }
 
 fn extract_server_id(path: &str, prefix: &str) -> Option<String> {
@@ -591,6 +669,7 @@ fn jellyfin_to_lyrics(data: JellyfinLyricsResponse) -> Option<Lyrics> {
             .filter(|l| !l.text.trim().is_empty())
             .filter_map(|l| {
                 l.start.map(|ticks| LyricLine {
+                    chunks: Vec::new(),
                     // Jellyfin uses 100-nanosecond ticks; divide by 10,000,000 to get seconds
                     start_time: ticks as f64 / 10_000_000.0,
                     text: l.text.clone(),
@@ -717,6 +796,7 @@ async fn subsonic_get_by_id(
             .filter(|l| !l.value.trim().is_empty())
             .filter_map(|l| {
                 l.start.map(|ms| LyricLine {
+                    chunks: Vec::new(),
                     start_time: ms as f64 / 1000.0,
                     text: l.value.clone(),
                 })
@@ -923,6 +1003,7 @@ fn parse_lrc(lrc_text: &str) -> Vec<LyricLine> {
                         if !text.is_empty() {
                             for t in &current_timestamps {
                                 lines.push(LyricLine {
+                    chunks: Vec::new(),
                                     start_time: *t,
                                     text: text.clone(),
                                 });
@@ -962,6 +1043,7 @@ fn parse_lrc(lrc_text: &str) -> Vec<LyricLine> {
 
         for t in current_timestamps {
             lines.push(LyricLine {
+                    chunks: Vec::new(),
                 start_time: t,
                 text: text.clone(),
             });
@@ -1085,6 +1167,63 @@ mod failure_tests {
         assert_eq!(
             combine_with_lrclib(None, ProviderResult::NotFound),
             Ok(None)
+        );
+    }
+}
+
+#[cfg(test)]
+mod word_sync_tests {
+    use super::*;
+
+    fn line(chunks: bool) -> Lyrics {
+        Lyrics::Synced(vec![LyricLine {
+            start_time: 1.0,
+            text: "a".into(),
+            chunks: if chunks {
+                vec![LyricChunk {
+                    start_time: 1.0,
+                    text: "a".into(),
+                }]
+            } else {
+                Vec::new()
+            },
+        }])
+    }
+
+    #[test]
+    fn cache_key_differs_with_word_sync() {
+        let off = lyrics_cache_key("a", "t", "", 0, "/x.flac", false);
+        let on = lyrics_cache_key("a", "t", "", 0, "/x.flac", true);
+        assert_ne!(off, on);
+        assert_eq!(off, "/x.flac");
+    }
+
+    #[test]
+    fn word_timed_replaces_line_timed_but_not_the_reverse() {
+        assert_eq!(
+            prefer_word_timed(Ok(Some(line(false))), line(true)),
+            Ok(Some(line(true)))
+        );
+        assert_eq!(
+            prefer_word_timed(Ok(Some(line(true))), line(false)),
+            Ok(Some(line(true)))
+        );
+        assert_eq!(
+            prefer_word_timed(Ok(Some(line(false))), line(false)),
+            Ok(Some(line(false)))
+        );
+    }
+
+    #[test]
+    fn line_timed_candidate_fills_a_gap() {
+        assert_eq!(prefer_word_timed(Ok(None), line(false)), Ok(Some(line(false))));
+        assert_eq!(
+            prefer_word_timed(Ok(Some(Lyrics::Plain("x".into()))), line(false)),
+            Ok(Some(line(false)))
+        );
+        assert_eq!(
+            prefer_word_timed(Err(LyricsFailure::Network), line(false)),
+            Ok(Some(line(false)))
         );
     }
 }
