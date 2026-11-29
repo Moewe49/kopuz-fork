@@ -75,6 +75,8 @@ let
             (s + /crates)
             (s + /data)
             (s + /locales)
+            # [patch.crates-io] rustls-platform-verifier shim (see root Cargo.toml)
+            (s + /vendor)
 
             (s + /Cargo.toml)
             (s + /Cargo.lock)
