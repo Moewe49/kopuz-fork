@@ -124,6 +124,15 @@ fn record_play(config: &mut AppConfig, track_id: &str, track: &reader::models::T
     entry.artist = track.artist.clone();
     entry.plays += 1;
     entry.last_played = now;
+    // Timestamped log for the listening-stats view. One short line append.
+    // `config` here is the AppConfig parameter, so the crate needs a leading `::`.
+    ::config::plays::record(&::config::plays::event_now(
+        track_id,
+        &track.title,
+        &track.artist,
+        &track.album,
+        track.duration,
+    ));
 }
 
 pub fn use_player_task(ctrl: PlayerController) {
@@ -474,35 +483,16 @@ pub fn use_player_task(ctrl: PlayerController) {
                     let next_track_key = next_track.path.to_string_lossy().to_string();
                     if last_lyrics_prefetch_track.as_ref() != Some(&next_track_key) {
                         last_lyrics_prefetch_track = Some(next_track_key);
-                        let (server_url, server_token, server_user_id, prefer_local) = {
-                            let conf = config.read();
-                            let prefer_local = conf.prefer_local_lyrics;
-                            if let Some(server) = &conf.server {
-                                (
-                                    Some(server.url.clone()),
-                                    server.access_token.clone(),
-                                    server.user_id.clone(),
-                                    prefer_local,
-                                )
-                            } else {
-                                (None, None, None, prefer_local)
-                            }
+                        // no word-sync lookups for a track that is not playing yet (mobile data, battery)
+                        let settings = crate::lyrics::LyricsSettings {
+                            word_sync: false,
+                            ..crate::lyrics::LyricsSettings::from_config(&config.read())
                         };
+                        let lyrics_track = crate::lyrics::LyricsTrack::from_track(&next_track);
 
+                        // A failed prefetch is not cached, so the lyrics view retries.
                         spawn(async move {
-                            let next_track_path = next_track.path.to_string_lossy().into_owned();
-                            let _ = utils::lyrics::fetch_lyrics(
-                                &next_track.artist,
-                                &next_track.title,
-                                &next_track.album,
-                                next_track.duration,
-                                &next_track_path,
-                                server_url.as_deref(),
-                                server_token.as_deref(),
-                                server_user_id.as_deref(),
-                                prefer_local,
-                            )
-                            .await;
+                            let _ = crate::lyrics::load(&lyrics_track, &settings).await;
                         });
                     }
                 }
@@ -769,8 +759,7 @@ pub fn use_player_task(ctrl: PlayerController) {
                             let seeked = duration != u64::MAX
                                 && last_presence_send.peek().is_some_and(|t| {
                                     let since = t.elapsed().as_secs();
-                                    let predicted =
-                                        last_sent_progress.peek().saturating_add(since);
+                                    let predicted = last_sent_progress.peek().saturating_add(since);
                                     since >= SEEK_RESEND_COOLDOWN
                                         && pos.as_secs().abs_diff(predicted) > SEEK_JUMP_SECS
                                 });
@@ -825,7 +814,18 @@ pub fn use_player_task(ctrl: PlayerController) {
                     #[cfg(not(target_os = "android"))]
                     {
                         let remaining_secs = duration.saturating_sub(pos_secs);
-                        let should_crossfade = duration > 0
+                        // Crossfading would bleed the next track in before the
+                        // end-of-track sleep timer pauses it.
+                        let sleep_eot =
+                            try_consume_context::<crate::sleep_timer::SleepTimerState>()
+                                .is_some_and(|s| {
+                                    matches!(
+                                        *s.0.peek(),
+                                        Some(crate::sleep_timer::SleepAfter::EndOfTrack { .. })
+                                    )
+                                });
+                        let should_crossfade = !sleep_eot
+                            && duration > 0
                             && pos_secs < duration
                             && ctrl.should_crossfade()
                             && ctrl.has_next_track()
@@ -925,7 +925,25 @@ pub fn use_player_task(ctrl: PlayerController) {
                                         record_play(&mut config_write, &track_id, &track);
                                     }
                                 }
-                                ctrl.play_next();
+                                // End-of-track sleep: stop here instead of advancing
+                                // (also covers loop-one and the last track), and
+                                // disarm so it can't pause a later, unrelated track.
+                                let eot_timer = try_consume_context::<
+                                    crate::sleep_timer::SleepTimerState,
+                                >()
+                                .filter(|s| {
+                                    matches!(
+                                        *s.0.peek(),
+                                        Some(crate::sleep_timer::SleepAfter::EndOfTrack { .. })
+                                    )
+                                });
+                                if let Some(mut s) = eot_timer {
+                                    s.0.set(None);
+                                    ctrl.skip_in_progress.set(false);
+                                    ctrl.pause();
+                                } else {
+                                    ctrl.play_next();
+                                }
                                 nudge_event_loop();
                             }
                         }

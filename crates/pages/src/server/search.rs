@@ -103,7 +103,7 @@ pub fn JellyfinSearch(
                             let path_clone = path.clone();
                             let pid = playlist_id.clone();
                             spawn(async move {
-                                let mut tally = crate::server::album::PlaylistAddTally::default();
+                                let mut tally = components::playlist_add::PlaylistAddTally::for_server(&playlist_store.peek(), &pid);
                                 let conf = config.peek();
                                 if let Some(server) = &conf.server {
                                     let Some(token) = server.access_token.as_ref() else { return; };
@@ -123,7 +123,7 @@ pub fn JellyfinSearch(
                                                     &conf.device_id,
                                                     Some(user_id),
                                                 );
-                                                tally.record(remote.add_to_playlist(&pid, item_id).await);
+                                                tally.add(item_id, remote.add_to_playlist(&pid, item_id)).await;
                                             }
                                             MusicService::Subsonic | MusicService::Custom => {
                                                 let Some(user_id) = server.user_id.as_ref() else { return; };
@@ -132,18 +132,19 @@ pub fn JellyfinSearch(
                                                     user_id,
                                                     token,
                                                 );
-                                                tally.record(remote.add_to_playlist(&pid, item_id).await);
+                                                tally.add(item_id, remote.add_to_playlist(&pid, item_id)).await;
                                             }
                                             MusicService::YtMusic => {
                                                 let yt = server::ytmusic::YouTubeMusicClient::with_cookies(
                                                     token.clone(),
                                                 );
-                                                tally.record(yt.add_to_playlist(&pid, item_id).await);
+                                                tally.add(item_id, yt.add_to_playlist(&pid, item_id)).await;
                                             }
                                         }
                                     }
                                 }
                                 tally.report();
+                                tally.sync_store(playlist_store);
                             });
                         }
                         show_playlist_modal.set(false);

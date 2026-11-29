@@ -181,8 +181,8 @@ pub fn LocalAlbum(
                                                 }
                                             }
                                         }
-                                        h3 { class: "text-white font-medium truncate", "{album.title}" }
-                                        p { class: "text-sm text-stone-400 truncate", "{album.artist}" }
+                                        h3 { class: "text-white font-medium truncate", title: "{album.title}", "{album.title}" }
+                                        p { class: "text-sm text-stone-400 truncate", title: "{album.artist}", "{album.artist}" }
                                     }
 
                                     div {
@@ -256,6 +256,9 @@ mod tests {
             duration: 0,
             khz: 0,
             bitrate: 0,
+            bit_depth: 0,
+            replay_gain: Default::default(),
+            format: String::new(),
             track_number: None,
             disc_number: None,
             musicbrainz_release_id: None,

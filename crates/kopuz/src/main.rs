@@ -1867,6 +1867,7 @@ fn App() -> Element {
         std::path::PathBuf::from("./config")
     });
     let lib_path = use_memo(move || config_dir().join("library.json"));
+    config::plays::set_log_path(config_dir().join("plays.jsonl"));
     let config_path = use_memo(move || config_dir().join("config.json"));
     let mut config = use_signal(config::AppConfig::default);
     // Start the PoToken minter whenever a YouTube Music server is active — not
@@ -2850,6 +2851,9 @@ fn App() -> Element {
                     player.write().set_volume(loaded.volume);
                     player.write().set_channel_mode(loaded.channel_mode);
                     player.write().set_equalizer(loaded.equalizer.clone());
+                    player.write().set_replay_gain(loaded.replay_gain);
+                    #[cfg(target_os = "android")]
+                    hooks::android_exo::set_replay_gain(loaded.replay_gain);
                     i18n::set_locale(&loaded.language);
                 }
                 if let Ok(Ok(loaded)) = pl_res {
@@ -2907,6 +2911,9 @@ fn App() -> Element {
             player
                 .write()
                 .set_equalizer(config.read().equalizer.clone());
+            player.write().set_replay_gain(config.read().replay_gain);
+            #[cfg(target_os = "android")]
+            hooks::android_exo::set_replay_gain(config.read().replay_gain);
             i18n::set_locale(&loaded_language);
 
             if let Some((
@@ -3180,6 +3187,9 @@ fn App() -> Element {
 
     provide_context(ctrl);
     provide_context(config);
+    // The sidebar playlist list reads these.
+    provide_context(playlist_store);
+    provide_context(library);
     let discover_now_playing = use_signal(|| None::<String>);
     provide_context(pages::server::discover::DiscoverNowPlaying(
         discover_now_playing,
@@ -3193,10 +3203,9 @@ fn App() -> Element {
     ));
     provide_context(download_queue);
     provide_context(download_progress);
-    let sleep_timer_deadline = use_signal(|| None::<u64>);
-    provide_context(components::sleep_timer::SleepTimerState(
-        sleep_timer_deadline,
-    ));
+    let sleep_timer_state = use_signal(|| None::<hooks::sleep_timer::SleepAfter>);
+    provide_context(hooks::sleep_timer::SleepTimerState(sleep_timer_state));
+    hooks::sleep_timer::use_sleep_timer_driver(ctrl);
     let add_to_playlist_pending = use_signal(|| None::<reader::models::Track>);
     provide_context(components::add_to_playlist::AddToPlaylistState(
         add_to_playlist_pending,
@@ -3553,7 +3562,12 @@ fn App() -> Element {
                             discover_selected_playlist_id.set(None);
                         }
                         current_route.set(route);
-                    }
+                    },
+                    on_select_playlist: move |id: String| {
+                        discover_selected_playlist_id.set(None);
+                        selected_playlist_id.set(Some(id));
+                        current_route.set(Route::Playlists);
+                    },
                 }
                 div {
                     id: "main-scroll-area",
@@ -3586,6 +3600,7 @@ fn App() -> Element {
                                 Route::Album => !selected_album_id.read().is_empty(),
                                 Route::Artist => !selected_artist_name.read().is_empty(),
                                 Route::Playlists => selected_playlist_id.read().is_some(),
+                                Route::MixDetail => true,
                                 _ => false,
                             };
                             let page_title = match *current_route.read() {
@@ -3605,13 +3620,15 @@ fn App() -> Element {
                                         button {
                                             class: "w-10 h-10 flex items-center justify-center rounded-xl bg-white/5 text-white active:scale-95 transition-all border border-white/10",
                                             onclick: move |_| {
-                                                match *current_route.peek() {
+                                                let route = *current_route.peek();
+                                                match route {
                                                     Route::Album => selected_album_id.set(String::new()),
                                                     Route::Artist => {
                                                         selected_artist_name.set(String::new());
                                                         selected_artist_channel_id.set(None);
                                                     }
                                                     Route::Playlists => selected_playlist_id.set(None),
+                                                    Route::MixDetail => current_route.set(Route::Home),
                                                     _ => {}
                                                 }
                                             },

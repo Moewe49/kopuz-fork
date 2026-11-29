@@ -936,7 +936,13 @@ pub extern "system" fn Java_com_temidaradev_kopuz_PotMinter_nativeOnPot(
 #[derive(Debug, Clone)]
 pub enum ExoEvent {
     /// ExoPlayer auto-advanced / skipped to a new item.
-    Transition { media_id: String, index: i32 },
+    /// `reason` is Media3's `MEDIA_ITEM_TRANSITION_REASON_*`
+    /// (0 repeat, 1 auto, 2 seek, 3 playlist changed).
+    Transition {
+        media_id: String,
+        index: i32,
+        reason: i32,
+    },
     /// Play/pause state changed or the ~500ms position tick. `duration_ms` is
     /// ExoPlayer's authoritative media duration (0 while still unknown) —
     /// track metadata often has none (e.g. YT search results).
@@ -1079,6 +1085,19 @@ pub fn exo_set_volume(volume: f32) {
     });
 }
 
+/// Make ExoPlayer pause at the end of each media item (end-of-track sleep timer).
+pub fn exo_set_pause_at_end(enabled: bool) {
+    call_playback_service(|env, class| {
+        env.call_static_method(
+            class,
+            "cmdSetPauseAtEnd",
+            "(Z)V",
+            &[JValue::Bool(enabled as u8)],
+        )?
+        .v()
+    });
+}
+
 pub fn exo_stop() {
     call_playback_service(|env, class| {
         let activity = activity_obj();
@@ -1112,12 +1131,17 @@ pub extern "system" fn Java_com_temidaradev_kopuz_PlaybackService_nativeOnTransi
     _class: JClass,
     media_id: JString,
     index: jni::sys::jint,
+    reason: jni::sys::jint,
 ) {
     let media_id: String = env
         .get_string(&media_id)
         .map(|s| s.into())
         .unwrap_or_default();
-    push_exo_event(ExoEvent::Transition { media_id, index });
+    push_exo_event(ExoEvent::Transition {
+        media_id,
+        index,
+        reason,
+    });
 }
 
 #[unsafe(no_mangle)]

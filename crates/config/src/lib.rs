@@ -1,4 +1,8 @@
 pub mod atomic;
+pub mod replay_gain;
+
+pub use replay_gain::{ReplayGainInfo, ReplayGainMode, ReplayGainSettings, album_context};
+pub mod plays;
 
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
@@ -716,6 +720,39 @@ pub struct AppConfig {
     /// Set once the first-run welcome has been shown, so it never reappears.
     #[serde(default)]
     pub onboarded: bool,
+    // port/audio
+    /// Show a "Quality" (bit depth / sample rate) column in track lists.
+    /// Desktop only; never rendered on Android.
+    #[serde(default)]
+    pub show_quality_column: bool,
+    /// Show format / bit depth / sample rate (bitrate for lossy) in the
+    /// player bar and Now Playing.
+    #[serde(default)]
+    pub show_audio_quality: bool,
+    /// ReplayGain / volume normalization. Applied separately from the user volume.
+    #[serde(default)]
+    pub replay_gain: ReplayGainSettings,
+    // port/sidebar
+    /// Optional playlist list under the sidebar navigation.
+    #[serde(default)]
+    pub show_sidebar_playlists: bool,
+    /// Show cover art in that list; playlists without art keep the icon.
+    #[serde(default)]
+    pub sidebar_playlist_covers: bool,
+
+    // port/lyrics
+    /// Global lyrics timing offset in ms. Positive shows lyrics later, negative earlier.
+    #[serde(default)]
+    pub lyrics_offset_ms: i32,
+    /// Extra per-track offsets in ms, keyed by `lyrics_track_key`.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub lyrics_track_offsets: HashMap<String, i32>,
+    /// Keep looking for word-timed lyrics (extra network requests) even when line-timed ones exist.
+    #[serde(default)]
+    pub prefer_word_synced_lyrics: bool,
+    /// Show a Latin reading under lyric lines written in other scripts.
+    #[serde(default)]
+    pub romanize_lyrics: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1026,6 +1063,18 @@ impl Default for AppConfig {
             radio_registries: default_radio_registries(),
             prefer_local_lyrics: false,
             onboarded: false,
+            // port/audio
+            show_quality_column: false,
+            show_audio_quality: false,
+            replay_gain: ReplayGainSettings::default(),
+            // port/sidebar
+            show_sidebar_playlists: false,
+            sidebar_playlist_covers: false,
+            // port/lyrics
+            lyrics_offset_ms: 0,
+            lyrics_track_offsets: HashMap::new(),
+            prefer_word_synced_lyrics: false,
+            romanize_lyrics: false,
         }
     }
 }
@@ -1202,6 +1251,7 @@ impl AppConfig {
                     config.migrate_sidebar_order();
                     config.migrate_registry_paths();
                     config.migrate_servers();
+                    config.sanitize_lyrics_offsets();
                     config
                 }
                 Err(e) => {
@@ -1240,6 +1290,113 @@ impl AppConfig {
             return Err(e);
         }
         Ok(())
+    }
+}
+
+/// Largest lyrics timing offset (global or per track) in either direction, in ms.
+pub const LYRICS_OFFSET_LIMIT_MS: i32 = 5000;
+/// Cap on stored per-track offsets so a hand-edited config cannot grow without bound.
+const LYRICS_TRACK_OFFSET_CAP: usize = 2000;
+
+/// Key for per-track lyrics offsets: the track path without a trailing `:urlhex_...` part,
+/// which changes between plays of the same stream.
+pub fn lyrics_track_key(path: &str) -> String {
+    match path.find(":urlhex_") {
+        Some(pos) => path[..pos].to_string(),
+        None => path.to_string(),
+    }
+}
+
+impl AppConfig {
+    /// Total lyrics offset for a track in ms: global plus per-track, clamped.
+    pub fn lyrics_offset_for(&self, track_key: &str) -> i32 {
+        let track = self
+            .lyrics_track_offsets
+            .get(track_key)
+            .copied()
+            .unwrap_or(0);
+        self.lyrics_offset_ms
+            .saturating_add(track)
+            .clamp(-LYRICS_OFFSET_LIMIT_MS, LYRICS_OFFSET_LIMIT_MS)
+    }
+
+    /// Sets the per-track part of the offset (clamped); 0 removes the entry.
+    pub fn set_track_lyrics_offset(&mut self, track_key: &str, ms: i32) {
+        let ms = ms.clamp(-LYRICS_OFFSET_LIMIT_MS, LYRICS_OFFSET_LIMIT_MS);
+        if ms == 0 {
+            self.lyrics_track_offsets.remove(track_key);
+        } else if self.lyrics_track_offsets.contains_key(track_key)
+            || self.lyrics_track_offsets.len() < LYRICS_TRACK_OFFSET_CAP
+        {
+            self.lyrics_track_offsets.insert(track_key.to_string(), ms);
+        }
+    }
+
+    /// config.json is user-editable: clamp offsets, drop zero entries, bound the map size.
+    fn sanitize_lyrics_offsets(&mut self) {
+        self.lyrics_offset_ms = self
+            .lyrics_offset_ms
+            .clamp(-LYRICS_OFFSET_LIMIT_MS, LYRICS_OFFSET_LIMIT_MS);
+        self.lyrics_track_offsets.retain(|_, ms| *ms != 0);
+        for ms in self.lyrics_track_offsets.values_mut() {
+            *ms = (*ms).clamp(-LYRICS_OFFSET_LIMIT_MS, LYRICS_OFFSET_LIMIT_MS);
+        }
+        while self.lyrics_track_offsets.len() > LYRICS_TRACK_OFFSET_CAP {
+            let Some(key) = self.lyrics_track_offsets.keys().next().cloned() else {
+                break;
+            };
+            self.lyrics_track_offsets.remove(&key);
+        }
+    }
+}
+
+#[cfg(test)]
+mod lyrics_offset_tests {
+    use super::*;
+
+    #[test]
+    fn offset_sums_global_and_track_and_clamps() {
+        let mut c = AppConfig::default();
+        c.lyrics_offset_ms = 300;
+        c.set_track_lyrics_offset("a", -100);
+        assert_eq!(c.lyrics_offset_for("a"), 200);
+        assert_eq!(c.lyrics_offset_for("other"), 300);
+        c.lyrics_offset_ms = LYRICS_OFFSET_LIMIT_MS;
+        c.set_track_lyrics_offset("a", LYRICS_OFFSET_LIMIT_MS);
+        assert_eq!(c.lyrics_offset_for("a"), LYRICS_OFFSET_LIMIT_MS);
+    }
+
+    #[test]
+    fn zero_removes_entry_and_setter_clamps() {
+        let mut c = AppConfig::default();
+        c.set_track_lyrics_offset("a", 99_999);
+        assert_eq!(c.lyrics_track_offsets["a"], LYRICS_OFFSET_LIMIT_MS);
+        c.set_track_lyrics_offset("a", 0);
+        assert!(c.lyrics_track_offsets.is_empty());
+    }
+
+    #[test]
+    fn sanitize_clamps_drops_zero_and_caps() {
+        let mut c = AppConfig::default();
+        c.lyrics_offset_ms = i32::MAX;
+        c.lyrics_track_offsets.insert("zero".into(), 0);
+        c.lyrics_track_offsets.insert("big".into(), -3_000_000);
+        for i in 0..(LYRICS_TRACK_OFFSET_CAP + 50) {
+            c.lyrics_track_offsets.insert(format!("k{i}"), 10);
+        }
+        c.sanitize_lyrics_offsets();
+        assert_eq!(c.lyrics_offset_ms, LYRICS_OFFSET_LIMIT_MS);
+        assert!(!c.lyrics_track_offsets.contains_key("zero"));
+        assert!(c.lyrics_track_offsets.len() <= LYRICS_TRACK_OFFSET_CAP);
+        if let Some(v) = c.lyrics_track_offsets.get("big") {
+            assert_eq!(*v, -LYRICS_OFFSET_LIMIT_MS);
+        }
+    }
+
+    #[test]
+    fn track_key_strips_urlhex_suffix() {
+        assert_eq!(lyrics_track_key("ytmusic:abc:urlhex_00ff"), "ytmusic:abc");
+        assert_eq!(lyrics_track_key("/music/a.flac"), "/music/a.flac");
     }
 }
 

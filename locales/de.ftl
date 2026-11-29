@@ -550,5 +550,68 @@ delete_album_confirm = „{ $name }“ und die Dateien endgültig von der Festpl
 delete_album_failed = { $count } Datei(en) konnten nicht gelöscht werden; sie bleiben in deiner Bibliothek.
 delete_saved_server = Gespeicherten Server löschen
 delete_saved_server_confirm = „{ $name }“ aus den gespeicherten Servern entfernen?
-playlist_tracks_added = { $count } Titel zur Playlist hinzugefügt
+playlist_tracks_added = { $count } Titel zu { $playlist } hinzugefügt
 playlist_add_failed = Hinzufügen zur Playlist fehlgeschlagen: { $error }
+
+# --- port/audio ---
+show_quality_column = Qualitätsspalte anzeigen
+library_column_quality = Qualität
+bit_depth = Bittiefe
+audio_format = Format
+show_audio_quality = Audioqualität anzeigen
+replay_gain = Lautstärkenormalisierung
+replay_gain_mode_off = Aus
+replay_gain_mode_track = Titel
+replay_gain_mode_album = Album
+replay_gain_mode_auto = Automatisch
+replay_gain_prevent_clipping = Übersteuern verhindern
+replay_gain_preamp = Vorverstärkung
+replay_gain_fallback = Standardverstärkung
+# --- port/player ---
+sleep_timer_end_of_track = Ende des Titels
+sleep_timer_left = Stoppt in { $minutes } Min.
+listening_week = 7 Tage
+listening_month = 30 Tage
+listening_year = Jahr
+listening_all_time = Insgesamt
+listening_plays = { $count } Wiedergaben
+listening_hours = { $hours } Stunden
+listening_top_artists = Top-Künstler
+listening_top_albums = Top-Alben
+listening_top_tracks = Top-Titel
+listening_stats_empty = Noch keine Wiedergaben aufgezeichnet. Die Statistik füllt sich ab dem nächsten Hören und bleibt auf diesem Gerät.
+listening_tab_stats = Statistik
+listening_tab_most_played = Meistgespielt
+# --- port/sidebar ---
+playlist_track_added = { $count } Titel zu { $playlist } hinzugefügt
+playlist_track_already_holds = { $playlist } enthält diesen Titel bereits
+playlist_already_holds = { $playlist } enthält alle diese Titel bereits
+playlist_tracks_skipped = ({ $count } bereits in der Playlist)
+show_sidebar_playlists = Playlists in der Seitenleiste anzeigen
+sidebar_playlist_covers = Playlist-Cover in der Seitenleiste anzeigen
+# --- port/mixes ---
+refresh_mixes = Mixe aktualisieren
+mixes_loading = Deine Mixe werden erstellt…
+mixes_empty_hint = Markiere oder höre ein paar Songs, um Mixe für dich zu bekommen.
+mixes_failed = Deine Mixe konnten gerade nicht erstellt werden. Prüfe deine Verbindung und versuche es erneut.
+# --- port/lyrics ---
+lyrics_failed = Liedtext konnte nicht geladen werden: { $reason }
+lyrics_failed_offline = keine Verbindung zur Liedtext-Quelle
+lyrics_failed_timeout = die Liedtext-Quelle hat zu lange nicht geantwortet
+lyrics_failed_auth = der Musikserver hat die Anfrage abgelehnt (erneut anmelden?)
+lyrics_failed_http = die Liedtext-Quelle meldete einen Fehler ({ $status })
+lyrics_failed_parse = die Liedtext-Quelle hat unlesbare Daten geliefert
+lyrics_offset = Liedtext-Versatz
+lyrics_offset_description = Positive Werte zeigen den Liedtext später, negative früher. Gilt für alle Titel; mit den Tasten - / + in der Liedtextansicht lässt sich ein einzelner Titel anpassen.
+lyrics_offset_earlier = Liedtext früher
+lyrics_offset_later = Liedtext später
+lyrics_offset_reset = Versatz dieses Titels zurücksetzen
+lyrics_offset_reset_all = Zurücksetzen
+lyrics_offset_clear_tracks = Versatz einzelner Titel löschen ({ $count })
+prefer_word_synced_lyrics = Nach wortsynchronen Liedtexten suchen
+prefer_word_synced_lyrics_description = Sucht weiter in einer Online-Quelle (NetEase Cloud Music) nach Liedtexten mit Zeitmarken pro Wort, auch wenn zeilensynchrone gefunden wurden. Benötigt mehr Netzwerkanfragen und sendet Titel und Interpret an music.163.com. Wird ignoriert, wenn „Lokale Liedtexte bevorzugen“ aktiv ist.
+romanize_lyrics = Liedtexte romanisieren
+romanize_lyrics_description = Zeigt unter Zeilen in Koreanisch, japanischer Kana, Chinesisch und anderen Schriften eine Lesung in lateinischer Schrift. Japanische Kanji werden nicht gelesen.
+# --- port/libui ---
+library_read_failed = { $entity } konnten nicht geladen werden
+retry = Erneut versuchen

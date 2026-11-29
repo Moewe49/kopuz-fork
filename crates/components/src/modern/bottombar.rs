@@ -5,7 +5,7 @@ use hooks::use_player_controller::{LoopMode, PlayerController};
 use player::player::Player;
 use reader::{FavoritesStore, Library};
 
-use crate::shared::{fmt_time, get_favorite, toggle_favorite};
+use crate::shared::{bar_quality_text, fmt_time, get_favorite, toggle_favorite};
 
 #[component]
 pub fn BottombarModern(
@@ -62,6 +62,7 @@ pub fn BottombarModern(
         };
         let cover = current_song_cover_url.read().clone();
         let snapshot = ctrl.current_track_snapshot.read().clone();
+        let quality_text = bar_quality_text(&config.read(), snapshot.as_ref());
         let fav = get_favorite(snapshot.as_ref(), &favorites_store);
         return rsx! {
             div {
@@ -80,6 +81,9 @@ pub fn BottombarModern(
                 div { class: "flex-1 min-w-0 flex flex-col justify-center gap-0.5",
                     span { class: "text-[13px] font-semibold text-white/90 truncate leading-tight", "{current_song_title}" }
                     span { class: "text-[11px] text-slate-400 truncate leading-tight", "{current_song_artist}" }
+                    if !quality_text.is_empty() {
+                        span { class: "text-[10px] text-white/40 truncate leading-tight", "{quality_text}" }
+                    }
                 }
                 div { class: "flex items-center gap-0.5 pr-1",
                     button {
@@ -103,6 +107,7 @@ pub fn BottombarModern(
     }
 
     let current_track_snapshot = ctrl.current_track_snapshot.read().clone();
+    let quality_text = bar_quality_text(&config.read(), current_track_snapshot.as_ref());
     let is_favorite = get_favorite(current_track_snapshot.as_ref(), &favorites_store);
     let heart_class = if is_favorite {
         "text-red-400 hover:text-red-300 transition-colors"
@@ -219,6 +224,12 @@ pub fn BottombarModern(
                             nav_ctrl.navigate_to_artist(artist);
                         },
                         "{current_song_artist}"
+                    }
+                    if !quality_text.is_empty() {
+                        span {
+                            class: "hidden min-[1100px]:inline text-[10px] text-white/40 whitespace-nowrap shrink-0",
+                            "{quality_text}"
+                        }
                     }
                 }
                 div {

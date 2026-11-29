@@ -1,3 +1,4 @@
+use config::{ReplayGainInfo, ReplayGainSettings};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
@@ -7,6 +8,10 @@ pub struct NowPlayingMeta {
     pub album: String,
     pub duration: Duration,
     pub artwork: Option<String>,
+    /// Gain values known for this track (tags / server); empty when unknown.
+    pub replay_gain: ReplayGainInfo,
+    /// True when the track plays as part of its album (drives ReplayGain "auto").
+    pub album_context: bool,
 }
 
 /// Read the channel count out of an OpusHead block (RFC 7845 §5.1).
@@ -91,7 +96,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 #[cfg(not(target_arch = "wasm32"))]
 use rb::{RB, RbConsumer, RbInspector, RbProducer, SpscRb};
 #[cfg(not(target_arch = "wasm32"))]
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Arc, Mutex};
 #[cfg(target_arch = "wasm32")]
@@ -174,6 +179,9 @@ pub struct Player {
     position_thread_stop: Arc<AtomicBool>,
     equalizer: Arc<Mutex<Equalizer>>,
     channel_mode: Arc<Mutex<ChannelMode>>,
+    replay_gain_settings: ReplayGainSettings,
+    /// Linear ReplayGain factor of the session the decoder thread currently feeds.
+    current_gain: Option<Arc<AtomicU32>>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -513,7 +521,20 @@ impl Player {
             position_thread_stop: Arc::default(),
             equalizer,
             channel_mode,
+            replay_gain_settings: ReplayGainSettings::default(),
+            current_gain: None,
         }
+    }
+
+    /// Fresh gain cell for a new decoder session, remembered so settings changes
+    /// can retarget the live session.
+    fn new_gain_session(&mut self, meta: &NowPlayingMeta) -> Arc<AtomicU32> {
+        let gain = self
+            .replay_gain_settings
+            .linear_gain(meta.replay_gain, meta.album_context);
+        let cell = Arc::new(AtomicU32::new(gain.to_bits()));
+        self.current_gain = Some(cell.clone());
+        cell
     }
 
     /// Register a callback that fires whenever a track finishes playing naturally
@@ -575,6 +596,7 @@ impl Player {
         let decoder_channels = channels;
         let decoder_sample_rate = device_sample_rate;
         let finish_cb = self.finish_callback.clone();
+        let gain = self.new_gain_session(&meta);
 
         if let Ok(mut eq) = self.equalizer.lock() {
             eq.update_output_format(device_sample_rate, channels);
@@ -589,6 +611,7 @@ impl Player {
                 decoder_channels,
                 decoder_sample_rate,
                 finish_cb,
+                gain,
             );
         });
         self.decoder_handle = Some(handle);
@@ -674,6 +697,7 @@ impl Player {
         self.start_position_thread();
 
         let finish_cb = self.finish_callback.clone();
+        let gain = self.new_gain_session(&meta);
         if let Ok(mut eq) = self.equalizer.lock() {
             eq.update_output_format(device_sample_rate, channels);
         }
@@ -687,6 +711,7 @@ impl Player {
                 channels,
                 device_sample_rate,
                 finish_cb,
+                gain,
             );
         });
         self.decoder_handle = Some(handle);
@@ -805,6 +830,7 @@ impl Player {
         target_channels: usize,
         target_sample_rate: u32,
         finish_cb: Option<Arc<dyn Fn() + Send + Sync + 'static>>,
+        replay_gain: Arc<AtomicU32>,
     ) {
         let mss = MediaSourceStream::new(source, Default::default());
 
@@ -976,11 +1002,18 @@ impl Player {
                 }
             };
 
-            let samples = Self::audio_buf_to_f32_interleaved(
+            let mut samples = Self::audio_buf_to_f32_interleaved(
                 &decoded,
                 target_channels,
                 source_sample_rate,
                 target_sample_rate,
+            );
+            // Applied before the ring buffer so a crossfading session keeps its own gain
+            // and the user volume stays untouched. A settings change reaches the audio
+            // only once the ~2 s already buffered has drained.
+            crate::replaygain::apply_gain(
+                &mut samples,
+                f32::from_bits(replay_gain.load(Ordering::Relaxed)),
             );
 
             let mut offset = 0;
@@ -1232,7 +1265,20 @@ impl Player {
         }
     }
 
-    pub fn update_metadata(&mut self, meta: NowPlayingMeta) {
+    pub fn set_replay_gain(&mut self, settings: ReplayGainSettings) {
+        self.replay_gain_settings = settings;
+        if let (Some(cell), Some(meta)) = (&self.current_gain, &self.now_playing) {
+            let gain = settings.linear_gain(meta.replay_gain, meta.album_context);
+            cell.store(gain.to_bits(), Ordering::Relaxed);
+        }
+    }
+
+    pub fn update_metadata(&mut self, mut meta: NowPlayingMeta) {
+        // Same track, refreshed display info: keep the gain inputs of the live session.
+        if let Some(prev) = &self.now_playing {
+            meta.replay_gain = prev.replay_gain;
+            meta.album_context = prev.album_context;
+        }
         self.now_playing = Some(meta);
         self.update_now_playing_system();
     }
@@ -1480,6 +1526,9 @@ impl Player {
         self.channel_mode = mode;
         self.update_channel_routing();
     }
+
+    /// ReplayGain is not applied on the web build.
+    pub fn set_replay_gain(&mut self, _settings: ReplayGainSettings) {}
 
     pub fn set_equalizer(&mut self, settings: EqualizerSettings) {
         let resolved_bands = if settings.enabled {

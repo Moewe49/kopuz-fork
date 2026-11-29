@@ -51,9 +51,9 @@ fn audio_analysis_section(_config: Signal<AppConfig>) -> Element {
 use components::settings_items::AudioAnalysisSetting;
 use components::settings_items::{
     BackBehaviorSelector, ChannelModeSelector, DiscordPresencePausedSettings,
-    DiscordPresenceSettings, DownloadFolderSetting, EqualizerPanel, LanguageSelector,
+    DiscordPresenceSettings, DownloadFolderSetting, EqualizerPanel, GainSlider, LanguageSelector,
     LastFmSettings, MultiDirectoryPicker, MusicBrainzSettings, RadioRegistryDropdown, RelaySetting,
-    ServerSettings, SettingItem, ThemeSelector, ToggleSetting,
+    ReplayGainModeSelector, ServerSettings, SettingItem, ThemeSelector, ToggleSetting,
 };
 use components::settings_popups::{AddRegistryPopup, AddServerPopup, LoginPopup, YtAuthMethod};
 use config::{AppConfig, ArtistPhotoSource, Browser, FetchStrategy, MusicService, OfflineQuality};
@@ -167,6 +167,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
     // Discord presence handle (for the diagnostic "Test" button).
     let discord_presence = use_context::<Option<std::sync::Arc<discord_presence::Presence>>>();
     let mut discord_test_result = use_signal(|| None::<Result<String, String>>);
+    let lyrics_offset_label = format!("{:+} ms", config.read().lyrics_offset_ms);
     let crossfade_label = if config.read().crossfade_seconds == 0 {
         i18n::t("crossfade_off")
     } else {
@@ -753,6 +754,27 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                 }
                             }
                         }
+                        // port/audio
+                        if !cfg!(target_os = "android") {
+                            SettingItem {
+                                title: i18n::t("show_quality_column").to_string(),
+                                control: rsx! {
+                                    ToggleSetting {
+                                        enabled: config.read().show_quality_column,
+                                        on_change: move |val| config.write().show_quality_column = val,
+                                    }
+                                }
+                            }
+                        }
+                        SettingItem {
+                            title: i18n::t("show_audio_quality").to_string(),
+                            control: rsx! {
+                                ToggleSetting {
+                                    enabled: config.read().show_audio_quality,
+                                    on_change: move |val| config.write().show_audio_quality = val,
+                                }
+                            }
+                        }
                         SettingItem {
                             title: i18n::t("autoradio_setting").to_string(),
                             control: rsx! {
@@ -786,6 +808,27 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                     ToggleSetting {
                                         enabled: config.read().show_source_toggle,
                                         on_change: move |val| config.write().show_source_toggle = val,
+                                    }
+                                }
+                            }
+                        }
+                        // port/sidebar
+                        SettingItem {
+                            title: i18n::t("show_sidebar_playlists").to_string(),
+                            control: rsx! {
+                                ToggleSetting {
+                                    enabled: config.read().show_sidebar_playlists,
+                                    on_change: move |val| config.write().show_sidebar_playlists = val,
+                                }
+                            }
+                        }
+                        if config.read().show_sidebar_playlists {
+                            SettingItem {
+                                title: i18n::t("sidebar_playlist_covers").to_string(),
+                                control: rsx! {
+                                    ToggleSetting {
+                                        enabled: config.read().sidebar_playlist_covers,
+                                        on_change: move |val| config.write().sidebar_playlist_covers = val,
                                     }
                                 }
                             }
@@ -1058,6 +1101,69 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                 }
                             }
                         }
+                        // port/lyrics
+                        SettingItem {
+                            title: i18n::t("prefer_word_synced_lyrics").to_string(),
+                            control: rsx! {
+                                ToggleSetting {
+                                    enabled: config.read().prefer_word_synced_lyrics,
+                                    on_change: move |val| config.write().prefer_word_synced_lyrics = val,
+                                }
+                            }
+                        }
+                        p { class: "text-xs text-white/50 -mt-2", "{i18n::t(\"prefer_word_synced_lyrics_description\")}" }
+                        SettingItem {
+                            title: i18n::t("romanize_lyrics").to_string(),
+                            control: rsx! {
+                                ToggleSetting {
+                                    enabled: config.read().romanize_lyrics,
+                                    on_change: move |val| config.write().romanize_lyrics = val,
+                                }
+                            }
+                        }
+                        p { class: "text-xs text-white/50 -mt-2", "{i18n::t(\"romanize_lyrics_description\")}" }
+                        SettingItem {
+                            title: i18n::t("lyrics_offset").to_string(),
+                            control: rsx! {
+                                div { class: "flex items-center gap-3 min-w-[220px]",
+                                    input {
+                                        r#type: "range",
+                                        min: "-5000",
+                                        max: "5000",
+                                        step: "50",
+                                        value: format!("{}", config.read().lyrics_offset_ms),
+                                        class: "w-40",
+                                        style: "accent-color: var(--color-indigo-500);",
+                                        oninput: move |evt| {
+                                            if let Ok(value) = evt.value().parse::<i32>() {
+                                                config.write().lyrics_offset_ms = value.clamp(
+                                                    -config::LYRICS_OFFSET_LIMIT_MS,
+                                                    config::LYRICS_OFFSET_LIMIT_MS,
+                                                );
+                                            }
+                                        }
+                                    }
+                                    span {
+                                        class: "text-xs font-mono text-white/80 w-16 text-right",
+                                        "{lyrics_offset_label}"
+                                    }
+                                    button {
+                                        class: "text-xs text-white/60 hover:text-white px-2 py-1 rounded bg-white/5",
+                                        disabled: config.read().lyrics_offset_ms == 0,
+                                        onclick: move |_| config.write().lyrics_offset_ms = 0,
+                                        "{i18n::t(\"lyrics_offset_reset_all\")}"
+                                    }
+                                }
+                            }
+                        }
+                        p { class: "text-xs text-white/50 -mt-2", "{i18n::t(\"lyrics_offset_description\")}" }
+                        if !config.read().lyrics_track_offsets.is_empty() {
+                            button {
+                                class: "text-xs text-white/60 hover:text-white px-3 py-1.5 rounded bg-white/5",
+                                onclick: move |_| config.write().lyrics_track_offsets.clear(),
+                                "{i18n::t_with(\"lyrics_offset_clear_tracks\", &[(\"count\", config.read().lyrics_track_offsets.len().to_string())])}"
+                            }
+                        }
                         SettingItem {
                             title: i18n::t("cover_fetch_strategy").to_string(),
                             control: rsx! {
@@ -1197,6 +1303,65 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                     on_change: move |mode| {
                                         config.write().channel_mode = mode;
                                         ctrl.player.write().set_channel_mode(mode);
+                                    }
+                                }
+                            }
+                        }
+                        // port/audio: ReplayGain / volume normalization
+                        SettingItem {
+                            title: i18n::t("replay_gain").to_string(),
+                            control: rsx! {
+                                ReplayGainModeSelector {
+                                    current: config.read().replay_gain.mode,
+                                    on_change: move |mode| {
+                                        let mut s = config.peek().replay_gain;
+                                        s.mode = mode;
+                                        config.write().replay_gain = s;
+                                        ctrl.apply_replay_gain(s);
+                                    }
+                                }
+                            }
+                        }
+                        if config.read().replay_gain.mode != config::ReplayGainMode::Off {
+                            SettingItem {
+                                title: i18n::t("replay_gain_prevent_clipping").to_string(),
+                                control: rsx! {
+                                    ToggleSetting {
+                                        enabled: config.read().replay_gain.prevent_clipping,
+                                        on_change: move |val| {
+                                            let mut s = config.peek().replay_gain;
+                                            s.prevent_clipping = val;
+                                            config.write().replay_gain = s;
+                                            ctrl.apply_replay_gain(s);
+                                        }
+                                    }
+                                }
+                            }
+                            SettingItem {
+                                title: i18n::t("replay_gain_preamp").to_string(),
+                                control: rsx! {
+                                    GainSlider {
+                                        value: config.read().replay_gain.preamp_db,
+                                        on_change: move |db| {
+                                            let mut s = config.peek().replay_gain;
+                                            s.preamp_db = db;
+                                            config.write().replay_gain = s;
+                                            ctrl.apply_replay_gain(s);
+                                        }
+                                    }
+                                }
+                            }
+                            SettingItem {
+                                title: i18n::t("replay_gain_fallback").to_string(),
+                                control: rsx! {
+                                    GainSlider {
+                                        value: config.read().replay_gain.fallback_gain_db,
+                                        on_change: move |db| {
+                                            let mut s = config.peek().replay_gain;
+                                            s.fallback_gain_db = db;
+                                            config.write().replay_gain = s;
+                                            ctrl.apply_replay_gain(s);
+                                        }
                                     }
                                 }
                             }

@@ -8,6 +8,7 @@ use reader::{Album, FavoritesStore, Library, PlaylistStore, Track};
 use std::collections::HashMap;
 
 use crate::server::discover::ShelfRow;
+use crate::server::mix_pipeline::{self, MIX_STATE};
 
 type AlbumCard = (String, String, String, Option<String>);
 
@@ -67,50 +68,6 @@ fn album_cover_url(conf: &AppConfig, album: &Album) -> Option<String> {
 /// the first after a refresh.
 #[derive(Clone, Copy)]
 pub struct GeneratedMixes(pub Signal<server::mixes::MixSet>);
-
-/// Where the generated mixes live. Config rather than cache: they are cheap to
-/// read and expensive to rebuild — eight paced network requests — so losing
-/// them to a cache clear would be a visible, silent regression on next launch.
-/// Directory holding the analysis output, beside the mixes themselves.
-fn mixes_dir() -> std::path::PathBuf {
-    directories::ProjectDirs::from("com", "temidaradev", "kopuz")
-        .map(|d| d.config_dir().to_path_buf())
-        .unwrap_or_else(|| std::path::PathBuf::from("./config"))
-}
-
-fn mixes_path() -> std::path::PathBuf {
-    directories::ProjectDirs::from("com", "temidaradev", "kopuz")
-        .map(|d| d.config_dir().join("mixes.json"))
-        .unwrap_or_else(|| std::path::PathBuf::from("./config/mixes.json"))
-}
-
-/// Record a mix set on disk, whoever built it.
-///
-/// Config rather than cache: mixes are cheap to read and expensive to rebuild
-/// -- eight paced network requests, or an evening of analysis -- so losing
-/// them to a cache clear would be a visible regression on the next launch.
-///
-/// Written through a temporary file and renamed, the same way the relay
-/// persists its own state. A plain `write` truncates the file before it starts
-/// filling it, so a crash or a full disk mid-write leaves neither the old mixes
-/// nor the new ones -- and on the desktop this file is the only copy of an
-/// evening's analysis. The rename is atomic on every platform this ships to;
-/// the worst a crash can now do is leave a stray `.tmp` beside the real file.
-fn write_mixes(text: &str) {
-    let path = mixes_path();
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let tmp = path.with_extension("json.tmp");
-    if let Err(e) = std::fs::write(&tmp, text) {
-        tracing::warn!("could not record the mixes: {e}");
-        return;
-    }
-    if let Err(e) = std::fs::rename(&tmp, &path) {
-        tracing::warn!("could not replace the mixes file: {e}");
-        let _ = std::fs::remove_file(&tmp);
-    }
-}
 
 fn track_cover_url(conf: &AppConfig, track: &Track) -> Option<String> {
     let server = conf.server.as_ref()?;
@@ -194,199 +151,23 @@ pub fn JellyfinHome(
     // told apart by how much their radios overlap rather than by genre tags.
     // Persisted, because building them costs eight paced radio requests and
     // the shelf should be a fixture the listener recognises, not a slot machine.
-    let mut mixes = use_context::<GeneratedMixes>().0;
+    let mixes = use_context::<GeneratedMixes>().0;
     let mut mixes_loaded = use_signal(|| false);
+    let liked_ids = move || favorites_store.peek().jellyfin_favorites.clone();
     use_effect(move || {
-        if *mixes_loaded.peek() {
+        // Config is loaded asynchronously at startup. On a slow phone the home
+        // screen can mount first, and with a default config there is no server
+        // and so no anchors; since this runs once, the mixes would then never
+        // be built. Reading the server here also re-runs the effect once the
+        // real config arrives.
+        if config.read().server.is_none() || *mixes_loaded.peek() {
             return;
         }
         mixes_loaded.set(true);
-        if let Ok(text) = std::fs::read_to_string(mixes_path())
-            && let Ok(set) = serde_json::from_str::<server::mixes::MixSet>(&text)
-        {
-            mixes.set(set);
-        }
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        // What the shelf must agree with: the version of the vectors on disk,
-        // or 0 when nothing has been analysed. A mix set built from different
-        // vectors is out of date however recently it was made.
-        let vectors_version =
-            reader::vectors::VectorStore::load(&mixes_dir().join("style_vectors.bin"), 400)
-                .map(|s| {
-                    if s.is_empty() {
-                        0
-                    } else {
-                        reader::vectors::FEATURE_VERSION
-                    }
-                })
-                .unwrap_or(0);
-        let conf = config.peek();
-        // Normalised here, at the point of use, not only behind the settings
-        // screen's Test button. Someone who types the address the placeholder
-        // shows -- `ms-01:8484`, no scheme -- and never presses Test would
-        // otherwise have every relay call fail to parse and fall silently to
-        // the radio path, which reads as "the feature does nothing".
-        let relay = relay::RelayConfig {
-            url: relay::normalise_url(&conf.relay_url),
-            token: conf.relay_token.clone(),
-        };
-        // Anchors are the most-played YouTube tracks. `listen_counts` keys look
-        // like `ytmusic:<id>:urlhex_...`; only the id seeds a radio.
-        let is_yt = conf
-            .server
-            .as_ref()
-            .map(|s| s.service == MusicService::YtMusic)
-            .unwrap_or(false);
-        let mut anchors: Vec<String> = Vec::new();
-        if is_yt {
-            let mut plays: Vec<(String, u64)> = conf
-                .listen_counts
-                .iter()
-                .filter(|&(_, &n)| n >= 3)
-                .filter_map(|(k, &n)| {
-                    let mut parts = k.split(':');
-                    (parts.next()? == "ytmusic")
-                        .then(|| parts.next().map(|id| (id.to_string(), n)))?
-                })
-                .collect();
-            // Ties by id, so an unchanged history rebuilds the same shelf.
-            plays.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-            for (id, _) in plays {
-                // One video can appear under two keys if its thumbnail URL ever
-                // changed. Not seen in practice (245 anchors, 245 distinct), but
-                // two identical anchors would fetch the same radio twice and spend
-                // two of the eight slots on it.
-                if !anchors.contains(&id) {
-                    anchors.push(id);
-                }
-            }
-        }
-        let cookies = conf
-            .server
-            .as_ref()
-            .and_then(|s| s.access_token.clone())
-            .unwrap_or_default();
-        drop(conf);
-        // `spawn_forever`, not `spawn`. Generating takes eight paced requests
-        // and five to ten seconds; a scope-bound task is cancelled the moment
-        // the listener navigates away from the home screen, and since nothing
-        // would then be recorded, it would start again from scratch on the way
-        // back. This is the same defect that left the import toast on screen.
-        dioxus::core::spawn_forever(async move {
-            // The branching lives in `server::mixes::decide`, where it can be
-            // tested; a screen cannot be. What it decides, in short: a device
-            // with no vectors reads, a device with vectors authors.
-            let mut action =
-                server::mixes::decide(&mixes.peek(), now, vectors_version, relay.is_configured());
-
-            if let server::mixes::MixAction::Fetch { have } = action {
-                let delivered = match relay::client::get(&relay, relay::KEY_MIXES, have).await {
-                    // Already current, and that answer cost a few hundred
-                    // bytes rather than fifty kilobytes.
-                    Ok(relay::Fetched::Unchanged) => true,
-                    Ok(relay::Fetched::Value(stored)) => {
-                        match serde_json::from_slice::<server::mixes::MixSet>(&stored.bytes) {
-                            Ok(mut set) => {
-                                set.relay_version = stored.version;
-                                if let Ok(text) = serde_json::to_string(&set) {
-                                    write_mixes(&text);
-                                }
-                                mixes.set(set);
-                                true
-                            }
-                            // Something else is under this key, or an older
-                            // app wrote a shape this one cannot read.
-                            Err(e) => {
-                                tracing::warn!("relay: not a mix set: {e}");
-                                false
-                            }
-                        }
-                    }
-                    Ok(relay::Fetched::Missing) => false,
-                    Err(e) => {
-                        tracing::warn!("relay: {e}");
-                        false
-                    }
-                };
-                if delivered {
-                    return;
-                }
-                // Nothing published yet, or the relay is out of reach -- on a
-                // phone that has just left the flat, the second is by far the
-                // more common. Decide again with it ruled out. If this device
-                // already holds the desktop's measured mixes, `decide` now says
-                // Keep rather than Build, so a momentary loss of the relay no
-                // longer grinds them down to radio guesses; only a device with
-                // nothing to show falls through to building.
-                action = server::mixes::decide(&mixes.peek(), now, vectors_version, false);
-            }
-
-            // Build, when that is the decision and there is history to seed a
-            // radio. Analysed audio when there is any: it groups tracks by what
-            // they actually sound like rather than by how much two YouTube
-            // radios happen to overlap, and it costs no requests at all because
-            // the tracks and their grouping are both already known. The radio
-            // path stays as the fallback, so the shelf works on day one --
-            // before anything has been analysed, and for anyone who never opts
-            // in.
-            if action == server::mixes::MixAction::Build && !anchors.is_empty() {
-                let vectors = mixes_dir().join("style_vectors.bin");
-                let labels_path = mixes_dir().join("style_meta.json");
-                let from_audio = reader::vectors::VectorStore::load(&vectors, 400)
-                    .ok()
-                    .filter(|store| !store.is_empty())
-                    .map(|store| {
-                        let labels = server::mixes::load_labels(&labels_path);
-                        server::mixes::from_vectors(&store, &labels, now, 42)
-                    })
-                    .filter(|set| !set.mixes.is_empty());
-
-                let built = match from_audio {
-                    Some(set) => set,
-                    None => server::mixes::generate(&anchors, &cookies, now).await,
-                };
-                // Written even when empty. An unrecorded attempt is an attempt
-                // that repeats on every single visit to this screen.
-                if let Ok(text) = serde_json::to_string(&built) {
-                    write_mixes(&text);
-                }
-                mixes.set(built);
-            }
-
-            // Publish, decoupled from building. Whatever this device now holds
-            // -- freshly built, or the measured set it already had when the
-            // relay was first turned on -- an authoring device pushes it if it
-            // is real work the relay has not seen. `should_publish` is the guard
-            // that keeps radio guesses, empty sets, and phones out of it, and
-            // that stops an unchanged set being published twice. The returned
-            // version is written back so the next launch knows this set is
-            // already up there and does not re-publish it, which would cost the
-            // phone a re-fetch it does not need.
-            if server::mixes::should_publish(&mixes.peek(), vectors_version, relay.is_configured())
-            {
-                let held = mixes.peek().clone();
-                if let Ok(text) = serde_json::to_string(&held) {
-                    match relay::client::put(&relay, relay::KEY_MIXES, text.as_bytes()).await {
-                        Ok(stored) => {
-                            let mut confirmed = held;
-                            confirmed.relay_version = stored.version;
-                            if let Ok(recorded) = serde_json::to_string(&confirmed) {
-                                write_mixes(&recorded);
-                            }
-                            mixes.set(confirmed);
-                            tracing::info!(
-                                "mixes published to the relay as version {}",
-                                stored.version
-                            );
-                        }
-                        Err(e) => tracing::warn!("relay: {e}"),
-                    }
-                }
-            }
-        });
+        mix_pipeline::start(mixes, config, liked_ids(), false);
+    });
+    let on_refresh_mixes = EventHandler::new(move |_: ()| {
+        mix_pipeline::start(mixes, config, liked_ids(), true);
     });
 
     // Mixes as shelf cards. They reuse the album tile — same shape, same
@@ -929,6 +710,7 @@ pub fn JellyfinHome(
                                     on_search_artist,
                                     on_play_mix,
                                     on_open_mix,
+                                    on_refresh_mixes,
                                     scroll_container,
                                 )}
                             }
@@ -968,6 +750,7 @@ fn render_server_section(
     on_search_artist: EventHandler<String>,
     on_play_mix: EventHandler<String>,
     on_open_mix: EventHandler<String>,
+    on_refresh_mixes: EventHandler<()>,
     scroll_container: impl Fn(&str, i32) + Copy + 'static,
 ) -> Element {
     match key {
@@ -1016,7 +799,7 @@ fn render_server_section(
             // order the listener already arranged, and needs no new string in
             // twenty-one locale files.
             if !mixes.is_empty() {
-                return render_albums_row(
+                return render_albums_row_with(
                     "jelly-mixes-scroll",
                     i18n::t("made_for_you").to_string(),
                     i18n::t("music").to_string(),
@@ -1027,7 +810,15 @@ fn render_server_section(
                     on_open_mix,
                     on_play_mix,
                     scroll_container,
+                    Some(crate::server::mixes_shelf::refresh_button(on_refresh_mixes)),
                 );
+            }
+            if let Some(el) = crate::server::mixes_shelf::placeholder(
+                *MIX_STATE.read(),
+                is_modern,
+                on_refresh_mixes,
+            ) {
+                return el;
             }
             let (genre, albums) = made_for_you;
             let eyebrow = if genre.is_empty() {
@@ -1364,6 +1155,7 @@ fn render_continue_listening(
                         // the tile do nothing (it required an album id).
                         let track_click = track.clone();
                         let track_play = track.clone();
+                        let subtitle_tooltip = format!("{} — {}", artist, album_title);
                         rsx! {
                             div {
                                 key: "{key}",
@@ -1387,8 +1179,8 @@ fn render_continue_listening(
                                         i { class: "fa-solid fa-play text-white text-xs ml-0.5" }
                                     }
                                 }
-                                h3 { class: "text-white font-semibold truncate text-sm", "{title}" }
-                                p { class: "text-xs truncate mt-0.5 text-white/50", "{artist} — {album_title}" }
+                                h3 { class: "text-white font-semibold truncate text-sm", title: "{title}", "{title}" }
+                                p { class: "text-xs truncate mt-0.5 text-white/50", title: "{subtitle_tooltip}", "{artist} — {album_title}" }
                             }
                         }
                     }
@@ -1446,8 +1238,8 @@ fn render_listen_now(
                                     i { class: "fa-solid fa-play text-white text-xs ml-0.5" }
                                 }
                             }
-                            h3 { class: "text-white font-semibold truncate text-sm", "{title}" }
-                            p { class: "text-xs truncate mt-0.5", style: "color: rgba(255,255,255,0.45);", "{artist}" }
+                            h3 { class: "text-white font-semibold truncate text-sm", title: "{title}", "{title}" }
+                            p { class: "text-xs truncate mt-0.5", style: "color: rgba(255,255,255,0.45);", title: "{artist}", "{artist}" }
                         }
                     }
                 }
@@ -1471,8 +1263,8 @@ fn render_listen_now(
                                 div { class: "absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors duration-300" }
                             }
                             div { class: "p-4 flex-1 min-w-0 flex flex-col justify-center",
-                                h3 { class: "text-white font-bold truncate text-sm md:text-base", "{title}" }
-                                p { class: "text-xs text-white/50 truncate font-semibold mt-1", "{artist}" }
+                                h3 { class: "text-white font-bold truncate text-sm md:text-base", title: "{title}", "{title}" }
+                                p { class: "text-xs text-white/50 truncate font-semibold mt-1", title: "{artist}", "{artist}" }
                             }
                             div { class: "opacity-0 group-hover:opacity-100 transition-all duration-300 translate-x-2 group-hover:translate-x-0",
                                 div {
@@ -1546,7 +1338,7 @@ fn render_top_artists(
                             }
                             div { class: "absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors duration-300 rounded-full" }
                         }
-                        h3 { class: "text-white font-bold truncate text-center px-2 text-sm md:text-base group-hover:text-indigo-400 transition-colors", "{artist}" }
+                        h3 { class: "text-white font-bold truncate text-center px-2 text-sm md:text-base group-hover:text-indigo-400 transition-colors", title: "{artist}", "{artist}" }
                     }
                 }
             }
@@ -1564,6 +1356,32 @@ fn render_albums_row(
     on_play_album: EventHandler<String>,
     scroll_container: impl Fn(&str, i32) + Copy + 'static,
 ) -> Element {
+    render_albums_row_with(
+        scroll_id,
+        title,
+        eyebrow,
+        is_modern,
+        albums,
+        on_select_album,
+        on_play_album,
+        scroll_container,
+        None,
+    )
+}
+
+/// [`render_albums_row`] with an optional extra control in the header.
+#[allow(clippy::too_many_arguments)]
+fn render_albums_row_with(
+    scroll_id: &'static str,
+    title: String,
+    eyebrow: String,
+    is_modern: bool,
+    albums: Vec<AlbumCard>,
+    on_select_album: EventHandler<String>,
+    on_play_album: EventHandler<String>,
+    scroll_container: impl Fn(&str, i32) + Copy + 'static,
+    extra: Option<Element>,
+) -> Element {
     if albums.is_empty() {
         return rsx! { div {} };
     }
@@ -1577,6 +1395,9 @@ fn render_albums_row(
                     h2 { class: if is_modern { "text-2xl font-bold text-white" } else { "text-2xl font-bold text-white tracking-tight" }, "{title}" }
                 }
                 div { class: "flex gap-2",
+                    if let Some(extra) = extra {
+                        {extra}
+                    }
                     button {
                         class: "w-8 h-8 rounded-full bg-white/5 hover:bg-white/10 flex items-center justify-center text-white transition-all hover:scale-105",
                         onclick: move |_| scroll_container(scroll_id, -1),
@@ -1610,6 +1431,10 @@ fn render_albums_row(
                             div { class: "absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors duration-300" }
                             div {
                                 class: "absolute right-3 bottom-3 w-10 h-10 bg-white text-black rounded-full flex items-center justify-center translate-y-4 opacity-0 group-hover:translate-y-0 group-hover:opacity-100 transition-all duration-300",
+                                // Tailwind's hover: variants never fire on a touch
+                                // screen, so on Android the button would stay
+                                // invisible and unreachable.
+                                style: if cfg!(target_os = "android") { "opacity: 1; translate: 0 0;" } else { "" },
                                 onclick: {
                                     let id = album_id.clone();
                                     move |evt| {
@@ -1620,8 +1445,8 @@ fn render_albums_row(
                                 i { class: "fa-solid fa-play ml-0.5 text-sm" }
                             }
                         }
-                        h3 { class: "text-white font-bold truncate text-sm md:text-base px-1", "{title}" }
-                        p { class: "text-xs md:text-sm text-white/50 truncate px-1 font-semibold mt-1", "{artist}" }
+                        h3 { class: "text-white font-bold truncate text-sm md:text-base px-1", title: "{title}", "{title}" }
+                        p { class: "text-xs md:text-sm text-white/50 truncate px-1 font-semibold mt-1", title: "{artist}", "{artist}" }
                     }
                 }
             }
@@ -1694,6 +1519,7 @@ fn render_playlists(
                         } else {
                             None
                         };
+                        let track_text = i18n::t_with("music_playlist_count", &[("count", track_count.to_string())]);
                         rsx! {
                             div {
                                 key: "{id}",
@@ -1713,12 +1539,10 @@ fn render_playlists(
                                     div { class: "absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors duration-300" }
                                 }
                                 div {
-                                    h3 { class: "text-white font-bold truncate text-sm md:text-base px-1 group-hover:text-indigo-400 transition-colors", "{name}" }
+                                    h3 { class: "text-white font-bold truncate text-sm md:text-base px-1 group-hover:text-indigo-400 transition-colors", title: "{name}", "{name}" }
                                     p { class: "text-xs md:text-sm text-white/40 truncate px-1 font-semibold mt-1",
-                                        {
-                                            let track_text = i18n::t_with("music_playlist_count", &[("count", track_count.to_string())]);
-                                            rsx! { "{track_text}" }
-                                        }
+                                        title: "{track_text}",
+                                        "{track_text}"
                                     }
                                 }
                             }

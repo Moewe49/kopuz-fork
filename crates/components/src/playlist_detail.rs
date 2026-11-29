@@ -1,7 +1,11 @@
 use config::MusicService;
 use dioxus::prelude::*;
 use reader::{Library, PlaylistStore};
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 use rfd::AsyncFileDialog;
 use std::path::PathBuf;
 
@@ -113,9 +117,7 @@ pub fn PlaylistDetail(
                     // External entries (e.g. SoundCloud) aren't in the scanned
                     // library — rebuild them from their self-describing path so
                     // they show and play inside the playlist.
-                    .or_else(|| {
-                        server::soundcloud::track_from_path(&path.to_string_lossy())
-                    })
+                    .or_else(|| server::soundcloud::track_from_path(&path.to_string_lossy()))
             })
             .collect();
         let local_tracks_for_effect = local_tracks.clone();
@@ -157,8 +159,10 @@ pub fn PlaylistDetail(
                                 // playlist so they appear + queue even though YT
                                 // can't store them. Overlay still shows if the
                                 // YT fetch fails (e.g. expired session).
-                                let mut merged =
-                                    yt.get_playlist_entries(&pid_clone).await.unwrap_or_default();
+                                let mut merged = yt
+                                    .get_playlist_entries(&pid_clone)
+                                    .await
+                                    .unwrap_or_default();
                                 let overlay = playlist_store
                                     .peek()
                                     .external_tracks
@@ -166,9 +170,9 @@ pub fn PlaylistDetail(
                                     .cloned()
                                     .unwrap_or_default();
                                 for p in overlay {
-                                    if let Some(t) = server::soundcloud::track_from_path(
-                                        &p.to_string_lossy(),
-                                    ) {
+                                    if let Some(t) =
+                                        server::soundcloud::track_from_path(&p.to_string_lossy())
+                                    {
                                         merged.push(t);
                                     }
                                 }
@@ -193,13 +197,17 @@ pub fn PlaylistDetail(
                                                 path_str.push_str(&format!(":{}", tag));
                                             }
                                         }
-                                        let bitrate_kbps = item.bitrate.unwrap_or(0) / 1000;
+                                        let bitrate_kbps = item.audio_bitrate() / 1000;
+                                        let bit_depth = item.audio_bit_depth();
+                                        let format = item.audio_format();
+                                        let sample_rate = item.audio_sample_rate();
                                         let bitrate_u16 = bitrate_kbps.min(u16::MAX as u32) as u16;
                                         let artist_str = item
                                             .album_artist
                                             .clone()
                                             .or_else(|| item.artists.as_ref().map(|a| a.join(", ")))
                                             .unwrap_or_default();
+                                        let replay_gain = item.replay_gain_info();
                                         new_tracks.push(reader::models::Track {
                                             path: PathBuf::from(path_str),
                                             album_id: item
@@ -210,8 +218,11 @@ pub fn PlaylistDetail(
                                             artist: artist_str,
                                             album: item.album.unwrap_or_default(),
                                             duration: duration_secs,
-                                            khz: item.sample_rate.unwrap_or(0),
+                                            khz: sample_rate,
                                             bitrate: bitrate_u16,
+                                            bit_depth,
+                                            replay_gain,
+                                            format,
                                             track_number: item.index_number,
                                             disc_number: item.parent_index_number,
                                             musicbrainz_release_id: None,
@@ -260,6 +271,7 @@ pub fn PlaylistDetail(
                                             .unwrap_or_else(|| {
                                                 format!("jellyfin:{}:none", item.id)
                                             });
+                                        let replay_gain = item.replay_gain_info();
                                         new_tracks.push(reader::models::Track {
                                             path,
                                             album_id,
@@ -270,6 +282,16 @@ pub fn PlaylistDetail(
                                             khz: item.sampling_rate.unwrap_or(0),
                                             bitrate: item.bit_rate.unwrap_or(0).min(u16::MAX as u32)
                                                 as u16,
+                                            bit_depth: item
+                                                .bit_depth
+                                                .and_then(|b| u8::try_from(b).ok())
+                                                .unwrap_or(0),
+                                            replay_gain,
+                                            format: item
+                                                .suffix
+                                                .as_deref()
+                                                .map(str::to_ascii_uppercase)
+                                                .unwrap_or_default(),
                                             track_number: item.track,
                                             disc_number: item.disc_number,
                                             musicbrainz_release_id: None,

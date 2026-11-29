@@ -271,6 +271,17 @@ pub fn JellyfinLibrary(
         });
 
     let is_modern = config.read().ui_style == UiStyle::Modern;
+    let show_quality =
+        components::constants::shows_quality_column(config.read().show_quality_column);
+    let header_columns = components::constants::track_columns(
+        if is_modern {
+            components::constants::COLUMNS_MODERN
+        } else {
+            components::constants::COLUMNS_NORMAL
+        },
+        show_quality,
+    );
+    let header_gap = if cfg!(target_os = "android") { "0.5rem" } else { "1.5rem" };
 
     rsx! {
         div {
@@ -297,7 +308,7 @@ pub fn JellyfinLibrary(
                         if !selected_paths.is_empty() {
                             let pid = playlist_id.clone();
                             spawn(async move {
-                                let mut tally = crate::server::album::PlaylistAddTally::default();
+                                let mut tally = components::playlist_add::PlaylistAddTally::for_server(&playlist_store.peek(), &pid);
                                 let conf = config.peek();
                                 if let Some(server) = &conf.server {
                                     let Some(token) = server.access_token.as_ref() else { return; };
@@ -318,7 +329,7 @@ pub fn JellyfinLibrary(
                                                     .collect();
                                                 if parts.len() >= 2 {
                                                     let item_id = parts[1];
-                                                    tally.record(remote.add_to_playlist(&pid, item_id).await);
+                                                    tally.add(item_id, remote.add_to_playlist(&pid, item_id)).await;
                                                 }
                                             }
                                         }
@@ -337,7 +348,7 @@ pub fn JellyfinLibrary(
                                                     .collect();
                                                 if parts.len() >= 2 {
                                                     let item_id = parts[1];
-                                                    tally.record(remote.add_to_playlist(&pid, item_id).await);
+                                                    tally.add(item_id, remote.add_to_playlist(&pid, item_id)).await;
                                                 }
                                             }
                                         }
@@ -352,13 +363,14 @@ pub fn JellyfinLibrary(
                                                     .split(':')
                                                     .collect();
                                                 if parts.len() >= 2 {
-                                                    tally.record(yt.add_to_playlist(&pid, parts[1]).await);
+                                                    tally.add(parts[1], yt.add_to_playlist(&pid, parts[1])).await;
                                                 }
                                                 }
                                             }
                                         }
                                     }
                                 tally.report();
+                                tally.sync_store(playlist_store);
                             });
                         }
                         show_playlist_modal.set(false);
@@ -619,14 +631,17 @@ pub fn JellyfinLibrary(
                     "grid gap-6 px-2 py-2 border-b border-white/5 text-sm font-medium text-slate-500 mb-2 uppercase tracking-wider"
                 },
                 style: if is_modern {
-                    "grid-template-columns: 40px minmax(200px, 2fr) minmax(150px, 1fr) minmax(150px, 1fr) 56px 40px; color: rgba(255,255,255,0.25); border-color: rgba(255,255,255,0.06);"
+                    format!("grid-template-columns: {header_columns}; color: rgba(255,255,255,0.25); border-color: rgba(255,255,255,0.06);")
                 } else {
-                    "grid-template-columns: 40px minmax(200px, 2fr) minmax(150px, 1fr) minmax(150px, 1fr) 64px 40px; align-items: center;"
+                    format!("grid-template-columns: {header_columns}; column-gap: {header_gap}; align-items: center;")
                 },
                 div {}
                 div { "{i18n::t(\"title\")}" }
                 div { "{i18n::t(\"artist\")}" }
                 div { "{i18n::t(\"album\")}" }
+                if show_quality {
+                    div { class: "text-right truncate", "{i18n::t(\"library_column_quality\")}" }
+                }
                 div { class: "text-right pr-2",
                     i { class: "fa-regular fa-clock" }
                 }

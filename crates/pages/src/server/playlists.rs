@@ -188,8 +188,7 @@ pub fn JellyfinPlaylists(
                     yt_is_syncing.set(true);
                     yt_synced_so_far.set(0);
                     yt_sync_error.set(None);
-                    let yt =
-                        ::server::ytmusic::YouTubeMusicClient::with_cookies(token.clone());
+                    let yt = ::server::ytmusic::YouTubeMusicClient::with_cookies(token.clone());
                     let list_result = yt.list_playlists().await;
                     if *fetch_request_id.read() != request_id {
                         return;
@@ -295,11 +294,8 @@ pub fn JellyfinPlaylists(
                         .map(|d| d.as_secs())
                         .unwrap_or(0);
                     let mut lib = library.write();
-                    let mut existing: std::collections::HashSet<std::path::PathBuf> = lib
-                        .jellyfin_tracks
-                        .iter()
-                        .map(|t| t.path.clone())
-                        .collect();
+                    let mut existing: std::collections::HashSet<std::path::PathBuf> =
+                        lib.jellyfin_tracks.iter().map(|t| t.path.clone()).collect();
                     for t in accumulated {
                         if existing.insert(t.path.clone()) {
                             lib.jellyfin_tracks.push(t);
@@ -568,7 +564,7 @@ pub fn JellyfinPlaylists(
                                         }
                                     }
                                 }
-                                h3 { class: "text-xl font-bold text-white mb-1 truncate", "{playlist.name}" }
+                                h3 { class: "text-xl font-bold text-white mb-1 truncate", title: "{playlist.name}", "{playlist.name}" }
                                 p { class: "text-sm text-slate-400", "Server • {total_tracks} tracks" }
 
                                 button {

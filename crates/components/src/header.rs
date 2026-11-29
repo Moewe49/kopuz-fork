@@ -1,5 +1,6 @@
 use crate::constants::*;
 use crate::showcase::{self, SortField};
+use config::AppConfig;
 use dioxus::core::Element;
 use dioxus::prelude::*;
 
@@ -26,17 +27,26 @@ pub fn Header(
     >,
     #[props(default = false)] is_reorderable: bool,
 ) -> Element {
-    let columns_modern = if is_album {
-        COLUMNS_MODERN_ALBUM
-    } else {
-        COLUMNS_MODERN
-    };
+    let config = use_context::<Signal<AppConfig>>();
+    let show_quality = shows_quality_column(config.read().show_quality_column);
 
-    let columns_normal = if is_album {
-        COLUMNS_NORMAL_ALBUM
-    } else {
-        COLUMNS_NORMAL
-    };
+    let columns_modern = track_columns(
+        if is_album {
+            COLUMNS_MODERN_ALBUM
+        } else {
+            COLUMNS_MODERN
+        },
+        show_quality,
+    );
+
+    let columns_normal = track_columns(
+        if is_album {
+            COLUMNS_NORMAL_ALBUM
+        } else {
+            COLUMNS_NORMAL
+        },
+        show_quality,
+    );
 
     if is_modern {
         return rsx! {
@@ -96,6 +106,11 @@ pub fn Header(
                         },
                         "{i18n::t(\"album\")}"
                             i { class: "{icon_class(&sort_state, SortField::Album)} text-[9px]" }
+                    }
+                }
+                if show_quality {
+                    div { class: "flex items-center justify-end truncate",
+                        "{i18n::t(\"library_column_quality\")}"
                     }
                 }
                 button {
@@ -169,6 +184,11 @@ pub fn Header(
                               },
                               "{i18n::t(\"album\")}"
                                   i { class: "{icon_class(&sort_state, SortField::Album)} text-[10px]" }
+                          }
+                      }
+                      if show_quality {
+                          div { class: "flex items-center justify-end truncate",
+                              "{i18n::t(\"library_column_quality\")}"
                           }
                       }
                       button {

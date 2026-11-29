@@ -1,6 +1,6 @@
 use config::{
     AppConfig, BackBehavior, ChannelMode, EqPreset, EqualizerSettings as EqualizerConfig,
-    MusicServer, SavedServer,
+    MusicServer, ReplayGainMode, SavedServer,
 };
 use dioxus::prelude::*;
 #[cfg(not(target_arch = "wasm32"))]
@@ -1237,6 +1237,55 @@ pub fn ChannelModeSelector(current: ChannelMode, on_change: EventHandler<Channel
                     selected: *mode == current,
                     "{channel_mode_label(*mode)}"
                 }
+            }
+        }
+    }
+}
+
+// port/audio
+#[component]
+pub fn ReplayGainModeSelector(
+    current: ReplayGainMode,
+    on_change: EventHandler<ReplayGainMode>,
+) -> Element {
+    rsx! {
+        select {
+            class: "bg-white/5 border border-white/10 rounded px-3 py-1 text-sm text-white focus:outline-none focus:border-white/20",
+            value: current.value_str(),
+            onchange: move |evt| on_change.call(ReplayGainMode::from_value_str(&evt.value())),
+            for mode in ReplayGainMode::ALL {
+                option {
+                    value: mode.value_str(),
+                    selected: *mode == current,
+                    "{i18n::t(mode.i18n_key())}"
+                }
+            }
+        }
+    }
+}
+
+/// Signed dB slider (-15..15, 0.5 steps) with a monospace readout.
+#[component]
+pub fn GainSlider(value: f32, on_change: EventHandler<f32>) -> Element {
+    rsx! {
+        div { class: "flex items-center gap-3 min-w-[220px]",
+            input {
+                r#type: "range",
+                min: "-15",
+                max: "15",
+                step: "0.5",
+                value: format!("{value}"),
+                class: "w-40",
+                style: "accent-color: var(--color-indigo-500);",
+                oninput: move |evt| {
+                    if let Ok(db) = evt.value().parse::<f32>() {
+                        on_change.call(db.clamp(-15.0, 15.0));
+                    }
+                }
+            }
+            span {
+                class: "text-xs font-mono text-white/80 w-16 text-right",
+                "{value:+.1} dB"
             }
         }
     }

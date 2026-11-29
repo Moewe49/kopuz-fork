@@ -26,6 +26,23 @@ pub fn Artist(
 ) -> Element {
     let is_server = config.read().active_source == MusicSource::Server;
 
+    // Same lazy initial sync as the Albums page, so opening Artists first
+    // either fills the library or surfaces the failure with a retry.
+    let mut has_fetched = use_signal(|| false);
+    use_effect(move || {
+        if is_server && !*has_fetched.read() {
+            has_fetched.set(true);
+            if library.read().jellyfin_tracks.is_empty() {
+                spawn(async move {
+                    let _ = crate::server::subsonic_sync::sync_server_library(
+                        library, config, false,
+                    )
+                    .await;
+                });
+            }
+        }
+    });
+
     rsx! {
         div {
             class: if cfg!(target_os = "android") { "px-4 pt-2 pb-28" } else { "p-8 pb-24" },

@@ -56,9 +56,39 @@ pub async fn sync_server_library(
 
     info!("Starting server library sync for service: {:?}", service);
 
+    library.write().sync_in_progress = true;
+    let result = sync_inner(
+        service,
+        &server_url,
+        &token,
+        &user_id,
+        &device_id,
+        library,
+        clear_first,
+    )
+    .await;
+
+    {
+        let mut lib = library.write();
+        lib.sync_in_progress = false;
+        lib.sync_error = result.as_ref().err().cloned();
+    }
+
+    result
+}
+
+async fn sync_inner(
+    service: MusicService,
+    server_url: &str,
+    token: &str,
+    user_id: &str,
+    device_id: &str,
+    mut library: Signal<Library>,
+    clear_first: bool,
+) -> Result<(), String> {
     match service {
         MusicService::Jellyfin => {
-            let remote = JellyfinClient::new(&server_url, Some(&token), &device_id, Some(&user_id));
+            let remote = JellyfinClient::new(server_url, Some(token), device_id, Some(user_id));
             let mut out_albums = Vec::new();
             let mut out_tracks = Vec::new();
             let mut out_genres = Vec::new();
@@ -136,8 +166,12 @@ pub async fn sync_server_library(
                             }
                         }
 
-                        let bitrate_kbps = item.bitrate.unwrap_or(0) / 1000;
+                        let bitrate_kbps = item.audio_bitrate() / 1000;
+                        let bit_depth = item.audio_bit_depth();
+                        let sample_rate = item.audio_sample_rate();
+                        let format = item.audio_format();
                         let bitrate_u16 = bitrate_kbps.min(u16::MAX as u32) as u16;
+                        let replay_gain = item.replay_gain_info();
 
                         out_tracks.push(Track {
                             path: PathBuf::from(path_str),
@@ -153,8 +187,11 @@ pub async fn sync_server_library(
                                 .unwrap_or_default(),
                             album: item.album.unwrap_or_default(),
                             duration: item.run_time_ticks.unwrap_or(0) / 10_000_000,
-                            khz: item.sample_rate.unwrap_or(0),
+                            khz: sample_rate,
                             bitrate: bitrate_u16,
+                            bit_depth,
+                            replay_gain,
+                            format,
                             track_number: item.index_number,
                             disc_number: item.parent_index_number,
                             musicbrainz_release_id: None,
@@ -184,10 +221,10 @@ pub async fn sync_server_library(
                     if let Some(tags) = &artist.image_tags {
                         if let Some(tag) = tags.get("Primary") {
                             let url = utils::jellyfin_image::jellyfin_image_url(
-                                &server_url,
+                                server_url,
                                 &artist.id,
                                 Some(tag.as_str()),
-                                Some(&token),
+                                Some(token),
                                 512,
                                 90,
                             );
@@ -271,7 +308,7 @@ pub async fn sync_server_library(
                 tracks,
                 genres,
                 artist_images,
-            } = fetch_subsonic_library(service, &server_url, &user_id, &token).await?;
+            } = fetch_subsonic_library(service, server_url, user_id, token).await?;
             let mut lib_write = library.write();
             if clear_first {
                 let old_albums = std::mem::take(&mut lib_write.jellyfin_albums);
@@ -345,7 +382,7 @@ pub async fn sync_server_library(
             // Without this the YT branch was a no-op and those views were
             // empty — the "library albums/artist alles leer" report.
             info!("Fetching YouTube Music library (liked songs)...");
-            let yt = ::server::ytmusic::YouTubeMusicClient::with_cookies(token.clone());
+            let yt = ::server::ytmusic::YouTubeMusicClient::with_cookies(token.to_string());
             let mut tracks = match yt.get_liked_songs().await {
                 Ok(t) => t,
                 Err(e) => {
@@ -428,6 +465,13 @@ pub async fn sync_server_library(
     }
 
     Ok(())
+}
+
+pub async fn retry_library_sync(
+    library: Signal<Library>,
+    config: Signal<AppConfig>,
+) -> Result<(), String> {
+    sync_server_library(library, config, false).await
 }
 
 pub async fn fetch_subsonic_library(
@@ -538,6 +582,7 @@ pub async fn fetch_subsonic_library(
                     format!("{}:{}:none", provider_prefix, song.id)
                 };
 
+                let replay_gain = song.replay_gain_info();
                 tracks_out.push(Track {
                     path: PathBuf::from(song_path),
                     album_id: album_id_prefixed.clone(),
@@ -547,6 +592,16 @@ pub async fn fetch_subsonic_library(
                     duration: song.duration.unwrap_or(0),
                     khz: song.sampling_rate.unwrap_or(0),
                     bitrate: bitrate_u16,
+                    bit_depth: song
+                        .bit_depth
+                        .and_then(|b| u8::try_from(b).ok())
+                        .unwrap_or(0),
+                    replay_gain,
+                    format: song
+                        .suffix
+                        .as_deref()
+                        .map(str::to_ascii_uppercase)
+                        .unwrap_or_default(),
                     track_number: song.track,
                     disc_number: song.disc_number,
                     musicbrainz_release_id: None,

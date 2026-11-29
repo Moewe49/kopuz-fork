@@ -234,6 +234,22 @@ fn TrackMetadata(
     #[props(default = None)]
     on_cover_hold: Option<EventHandler<()>>,
 ) -> Element {
+    let config = use_context::<Signal<AppConfig>>();
+    let ctrl_for_quality = use_context::<PlayerController>();
+    // Toggle on: full stats incl. bitrate. Off: the plain bitrate line as before.
+    let stats = if config.read().show_audio_quality {
+        ctrl_for_quality
+            .current_track_snapshot
+            .read()
+            .as_ref()
+            .map(|t| t.quality(true).join(" · "))
+            .unwrap_or_default()
+    } else if current_song_bitrate() > 0 {
+        format!("{} kbps", current_song_bitrate())
+    } else {
+        String::new()
+    };
+
     // The hold gesture: a 500ms timer armed on touch-down and cancelled by a
     // lift or a scroll, so only a deliberate press-and-hold fires. contextmenu
     // is swallowed so the webview's native long-press image menu doesn't fight
@@ -307,6 +323,7 @@ fn TrackMetadata(
                     h3 { class: "text-lg text-white/50 line-clamp-1", "{current_song_album}" }
                 }
             }
+            crate::sleep_timer::SleepTimerButton { large: true }
             if let Some(toggle) = on_toggle_favorite {
                 button {
                     class: if is_favorite {
@@ -327,8 +344,8 @@ fn TrackMetadata(
         div {
             class: "flex items-center gap-4 text-xs text-white/50 mb-6 w-full",
             style: "max-width: 420px;",
-            if current_song_bitrate() > 0 {
-                span { style: "font-size: 10px;", "{current_song_bitrate} kbps" }
+            if !stats.is_empty() {
+                span { style: "font-size: 10px;", "{stats}" }
             }
         }
     }
@@ -446,25 +463,14 @@ pub fn Fullscreen(
             )
         };
 
-        let new_key = format!("{title}|{track_path}");
+        // read (not peek): toggling word-sync must reload the lyrics on screen
+        let word_sync = config.read().prefer_word_synced_lyrics;
+        let new_key = format!("{title}|{track_path}|ws{word_sync}");
         if *last_key.peek() == new_key {
             return;
         }
         last_key.set(new_key);
-        let (server_url, server_token, server_user_id, prefer_local) = {
-            let conf = config.peek();
-            let prefer_local = conf.prefer_local_lyrics;
-            if let Some(server) = &conf.server {
-                (
-                    Some(server.url.clone()),
-                    server.access_token.clone(),
-                    server.user_id.clone(),
-                    prefer_local,
-                )
-            } else {
-                (None, None, None, prefer_local)
-            }
-        };
+        let settings = hooks::lyrics::LyricsSettings::from_config(&config.peek());
 
         let fetch_id = fetch_gen.peek().wrapping_add(1);
         fetch_gen.set(fetch_id);
@@ -474,40 +480,25 @@ pub fn Fullscreen(
             return;
         }
 
-        if let Some(cached) =
-            utils::lyrics::cached_lyrics(&artist, &title, &album, duration, &track_path)
-        {
-            let display = cached.or_else(|| {
-                Some(utils::lyrics::Lyrics::Plain(
-                    i18n::t("lyrics_not_found").to_string(),
-                ))
-            });
-            lyrics.set(Some(display));
+        let track = hooks::lyrics::LyricsTrack {
+            artist,
+            title,
+            album,
+            duration,
+            path: track_path,
+        };
+
+        if let Some(cached) = hooks::lyrics::cached(&track, &settings) {
+            lyrics.set(Some(hooks::lyrics::display_cached(cached)));
             return;
         }
 
         lyrics.set(None);
 
         spawn(async move {
-            let result = utils::lyrics::fetch_lyrics(
-                &artist,
-                &title,
-                &album,
-                duration,
-                &track_path,
-                server_url.as_deref(),
-                server_token.as_deref(),
-                server_user_id.as_deref(),
-                prefer_local,
-            )
-            .await;
+            let result = hooks::lyrics::load(&track, &settings).await;
             if *fetch_gen.peek() == fetch_id {
-                let display = result.or_else(|| {
-                    Some(utils::lyrics::Lyrics::Plain(
-                        i18n::t("lyrics_not_found").to_string(),
-                    ))
-                });
-                lyrics.set(Some(display));
+                lyrics.set(Some(hooks::lyrics::display(result)));
             }
         });
     });

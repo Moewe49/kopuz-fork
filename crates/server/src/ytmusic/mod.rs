@@ -40,6 +40,7 @@ pub mod decipher;
 pub mod discover;
 pub mod innertube;
 pub mod isolated_profile;
+pub mod lyrics;
 pub mod manual_cookies;
 pub mod mix;
 pub mod mutations;

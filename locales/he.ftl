@@ -548,5 +548,68 @@ delete_album_confirm = Permanently delete “{ $name }” and its files from dis
 delete_album_failed = Could not delete { $count } file(s); they were kept in your library.
 delete_saved_server = Delete Saved Server
 delete_saved_server_confirm = Remove “{ $name }” from your saved servers?
-playlist_tracks_added = Added { $count } track(s) to the playlist
+playlist_tracks_added = Added { $count } tracks to { $playlist }
 playlist_add_failed = Could not add to the playlist: { $error }
+
+# --- port/audio ---
+show_quality_column = Show quality column
+library_column_quality = Quality
+bit_depth = Bit depth
+audio_format = Format
+show_audio_quality = Show audio quality
+replay_gain = Volume normalization
+replay_gain_mode_off = Off
+replay_gain_mode_track = Track
+replay_gain_mode_album = Album
+replay_gain_mode_auto = Auto
+replay_gain_prevent_clipping = Prevent clipping
+replay_gain_preamp = Pre-amp
+replay_gain_fallback = Default gain
+# --- port/player ---
+sleep_timer_end_of_track = End of track
+sleep_timer_left = Sleeping in { $minutes } min
+listening_week = 7 ימים
+listening_month = 30 ימים
+listening_year = שנה
+listening_all_time = מאז ומעולם
+listening_plays = { $count } השמעות
+listening_hours = { $hours } שעות
+listening_top_artists = האמנים המובילים
+listening_top_albums = האלבומים המובילים
+listening_top_tracks = Top tracks
+listening_stats_empty = No plays recorded yet. Stats start filling from your next listen and stay on this device.
+listening_tab_stats = Stats
+listening_tab_most_played = Most played
+# --- port/sidebar ---
+playlist_track_added = Added { $count } track to { $playlist }
+playlist_track_already_holds = { $playlist } already contains this track
+playlist_already_holds = { $playlist } already contains all of these tracks
+playlist_tracks_skipped = ({ $count } already in the playlist)
+show_sidebar_playlists = Show playlists in sidebar
+sidebar_playlist_covers = Show playlist covers in sidebar
+# --- port/mixes ---
+refresh_mixes = Refresh mixes
+mixes_loading = Building your mixes…
+mixes_empty_hint = Like or play a few songs to get mixes made for you.
+mixes_failed = Could not build your mixes right now. Check your connection and try again.
+# --- port/lyrics ---
+lyrics_failed = Couldn't load lyrics: { $reason }
+lyrics_failed_offline = no connection to the lyrics source
+lyrics_failed_timeout = the lyrics source took too long to answer
+lyrics_failed_auth = the music server refused the request (sign in again?)
+lyrics_failed_http = the lyrics source answered with an error ({ $status })
+lyrics_failed_parse = the lyrics source sent data that could not be read
+lyrics_offset = Lyrics offset
+lyrics_offset_description = Positive values show lyrics later, negative earlier. Applies to all tracks; use the - / + buttons in the lyrics view to adjust a single track.
+lyrics_offset_earlier = Lyrics earlier
+lyrics_offset_later = Lyrics later
+lyrics_offset_reset = Reset this track's offset
+lyrics_offset_reset_all = Reset
+lyrics_offset_clear_tracks = Clear per-track offsets ({ $count })
+prefer_word_synced_lyrics = Look for word-synced lyrics
+prefer_word_synced_lyrics_description = Keeps searching an online source (NetEase Cloud Music) for lyrics timed per word, even when line-timed lyrics were found. Uses more network requests and sends the title and artist to music.163.com. Ignored when "Prefer local lyrics" is on.
+romanize_lyrics = Romanize lyrics
+romanize_lyrics_description = Shows a Latin reading under lines in Korean, Japanese kana, Chinese and other scripts. Japanese kanji is not read.
+# --- port/libui ---
+library_read_failed = { $entity } could not be loaded
+retry = Retry

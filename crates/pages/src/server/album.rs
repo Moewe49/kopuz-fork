@@ -1,5 +1,7 @@
 use crate::server::download_manager::{DownloadQueue, DownloadStatus, queue_downloads};
+use crate::server::subsonic_sync::retry_library_sync;
 use components::dots_menu::{DotsMenu, MenuAction};
+use components::load_failed::LoadFailed;
 use components::playlist_modal::PlaylistModal;
 use components::selection_bar::SelectionBar;
 use components::track_row::TrackRow;
@@ -11,43 +13,6 @@ use server::jellyfin::JellyfinClient;
 use server::subsonic::SubsonicClient;
 use std::collections::HashSet;
 use std::path::PathBuf;
-
-/// Collects the outcome of a batch of add-to-playlist calls so the page can
-/// show a single toast instead of silently dropping errors.
-#[derive(Default)]
-pub struct PlaylistAddTally {
-    added: usize,
-    first_error: Option<String>,
-}
-
-impl PlaylistAddTally {
-    pub fn record(&mut self, result: Result<(), String>) {
-        match result {
-            Ok(()) => self.added += 1,
-            Err(e) => {
-                self.first_error.get_or_insert(e);
-            }
-        }
-    }
-
-    /// Message for the outcome, or `None` if nothing was attempted.
-    pub fn message(&self) -> Option<String> {
-        match (&self.first_error, self.added) {
-            (Some(e), _) => Some(i18n::t_with("playlist_add_failed", &[("error", e.clone())])),
-            (None, 0) => None,
-            (None, n) => Some(i18n::t_with(
-                "playlist_tracks_added",
-                &[("count", n.to_string())],
-            )),
-        }
-    }
-
-    pub fn report(&self) {
-        if let Some(msg) = self.message() {
-            components::toast::show_toast(msg);
-        }
-    }
-}
 
 #[component]
 pub fn JellyfinAlbum(
@@ -143,10 +108,28 @@ pub fn JellyfinAlbum(
         MenuAction::new(remove_from_cache_text.as_str(), "fa-solid fa-trash").destructive(),
     ];
 
+    let (sync_error, syncing) = {
+        let lib = library.read();
+        (lib.sync_error.clone(), lib.sync_in_progress)
+    };
+
     rsx! {
         div {
             if jellyfin_albums().is_empty() {
-                p { class: "text-slate-500", "{i18n::t(\"no_albums_found\")}" }
+                if let Some(err) = sync_error {
+                    LoadFailed {
+                        entity: i18n::t("albums"),
+                        message: err,
+                        busy: syncing,
+                        on_retry: move |_| {
+                            spawn(async move {
+                                let _ = retry_library_sync(library, config).await;
+                            });
+                        },
+                    }
+                } else {
+                    p { class: "text-slate-500", "{i18n::t(\"no_albums_found\")}" }
+                }
             } else {
                 div { class: "grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-6",
                     for (album_id_val, album_title, artist, cover_url) in jellyfin_albums() {
@@ -185,8 +168,8 @@ pub fn JellyfinAlbum(
                                                 }
                                             }
                                         }
-                                        h3 { class: "text-white font-medium truncate", "{album_title}" }
-                                        p { class: "text-sm text-stone-400 truncate", "{artist}" }
+                                        h3 { class: "text-white font-medium truncate", title: "{album_title}", "{album_title}" }
+                                        p { class: "text-sm text-stone-400 truncate", title: "{artist}", "{artist}" }
                                     }
 
                                     div {
@@ -289,6 +272,11 @@ pub fn JellyfinAlbumDetails(
         let id = album_id_sig.read();
         lib.jellyfin_albums.iter().find(|a| a.id == *id).cloned()
     });
+
+    let (failure, syncing) = {
+        let lib = library.read();
+        (lib.sync_error.clone(), lib.sync_in_progress)
+    };
 
     let album_tracks = use_memo(move || {
         let lib = library.read();
@@ -431,7 +419,7 @@ pub fn JellyfinAlbumDetails(
                         if !selected_paths.is_empty() {
                             let pid = playlist_id.clone();
                             spawn(async move {
-                                let mut tally = crate::server::album::PlaylistAddTally::default();
+                                let mut tally = components::playlist_add::PlaylistAddTally::for_server(&playlist_store.peek(), &pid);
                                 let conf = config.peek();
                                 if let Some(server) = &conf.server {
                                     let Some(token) = server.access_token.as_ref() else { return; };
@@ -448,7 +436,7 @@ pub fn JellyfinAlbumDetails(
                                                 let parts: Vec<&str> = path.to_str().unwrap_or_default().split(':').collect();
                                                 if parts.len() >= 2 {
                                                     let item_id = parts[1];
-                                                    tally.record(remote.add_to_playlist(&pid, item_id).await);
+                                                    tally.add(item_id, remote.add_to_playlist(&pid, item_id)).await;
                                                 }
                                             }
                                         }
@@ -459,7 +447,7 @@ pub fn JellyfinAlbumDetails(
                                                 let parts: Vec<&str> = path.to_str().unwrap_or_default().split(':').collect();
                                                 if parts.len() >= 2 {
                                                     let item_id = parts[1];
-                                                    tally.record(remote.add_to_playlist(&pid, item_id).await);
+                                                    tally.add(item_id, remote.add_to_playlist(&pid, item_id)).await;
                                                 }
                                             }
                                         }
@@ -474,13 +462,14 @@ pub fn JellyfinAlbumDetails(
                                                     .split(':')
                                                     .collect();
                                                 if parts.len() >= 2 {
-                                                    tally.record(yt.add_to_playlist(&pid, parts[1]).await);
+                                                    tally.add(parts[1], yt.add_to_playlist(&pid, parts[1])).await;
                                                 }
                                             }
                                         }
                                     }
                                 }
                                 tally.report();
+                                tally.sync_store(playlist_store);
                             });
                         }
                         show_playlist_modal.set(false);
@@ -848,53 +837,37 @@ pub fn JellyfinAlbumDetails(
             }
 
             div {
-                if album_tracks().is_empty() {
+                if album_tracks().is_empty() && failure.is_some() {
+                    LoadFailed {
+                        entity: i18n::t("tracks"),
+                        message: failure.clone().unwrap_or_default(),
+                        busy: syncing,
+                        on_retry: move |_| {
+                            spawn(async move {
+                                let _ = retry_library_sync(library, config).await;
+                            });
+                        },
+                    }
+                } else if album_tracks().is_empty() {
                     div { class: "py-12 flex flex-col items-center justify-center text-slate-600",
                         i { class: "fa-regular fa-folder-open text-4xl mb-4" }
                         p { class: "text-lg", "{i18n::t(\"no_songs_here\")}" }
                     }
                 } else {
-                    if is_modern {
-                        div {
-                            class: "grid px-3 py-2 text-[10px] font-bold uppercase tracking-widest border-b mb-1",
-                            style: "grid-template-columns: 40px 1fr 180px 56px 40px; color: rgba(255,255,255,0.25); border-color: rgba(255,255,255,0.06);",
-                            div {}
-                            div { "{i18n::t(\"title\")}" }
-                            div { "{i18n::t(\"artist\")}" }
-                            div { class: "text-right pr-2", i { class: "fa-regular fa-clock" } }
-                            div {}
-                        }
-                    } else {
-                        div { class: "grid grid-cols-[auto_1fr_1fr_auto_auto] gap-4 px-2 py-2 border-b border-white/5 text-sm font-medium text-slate-500 mb-2 uppercase tracking-wider",
-                            div { class: "flex items-center w-24 shrink-0",
-                                div { class: "mr-4 flex items-center justify-center w-6 h-6 shrink-0",
-                                    button {
-                                        class: if !album_tracks().is_empty() && album_tracks().iter().all(|(track, _)| selected_tracks.read().contains(&track.path)) {
-                                            "w-4 h-4 rounded border border-indigo-400 bg-indigo-500 text-white flex items-center justify-center transition-colors"
-                                        } else {
-                                            "w-4 h-4 rounded border border-white/20 bg-white/5 hover:border-white/50 transition-colors"
-                                        },
-                                        aria_label: "Select all tracks",
-                                        onclick: move |_| {
-                                            let tracks = album_tracks();
-                                            let all_selected = !tracks.is_empty() && tracks.iter().all(|(track, _)| selected_tracks.read().contains(&track.path));
-                                            if all_selected {
-                                                selected_tracks.write().clear();
-                                                is_selection_mode.set(false);
-                                            } else {
-                                                selected_tracks.set(tracks.into_iter().map(|(track, _)| track.path).collect());
-                                                is_selection_mode.set(true);
-                                            }
-                                        },
-                                        if !album_tracks().is_empty() && album_tracks().iter().all(|(track, _)| selected_tracks.read().contains(&track.path)) {
-                                            i { class: "fa-solid fa-check", style: "font-size: 9px;" }
-                                        }
-                                    }
-                                }
+                    components::header::Header {
+                        is_modern,
+                        is_album: true,
+                        is_selection_mode: is_selection_mode(),
+                        all_selected: !album_tracks().is_empty() && album_tracks().iter().all(|(track, _)| selected_tracks.read().contains(&track.path)),
+                        on_select_all: Some(EventHandler::new(move |select_all: bool| {
+                            if select_all {
+                                selected_tracks.set(album_tracks().into_iter().map(|(track, _)| track.path).collect());
+                                is_selection_mode.set(true);
+                            } else {
+                                selected_tracks.write().clear();
+                                is_selection_mode.set(false);
                             }
-                            div { "{i18n::t(\"title\")}" }
-                            div { "{i18n::t(\"album\")}" }
-                        }
+                        })),
                     }
                 }
                 div { class: "flex-1 min-h-0 w-full flex flex-col overflow-hidden",

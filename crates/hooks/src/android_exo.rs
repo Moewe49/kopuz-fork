@@ -22,6 +22,9 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
+
+use crate::sleep_timer::{ListenTracker, transition_is_natural};
 
 /// Upcoming tracks kept resolved ahead of the current one in ExoPlayer's
 /// playlist. Bigger = more resilient to a refill hiccup / a background stall
@@ -176,11 +179,54 @@ pub fn set_autoradio(on: bool) {
     AUTORADIO_ON.store(on, Ordering::Release);
 }
 
+fn replay_gain_settings() -> &'static Mutex<config::ReplayGainSettings> {
+    static S: OnceLock<Mutex<config::ReplayGainSettings>> = OnceLock::new();
+    S.get_or_init(|| Mutex::new(config::ReplayGainSettings::default()))
+}
+
+/// Mirror of `config.replay_gain`. Applies to items resolved from now on; items
+/// already queued in ExoPlayer keep their gain until they are refilled.
+pub fn set_replay_gain(settings: config::ReplayGainSettings) {
+    *replay_gain_settings()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = settings;
+}
+
+/// ReplayGain factor for the item at mirror position `index`, or `None` when
+/// normalization is off. Attenuation only: the service cannot boost above the
+/// user volume, so factors above 1 are reported as 1.
+fn replay_gain_factor(track: &Track, index: usize, local_file: Option<&str>) -> Option<f32> {
+    let settings = *replay_gain_settings()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if settings.mode == config::ReplayGainMode::Off {
+        return None;
+    }
+    let mut info = track.replay_gain;
+    if info.is_empty()
+        && let Some(path) = local_file
+    {
+        info = reader::replaygain::read(std::path::Path::new(path));
+    }
+    let album_context = {
+        let m = mirror().lock().unwrap_or_else(|e| e.into_inner());
+        let album_of = |i: usize| m.tracks.get(i).map(|t| t.album_id.as_str());
+        config::album_context(
+            &track.album_id,
+            index.checked_sub(1).and_then(album_of),
+            album_of(index + 1),
+        )
+    };
+    Some(settings.linear_gain(info, album_context).min(1.0))
+}
+
 // --- Shared playback state: engine writes, the Dioxus driver reads. ----------
 static CUR_INDEX: AtomicUsize = AtomicUsize::new(0);
 static INDEX_DIRTY: AtomicBool = AtomicBool::new(false);
 static PLAYING: AtomicBool = AtomicBool::new(false);
 static POSITION_MS: AtomicI64 = AtomicI64::new(0);
+/// How much of the current track was actually heard (see [`ListenTracker`]).
+static LISTEN: Mutex<ListenTracker> = Mutex::new(ListenTracker::new());
 /// ExoPlayer's authoritative media duration — the ONLY reliable source when
 /// track metadata has none (e.g. YT search results). 0 = not yet known.
 static DURATION_MS: AtomicI64 = AtomicI64::new(0);
@@ -272,6 +318,11 @@ fn engine_tx() -> &'static Sender<Cmd> {
                         eprintln!("[exo] stall retry");
                         rt.block_on(handle_cmd(Cmd::PlayFrom { position_ms: 0 }));
                     }
+                    let deadline = SLEEP_DEADLINE.load(Ordering::Acquire);
+                    if deadline != 0 && sleep_now_secs() >= deadline {
+                        SLEEP_DEADLINE.store(0, Ordering::Release);
+                        pause();
+                    }
                     std::thread::sleep(std::time::Duration::from_millis(120));
                 }
             });
@@ -298,14 +349,32 @@ fn coalesce_events(events: Vec<ExoEvent>) -> Vec<ExoEvent> {
     let last_transition = events
         .iter()
         .rposition(|e| matches!(e, ExoEvent::Transition { .. }));
+    // A dropped natural transition must still count as one for the sleep timer
+    // and play counting, even when a later skip is what survives.
+    let any_natural = events.iter().any(|e| {
+        matches!(e, ExoEvent::Transition { reason, .. } if transition_is_natural(*reason))
+    });
     let mut out = Vec::new();
     let mut newest_state = None;
     for (i, ev) in events.into_iter().enumerate() {
         match ev {
             ExoEvent::State { .. } => newest_state = Some(ev),
-            ExoEvent::Transition { .. } => {
+            ExoEvent::Transition {
+                media_id,
+                index,
+                reason,
+            } => {
                 if Some(i) == last_transition {
-                    out.push(ev);
+                    let reason = if any_natural && !transition_is_natural(reason) {
+                        crate::sleep_timer::TRANSITION_REASON_AUTO
+                    } else {
+                        reason
+                    };
+                    out.push(ExoEvent::Transition {
+                        media_id,
+                        index,
+                        reason,
+                    });
                 }
             }
             // Superseded by a later transition → drop; otherwise still current.
@@ -378,7 +447,9 @@ async fn resolve_item(
     let downloaded = offline_key(track)
         .and_then(|k| offline.get(&k).cloned())
         .filter(|p| std::path::Path::new(p).exists());
+    let mut local_file: Option<String> = None;
     let url = if let Some(local) = downloaded {
+        local_file = Some(local.clone());
         format!("file://{local}")
     } else if let Some(vid) = video_id(track) {
         let yt = ::server::ytmusic::YouTubeMusicClient::with_cookies(
@@ -402,11 +473,13 @@ async fn resolve_item(
             }
         }
     } else if std::path::Path::new(&id).exists() {
+        local_file = Some(id.clone());
         format!("file://{id}")
     } else {
         return None;
     };
-    Some(serde_json::json!({
+    let gain = replay_gain_factor(track, index, local_file.as_deref());
+    let mut item = serde_json::json!({
         "url": url,
         "mediaId": index.to_string(),
         "title": track.title,
@@ -414,7 +487,11 @@ async fn resolve_item(
         "album": track.album,
         "artworkUrl": cover_url(track),
         "durationMs": (track.duration as i64).saturating_mul(1000),
-    }))
+    });
+    if let Some(gain) = gain {
+        item["gain"] = serde_json::json!(gain);
+    }
+    Some(item)
 }
 
 /// How a refill's first batch reaches ExoPlayer.
@@ -516,7 +593,12 @@ fn send_items(items: Vec<serde_json::Value>, replace_pending: &mut bool) {
 
 async fn handle_cmd(cmd: Cmd) {
     let position_ms = match cmd {
-        Cmd::PlayFrom { position_ms } | Cmd::Reresolve { position_ms } => position_ms,
+        Cmd::PlayFrom { position_ms } => {
+            // A new queue / restart: nothing heard so far belongs to it.
+            reset_listen();
+            position_ms
+        }
+        Cmd::Reresolve { position_ms } => position_ms,
         Cmd::ReorderUpcoming => return handle_reorder_upcoming().await,
     };
     let (start, cookies, offline) = {
@@ -783,9 +865,72 @@ fn maybe_prefetch_autoradio(position_ms: i64, duration_ms: i64) {
     });
 }
 
+fn reset_listen() {
+    LISTEN.lock().unwrap_or_else(|e| e.into_inner()).reset();
+}
+
+/// Log the track that just finished as a play, but only if it ended naturally
+/// (`natural`: auto-advance / queue end — never a manual skip or seek) and was
+/// actually heard for at least half its length (or 30s when the length is
+/// unknown). Heard time is accumulated from position ticks, so seeking to the
+/// end does not count. Runs on the engine thread, so it also counts plays that
+/// finish while the app is backgrounded. Always resets the listen counter, which
+/// also stops a Transition followed by Ended from counting twice.
+fn record_finished_play(natural: bool) {
+    let dur_ms = DURATION_MS.load(Ordering::Acquire);
+    let heard = {
+        let mut l = LISTEN.lock().unwrap_or_else(|e| e.into_inner());
+        let heard = l.heard_enough(dur_ms);
+        l.reset();
+        heard
+    };
+    if !natural || !heard {
+        return;
+    }
+    let track = {
+        let m = mirror().lock().unwrap_or_else(|e| e.into_inner());
+        m.tracks.get(m.index).cloned()
+    };
+    if let Some(t) = track {
+        let dur = if dur_ms > 0 {
+            (dur_ms / 1000) as u64
+        } else {
+            t.duration
+        };
+        config::plays::record(&config::plays::event_now(
+            &t.path.to_string_lossy(),
+            &t.title,
+            &t.artist,
+            &t.album,
+            dur,
+        ));
+    }
+}
+
+/// The end-of-track sleep timer fired: stop ExoPlayer pausing at item ends and
+/// make sure we are paused. Returns whether it was armed.
+fn fire_sleep_eot() -> bool {
+    if SLEEP_EOT.swap(false, Ordering::AcqRel) {
+        systemint::exo_set_pause_at_end(false);
+        pause();
+        true
+    } else {
+        false
+    }
+}
+
 async fn handle_event(ev: ExoEvent) {
     match ev {
-        ExoEvent::Transition { media_id, .. } => {
+        ExoEvent::Transition {
+            media_id, reason, ..
+        } => {
+            let natural = transition_is_natural(reason);
+            record_finished_play(natural);
+            // ExoPlayer already paused itself at the item end (pause-at-end);
+            // a manual skip / queue change leaves the timer armed.
+            if natural {
+                fire_sleep_eot();
+            }
             // New track → the previous track's duration must not leak onto it
             // (ExoPlayer reports the fresh one within ~a tick once loaded).
             DURATION_MS.store(0, Ordering::Release);
@@ -844,6 +989,10 @@ async fn handle_event(ev: ExoEvent) {
             PLAYING.store(playing, Ordering::Release);
             if position_ms >= 0 {
                 POSITION_MS.store(position_ms, Ordering::Release);
+                LISTEN
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .on_tick(playing, position_ms, Instant::now());
             }
             if duration_ms > 0 {
                 DURATION_MS.store(duration_ms, Ordering::Release);
@@ -852,6 +1001,13 @@ async fn handle_event(ev: ExoEvent) {
             maybe_prefetch_autoradio(position_ms, duration_ms);
         }
         ExoEvent::Ended => {
+            record_finished_play(true);
+            // End-of-track sleep timer: stop here, don't recover/advance or seed
+            // autoradio.
+            if fire_sleep_eot() {
+                eprintln!("[exo] ended — sleep timer paused playback");
+                return;
+            }
             // ExoPlayer ran out of items. If the mirror still has tracks ahead,
             // the look-ahead window under-filled (a resolve failed / a refill
             // lagged) — recover by resolving+playing from the next track instead
@@ -1037,6 +1193,34 @@ pub fn reorder_upcoming(
         m.attempts.clear();
     }
     let _ = engine_tx().send(Cmd::ReorderUpcoming);
+}
+
+/// Sleep timer mirror, enforced on the engine thread because the Dioxus loop
+/// is suspended while the screen is off (the main sleep-timer scenario).
+/// `SLEEP_DEADLINE` is unix seconds, 0 = none.
+static SLEEP_DEADLINE: AtomicU64 = AtomicU64::new(0);
+static SLEEP_EOT: AtomicBool = AtomicBool::new(false);
+
+pub fn set_sleep(deadline_secs: u64, end_of_track: bool) {
+    SLEEP_DEADLINE.store(deadline_secs, Ordering::Release);
+    let was = SLEEP_EOT.swap(end_of_track, Ordering::AcqRel);
+    if was != end_of_track {
+        // ExoPlayer itself pauses at the end of the item, so the next track is
+        // never audible and a manual skip does not consume the timer.
+        systemint::exo_set_pause_at_end(end_of_track);
+    }
+}
+
+/// True while the engine still holds an unfired timer.
+pub fn sleep_armed() -> bool {
+    SLEEP_DEADLINE.load(Ordering::Acquire) != 0 || SLEEP_EOT.load(Ordering::Acquire)
+}
+
+fn sleep_now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 pub fn pause() {

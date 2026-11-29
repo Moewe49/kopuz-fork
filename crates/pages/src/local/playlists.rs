@@ -78,18 +78,7 @@ pub fn LocalPlaylists(
     let cover_for = |pid: &str| -> Option<utils::CoverUrl> {
         let store = playlist_store.read();
         let playlist = store.playlists.iter().find(|p| p.id == pid)?;
-
-        playlist
-            .cover_path
-            .as_ref()
-            .and_then(|path| utils::format_artwork_url(Some(path)))
-            .or_else(|| {
-                let first_path = playlist.tracks.first()?;
-                let track = lib.tracks.iter().find(|t| t.path == *first_path)?;
-                let album = lib.albums.iter().find(|a| a.id == track.album_id)?;
-
-                utils::format_artwork_url(album.cover_path.as_ref())
-            })
+        components::sidebar_playlists::local_playlist_cover(playlist, &lib, None)
     };
 
     rsx! {
@@ -215,7 +204,7 @@ pub fn LocalPlaylists(
                                                 }
                                                 div { class: "flex items-start justify-between gap-2",
                                                     div { class: "min-w-0 flex-1",
-                                                        h3 { class: "text-xl font-bold text-white mb-1 truncate", "{playlist.name}" }
+                                                            h3 { class: "text-xl font-bold text-white mb-1 truncate", title: "{playlist.name}", "{playlist.name}" }
                                                         {
                                                             let count = playlist.tracks.len();
                                                             let track_text = i18n::t_with(
@@ -323,7 +312,7 @@ pub fn LocalPlaylists(
                                                     }
                                                     div { class: "flex items-start justify-between gap-2",
                                                         div { class: "min-w-0 flex-1",
-                                                            h3 { class: "text-xl font-bold text-white mb-1 truncate", "{fname}" }
+                                                            h3 { class: "text-xl font-bold text-white mb-1 truncate", title: "{fname}", "{fname}" }
                                                             p { class: "text-sm text-slate-400", "{count} playlists" }
                                                         }
                                                         div { onclick: move |evt| evt.stop_propagation(),
@@ -400,7 +389,7 @@ pub fn LocalPlaylists(
                                                     }
                                                     div { class: "flex items-start justify-between gap-2",
                                                         div { class: "min-w-0 flex-1",
-                                                            h3 { class: "text-xl font-bold text-white mb-1 truncate", "{playlist.name}" }
+                                                        h3 { class: "text-xl font-bold text-white mb-1 truncate", title: "{playlist.name}", "{playlist.name}" }
                                                             {
                                                                 let count = playlist.tracks.len();
                                                                 let track_text = i18n::t_with(

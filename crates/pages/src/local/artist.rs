@@ -183,11 +183,10 @@ pub fn LocalArtist(
     let mut add_tracks_to_playlist = move |playlist_id: String, paths: Vec<PathBuf>| {
         let mut store = playlist_store.write();
         if let Some(playlist) = store.playlists.iter_mut().find(|p| p.id == playlist_id) {
-            for path in paths {
-                if !playlist.tracks.contains(&path) {
-                    playlist.tracks.push(path);
-                }
-            }
+            let mut tally =
+                components::playlist_add::PlaylistAddTally::local(playlist.name.clone());
+            tally.record_counts(playlist.add_unique(paths));
+            tally.report();
         }
     };
 
@@ -262,7 +261,7 @@ pub fn LocalArtist(
                                             }
                                         }
                                     }
-                                    h3 { class: "text-white font-medium truncate text-center w-full group-hover:text-indigo-400 transition-colors", "{artist}" }
+                                    h3 { class: "text-white font-medium truncate text-center w-full group-hover:text-indigo-400 transition-colors", title: "{artist}", "{artist}" }
                                 }
                             }
                         }
@@ -463,8 +462,8 @@ pub fn LocalArtist(
                                                                     }
                                                                 }
                                                             }
-                                                            h3 { class: "text-white font-medium truncate", "{album.title}" }
-                                                            p { class: "text-sm text-stone-400 truncate", "{album.artist}" }
+                                                            h3 { class: "text-white font-medium truncate", title: "{album.title}", "{album.title}" }
+                                                            p { class: "text-sm text-stone-400 truncate", title: "{album.artist}", "{album.artist}" }
                                                         }
 
                                                         div { class: "absolute bottom-3 right-3",

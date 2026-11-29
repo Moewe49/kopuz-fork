@@ -776,6 +776,7 @@ fn render_continue_listening(
                         let key = track.path.to_string_lossy().to_string();
                         let album_id_click = album_id_opt.clone();
                         let album_id_play = album_id_opt.clone();
+                        let subtitle_tooltip = format!("{} — {}", artist, album_title);
                         rsx! {
                             div {
                                 key: "{key}",
@@ -815,8 +816,8 @@ fn render_continue_listening(
                                         i { class: "fa-solid fa-play text-white text-xs ml-0.5" }
                                     }
                                 }
-                                h3 { class: "text-white font-semibold truncate text-sm", "{title}" }
-                                p { class: "text-xs truncate mt-0.5 text-white/50", "{artist} — {album_title}" }
+                                h3 { class: "text-white font-semibold truncate text-sm", title: "{title}", "{title}" }
+                                p { class: "text-xs truncate mt-0.5 text-white/50", title: "{subtitle_tooltip}", "{artist} — {album_title}" }
                             }
                         }
                     }
@@ -874,8 +875,8 @@ fn render_listen_now(
                                     i { class: "fa-solid fa-play text-white text-xs ml-0.5" }
                                 }
                             }
-                            h3 { class: "text-white font-semibold truncate text-sm", "{album.title}" }
-                            p { class: "text-xs truncate mt-0.5", style: "color: rgba(255,255,255,0.45);", "{album.artist}" }
+                            h3 { class: "text-white font-semibold truncate text-sm", title: "{album.title}", "{album.title}" }
+                            p { class: "text-xs truncate mt-0.5", style: "color: rgba(255,255,255,0.45);", title: "{album.artist}", "{album.artist}" }
                         }
                     }
                 }
@@ -899,8 +900,8 @@ fn render_listen_now(
                                 div { class: "absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors duration-300" }
                             }
                             div { class: "p-4 flex-1 min-w-0 flex flex-col justify-center",
-                                h3 { class: "text-white font-bold truncate text-sm md:text-base", "{album.title}" }
-                                p { class: "text-xs text-white/50 truncate font-semibold mt-1", "{album.artist}" }
+                                h3 { class: "text-white font-bold truncate text-sm md:text-base", title: "{album.title}", "{album.title}" }
+                                p { class: "text-xs text-white/50 truncate font-semibold mt-1", title: "{album.artist}", "{album.artist}" }
                             }
                             div { class: "opacity-0 group-hover:opacity-100 transition-all duration-300",
                                 div {
@@ -976,7 +977,7 @@ fn render_top_artists(
                             }
                             div { class: "absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors duration-300 rounded-full" }
                         }
-                        h3 { class: "text-white font-bold truncate text-center px-1 text-sm md:text-base", "{artist}" }
+                        h3 { class: "text-white font-bold truncate text-center px-1 text-sm md:text-base", title: "{artist}", "{artist}" }
                     }
                 }
             }
@@ -1050,8 +1051,8 @@ fn render_albums_row(
                                 i { class: "fa-solid fa-play text-xs ml-0.5" }
                             }
                         }
-                        h3 { class: "text-white font-bold truncate text-sm md:text-base px-1", "{album.title}" }
-                        p { class: "text-xs md:text-sm text-white/50 truncate px-1 font-semibold mt-1", "{album.artist}" }
+                        h3 { class: "text-white font-bold truncate text-sm md:text-base px-1", title: "{album.title}", "{album.title}" }
+                        p { class: "text-xs md:text-sm text-white/50 truncate px-1 font-semibold mt-1", title: "{album.artist}", "{album.artist}" }
                     }
                 }
             }
@@ -1163,8 +1164,8 @@ fn render_playlists(
                                     div { class: "absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors duration-300" }
                                 }
                                 div {
-                                    h3 { class: "text-white font-bold truncate text-sm md:text-base px-1 group-hover:text-indigo-400 transition-colors", "{name}" }
-                                    p { class: "text-xs md:text-sm text-white/40 truncate px-1 font-semibold mt-1", "{track_count_text}" }
+                                    h3 { class: "text-white font-bold truncate text-sm md:text-base px-1 group-hover:text-indigo-400 transition-colors", title: "{name}", "{name}" }
+                                    p { class: "text-xs md:text-sm text-white/40 truncate px-1 font-semibold mt-1", title: "{track_count_text}", "{track_count_text}" }
                                 }
                             }
                         }

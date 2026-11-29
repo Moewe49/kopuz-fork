@@ -12,6 +12,36 @@ use utils;
 #[cfg(not(target_arch = "wasm32"))]
 use player::decoder;
 
+/// Max cached ReplayGain tag reads per session.
+#[cfg(not(target_arch = "wasm32"))]
+const REPLAY_GAIN_CACHE_CAP: usize = 5000;
+
+/// Process-wide per-path cache of lazy tag reads (including "no tags"), so a
+/// file is parsed at most once per session.
+#[cfg(not(target_arch = "wasm32"))]
+fn cached_tag_gain(
+    path: &std::path::Path,
+    read: impl FnOnce(&std::path::Path) -> config::ReplayGainInfo,
+) -> config::ReplayGainInfo {
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<
+        Mutex<HashMap<std::path::PathBuf, config::ReplayGainInfo>>,
+    > = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(hit) = cache.lock().ok().and_then(|c| c.get(path).copied()) {
+        return hit;
+    }
+    // Read outside the lock so slow IO never blocks other lookups.
+    let info = read(path);
+    if let Ok(mut c) = cache.lock() {
+        if c.len() >= REPLAY_GAIN_CACHE_CAP {
+            c.clear();
+        }
+        c.insert(path.to_path_buf(), info);
+    }
+    info
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum LoopMode {
     None,
@@ -111,6 +141,53 @@ impl PlayerController {
     pub fn get_track_at(&self, idx: usize) -> Option<Track> {
         let idx = self.get_queue_index(idx)?;
         self.queue.peek().get(idx).cloned()
+    }
+
+    /// Push ReplayGain settings to the active playback engine (cpal player, and the
+    /// ExoPlayer service mirror on Android).
+    pub fn apply_replay_gain(&self, settings: config::ReplayGainSettings) {
+        let mut player = self.player;
+        player.write().set_replay_gain(settings);
+        #[cfg(target_os = "android")]
+        crate::android_exo::set_replay_gain(settings);
+    }
+
+    /// ReplayGain values for a track: server/scan-time values, else a lazy tag read of
+    /// a local file (libraries scanned before ReplayGain support carry none).
+    /// Skipped entirely while normalization is off.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn replay_gain_for(&self, track: &Track) -> config::ReplayGainInfo {
+        if self.config.peek().replay_gain.mode == config::ReplayGainMode::Off
+            || !track.replay_gain.is_empty()
+        {
+            return track.replay_gain;
+        }
+        if track.path.is_absolute() {
+            return cached_tag_gain(&track.path, |p| {
+                if p.is_file() {
+                    reader::replaygain::read(p)
+                } else {
+                    config::ReplayGainInfo::default()
+                }
+            });
+        }
+        track.replay_gain
+    }
+
+    /// True when the track at queue position `idx` plays next to a track of the same
+    /// album (shuffle-aware via `get_track_at`).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn album_context_at(&self, idx: usize) -> bool {
+        let Some(track) = self.get_track_at(idx) else {
+            return false;
+        };
+        let prev = idx.checked_sub(1).and_then(|i| self.get_track_at(i));
+        let next = self.get_track_at(idx + 1);
+        config::album_context(
+            &track.album_id,
+            prev.as_ref().map(|t| t.album_id.as_str()),
+            next.as_ref().map(|t| t.album_id.as_str()),
+        )
     }
 
     /// Retrieves the current track
@@ -463,6 +540,10 @@ impl PlayerController {
                 .next()
                 .unwrap_or_default()
                 .to_ascii_lowercase();
+            #[cfg(not(target_arch = "wasm32"))]
+            let replay_gain = self.replay_gain_for(&track);
+            #[cfg(not(target_arch = "wasm32"))]
+            let album_context = self.album_context_at(idx);
             let is_radio_item = scheme.as_str() == "radio";
             let is_soundcloud_item = scheme.as_str() == "soundcloud";
             let is_server_item = matches!(
@@ -540,6 +621,8 @@ impl PlayerController {
                                     album: track.album.clone(),
                                     duration: std::time::Duration::from_secs(track.duration),
                                     artwork: Some(cover_url),
+                                    replay_gain,
+                                    album_context,
                                 };
                                 let result = if use_crossfade {
                                     player.write().crossfade_to(
@@ -722,6 +805,7 @@ impl PlayerController {
                     let current_queue_index_for_yt = self.current_queue_index;
                     let mut current_song_duration_for_yt = self.current_song_duration;
                     let mut current_song_bitrate_for_yt = self.current_song_bitrate;
+                    let mut snapshot_for_yt = self.current_track_snapshot;
                     // Physical queue slot for the metadata write-backs below — the
                     // resolve closure's `get_mut` indexes the raw Vec, so the
                     // display/shuffle `idx` would hit the wrong track in shuffle.
@@ -793,6 +877,21 @@ impl PlayerController {
                                             current_song_duration_for_yt.set(secs);
                                         }
                                     }
+                                    // Record the resolved codec so the quality readout can
+                                    // show it (YT tracks carry no format metadata).
+                                    if *play_generation.read() == current_gen {
+                                        let label = info.format.label().to_string();
+                                        if let Some(p) = phys_idx
+                                            && let Some(t) = queue_for_yt.write().get_mut(p)
+                                        {
+                                            t.format = label.clone();
+                                        }
+                                        if *current_queue_index_for_yt.peek() == idx
+                                            && let Some(s) = snapshot_for_yt.write().as_mut()
+                                        {
+                                            s.format = label;
+                                        }
+                                    }
                                     // Surface the resolved stream bitrate (kbps) for the
                                     // debug readout — 128 anon vs ~270 Premium. Write it
                                     // back onto the queue Track too (YT tracks carry no
@@ -808,6 +907,9 @@ impl PlayerController {
                                         }
                                         if *current_queue_index_for_yt.peek() == idx {
                                             current_song_bitrate_for_yt.set(kbps);
+                                            if let Some(s) = snapshot_for_yt.write().as_mut() {
+                                                s.bitrate = kbps;
+                                            }
                                         }
                                     }
                                     // Recovery closure for mid-track URL expiry:
@@ -961,6 +1063,8 @@ impl PlayerController {
                                         resolved_duration_secs,
                                     ),
                                     artwork: Some(cover_url.clone()),
+                                    replay_gain,
+                                    album_context,
                                 };
 
                                 let result = if use_crossfade {
@@ -1316,6 +1420,8 @@ impl PlayerController {
                                                     track.duration,
                                                 ),
                                                 artwork: Some(path_str),
+                                                replay_gain: Default::default(),
+                                                album_context: false,
                                             };
                                             player.write().update_metadata(new_meta);
                                         }
@@ -1337,6 +1443,8 @@ impl PlayerController {
                                 album: track.album.clone(),
                                 duration: std::time::Duration::from_secs(track.duration),
                                 artwork: Some(cover_url.clone()),
+                                replay_gain: Default::default(),
+                                album_context: false,
                             };
 
                             let started = {
@@ -1625,6 +1733,8 @@ impl PlayerController {
                             album: track.album.clone(),
                             duration: std::time::Duration::from_secs(track.duration),
                             artwork,
+                            replay_gain,
+                            album_context,
                         };
 
                         let result = if use_crossfade {
@@ -2264,6 +2374,9 @@ impl PlayerController {
             duration: u64::MAX,
             khz: 0,
             bitrate: 0,
+            bit_depth: 0,
+            replay_gain: Default::default(),
+            format: String::new(),
             track_number: None,
             disc_number: None,
             musicbrainz_release_id: None,
@@ -2648,5 +2761,26 @@ mod history_tests {
         assert_eq!(h.len(), MAX_HISTORY);
         assert_eq!(h.first(), Some(&50));
         assert_eq!(h.last(), Some(&249));
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod replay_gain_cache_tests {
+    use super::cached_tag_gain;
+    use std::cell::Cell;
+    use std::path::Path;
+
+    #[test]
+    fn reads_each_path_once_even_when_untagged() {
+        let calls = Cell::new(0);
+        let p = Path::new("/nonexistent/replay_gain_cache_test.flac");
+        for _ in 0..3 {
+            let info = cached_tag_gain(p, |_| {
+                calls.set(calls.get() + 1);
+                config::ReplayGainInfo::default()
+            });
+            assert!(info.is_empty());
+        }
+        assert_eq!(calls.get(), 1);
     }
 }

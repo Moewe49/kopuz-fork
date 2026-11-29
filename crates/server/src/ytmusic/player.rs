@@ -46,6 +46,15 @@ impl AudioFormat {
         }
     }
 
+    /// Display label; YouTube's webm audio is Opus.
+    pub fn label(self) -> &'static str {
+        match self {
+            AudioFormat::Webm => "OPUS",
+            AudioFormat::M4a => "M4A",
+            AudioFormat::Mp3 => "MP3",
+        }
+    }
+
     fn from_mime(mime: &str) -> Option<AudioFormat> {
         if mime.contains("webm") {
             Some(AudioFormat::Webm)
@@ -477,9 +486,11 @@ fn pick_plain_format(json: &Value, client: YouTubeClient) -> Option<YtStreamInfo
         // higher bitrate than the original — so picking purely on bitrate plays
         // a translation with no error anywhere. A format with no `audioTrack`
         // at all is a video without dubs, which is the common case.
-        let dubbed = f
-            .get("audioTrack")
-            .is_some_and(|t| !t.get("audioIsDefault").and_then(|v| v.as_bool()).unwrap_or(false));
+        let dubbed = f.get("audioTrack").is_some_and(|t| {
+            !t.get("audioIsDefault")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+        });
         if dubbed {
             continue;
         }
