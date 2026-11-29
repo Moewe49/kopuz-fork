@@ -50,7 +50,8 @@ pub fn LyricsView(
     // Clear functions when the component is dropped
     use_drop(move || {
         let _cleanup = eval(&format!(
-            "if (window.__{layout}_updateLyrics) delete window.__{layout}_updateLyrics"
+            "if (window.__{layout}_stopLyrics) window.__{layout}_stopLyrics(); \
+             delete window.__{layout}_updateLyrics; delete window.__{layout}_stopLyrics;"
         ));
     });
 
@@ -72,19 +73,84 @@ pub fn LyricsView(
                 let activeClass = "{active_class}";
                 let inactiveClass = "{inactive_class}";
 
-                // Word-timed lines hold one span per word with its start in data-cs.
-                let paintWords = (el, time) => {{
-                    for (const w of el.querySelectorAll('[data-cs]')) {{
-                        w.style.opacity = time >= +w.dataset.cs ? '' : '0.45';
+                // Word-timed lines hold one span per word: data-cs is its start and data-ce its
+                // end in seconds. The active line's words are wiped left to right by sliding a
+                // hard-edged gradient clipped to the text, driven by a requestAnimationFrame
+                // loop that extrapolates the player clock between the Rust ticks.
+                const UNSUNG_ALPHA = 0.45;
+                const MAX_FILL_SECS = 1.2;
+                const MAX_EXTRAPOLATE_SECS = 0.3;
+                const FILL_STEPS = 200;
+                const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+                let clock = {{ time: 0, at: performance.now(), playing: false }};
+                let frame = 0;
+
+                let clockNow = () => {{
+                    if (!clock.playing) return clock.time;
+                    const elapsed = (performance.now() - clock.at) / 1000;
+                    return clock.time + Math.min(elapsed, MAX_EXTRAPOLATE_SECS);
+                }};
+                let words = (el) => el.querySelectorAll('[data-cs]');
+                let mode = () => reduceMotion.matches ? 'reduced' : 'smooth';
+                let primeWords = (el) => {{
+                    if (!reduceMotion.matches) {{
+                        const sung = 'rgba(255,255,255,1)';
+                        const unsung = `rgba(255,255,255,${{UNSUNG_ALPHA}})`;
+                        for (const w of words(el)) {{
+                            w.style.color = 'transparent';
+                            w.style.webkitTextFillColor = 'transparent';
+                            w.style.backgroundImage = `linear-gradient(to right, ${{sung}} 0%, ${{sung}} 46%, ${{unsung}} 54%, ${{unsung}} 100%)`;
+                            w.style.backgroundSize = '220% 100%';
+                            w.style.backgroundRepeat = 'no-repeat';
+                            w.style.backgroundPositionX = '99%';
+                            w.style.webkitBackgroundClip = 'text';
+                            w.style.backgroundClip = 'text';
+                        }}
                     }}
+                    el.dataset.primed = mode();
                 }};
                 let clearWords = (el) => {{
-                    for (const w of el.querySelectorAll('[data-cs]')) {{
-                        w.style.opacity = '';
+                    for (const w of words(el)) {{
+                        w.style.cssText = '';
+                        delete w.dataset.step;
+                    }}
+                    delete el.dataset.primed;
+                }};
+                let paintWords = (el, time) => {{
+                    if (el.dataset.primed !== mode()) {{
+                        clearWords(el);
+                        primeWords(el);
+                    }}
+                    for (const w of words(el)) {{
+                        const start = +w.dataset.cs;
+                        if (reduceMotion.matches) {{
+                            // no motion: the word simply lights up when it starts
+                            const o = time >= start ? '' : String(UNSUNG_ALPHA);
+                            if (w.style.opacity !== o) w.style.opacity = o;
+                            continue;
+                        }}
+                        const span = Math.max(Math.min(+w.dataset.ce - start, MAX_FILL_SECS), 0.05);
+                        const fill = Math.min(Math.max((time - start) / span, 0), 1);
+                        const step = Math.round(fill * FILL_STEPS);
+                        if (w.dataset.step !== String(step)) {{
+                            w.dataset.step = String(step);
+                            w.style.backgroundPositionX = (99 - (step / FILL_STEPS) * 98) + '%';
+                        }}
                     }}
                 }};
+                let tick = () => {{
+                    frame = 0;
+                    if (!currEl || !currEl.isConnected || !currEl.querySelector('[data-cs]')) return;
+                    paintWords(currEl, clockNow());
+                    frame = requestAnimationFrame(tick);
+                }};
+                window.__{layout}_stopLyrics = () => {{
+                    if (frame) cancelAnimationFrame(frame);
+                    frame = 0;
+                }};
 
-                window.__{layout}_updateLyrics = (nextIndex, time) => {{
+                window.__{layout}_updateLyrics = (nextIndex, time, playing) => {{
+                    clock = {{ time, at: performance.now(), playing }};
                     let nextEl = document.getElementById(`{layout}-lyrics-${{nextIndex}}`)
                     if (currEl != nextEl) {{
                         if (currEl) {{
@@ -101,6 +167,9 @@ pub fn LyricsView(
                     }}
                     if (nextEl) {{
                         paintWords(nextEl, time);
+                        if (!frame && nextEl.querySelector('[data-cs]')) {{
+                            frame = requestAnimationFrame(tick);
+                        }}
                     }}
                 }}
             "#,
@@ -126,6 +195,7 @@ pub fn LyricsView(
                     let offset_secs =
                         config.peek().lyrics_offset_for(&track_key.peek()) as f64 / 1000.0;
                     let current_time = ctrl.displayed_progress_secs_f64() - offset_secs;
+                    let playing = *ctrl.is_playing.peek();
                     // Binary search to find the active line.
                     // `partition_point(|t| t <= current_time)` returns the index of the first
                     // timestamp greater than `current_time`.
@@ -138,7 +208,7 @@ pub fn LyricsView(
                         }
                     {
                         let _ = eval(&format!(
-                            "window.__{layout}_updateLyrics({current_line_index}, {current_time})"
+                            "window.__{layout}_updateLyrics({current_line_index}, {current_time}, {playing})"
                         ));
 
                         sleep_duration_ms = times
@@ -149,7 +219,7 @@ pub fn LyricsView(
                             .unwrap_or(50);
                     } else {
                         // we are before the first line, invalidate current line
-                        let _ = eval(&format!("window.__{layout}_updateLyrics(-1, 0)"));
+                        let _ = eval(&format!("window.__{layout}_updateLyrics(-1, {current_time}, {playing})"));
                         sleep_duration_ms = 50;
                     }
 
@@ -195,10 +265,11 @@ pub fn LyricsView(
                                         if line.chunks.is_empty() {
                                             "{line.text}"
                                         } else {
-                                            for (j, chunk) in line.chunks.iter().enumerate() {
+                                            for (j, (chunk, end)) in line.chunks.iter().zip(utils::lyrics::chunk_end_times(lines, i)).enumerate() {
                                                 span {
                                                     key: "{j}",
                                                     "data-cs": "{chunk.start_time}",
+                                                    "data-ce": "{end}",
                                                     "{chunk.text}"
                                                 }
                                             }

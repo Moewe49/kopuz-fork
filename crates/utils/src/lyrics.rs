@@ -1020,11 +1020,7 @@ fn parse_lrc(lrc_text: &str) -> Vec<LyricLine> {
                         let text = text.trim().to_string();
                         if !text.is_empty() {
                             for t in &current_timestamps {
-                                lines.push(LyricLine {
-                                    chunks: Vec::new(),
-                                    start_time: *t,
-                                    text: text.clone(),
-                                });
+                                lines.push(lrc_line(*t, &text));
                             }
                             current_timestamps.clear();
                         }
@@ -1060,11 +1056,7 @@ fn parse_lrc(lrc_text: &str) -> Vec<LyricLine> {
         }
 
         for t in current_timestamps {
-            lines.push(LyricLine {
-                chunks: Vec::new(),
-                start_time: t,
-                text: text.clone(),
-            });
+            lines.push(lrc_line(t, &text));
         }
     }
 
@@ -1088,6 +1080,93 @@ fn parse_lrc(lrc_text: &str) -> Vec<LyricLine> {
     }
 
     merged
+}
+
+/// One parsed LRC line; enhanced `<mm:ss.xx>` word tags become chunks.
+fn lrc_line(start_time: f64, text: &str) -> LyricLine {
+    let (text, chunks) = split_enhanced_words(start_time, text);
+    LyricLine {
+        start_time,
+        text,
+        chunks,
+    }
+}
+
+/// Splits enhanced-LRC text (`Hel<00:01.30>lo <00:01.60>world`) into plain text and word
+/// chunks. Text without valid tags is returned unchanged with no chunks, and so is a line
+/// with a single chunk, since one timing carries nothing a line time does not.
+fn split_enhanced_words(line_start: f64, text: &str) -> (String, Vec<LyricChunk>) {
+    let mut chunks: Vec<LyricChunk> = Vec::new();
+    let mut plain = String::new();
+    let mut at = line_start;
+    let mut saw_tag = false;
+    let mut rest = text;
+    while !rest.is_empty() {
+        let tag = rest.find('<').and_then(|open| {
+            let close = open + rest[open..].find('>')?;
+            let time = parse_lrc_time(&rest[open + 1..close])?;
+            Some((open, close, time))
+        });
+        let (segment, next_at, advance) = match tag {
+            Some((open, close, time)) => {
+                saw_tag = true;
+                (&rest[..open], Some(time), close + 1)
+            }
+            None => (rest, None, rest.len()),
+        };
+        plain.push_str(segment);
+        if !segment.is_empty() {
+            match chunks.last_mut() {
+                // a bare space between tags belongs to the word before it
+                Some(last) if segment.trim().is_empty() => last.text.push_str(segment),
+                _ => chunks.push(LyricChunk {
+                    start_time: at,
+                    text: segment.to_string(),
+                }),
+            }
+        }
+        if let Some(time) = next_at {
+            at = time;
+        }
+        rest = &rest[advance..];
+    }
+    if !saw_tag {
+        return (text.to_string(), Vec::new());
+    }
+    let plain = plain.trim().to_string();
+    if let Some(first) = chunks.first_mut() {
+        first.text = first.text.trim_start().to_string();
+    }
+    if let Some(last) = chunks.last_mut() {
+        last.text = last.text.trim_end().to_string();
+    }
+    chunks.retain(|c| !c.text.is_empty());
+    if chunks.len() < 2 {
+        return (plain, Vec::new());
+    }
+    (plain, chunks)
+}
+
+/// When each chunk of `lines[index]` stops being sung: the next chunk's start, and for the
+/// last chunk the next line's start, or a short beat when there is none after it.
+pub fn chunk_end_times(lines: &[LyricLine], index: usize) -> Vec<f64> {
+    const LAST_CHUNK_FALLBACK_SECS: f64 = 0.35;
+    let Some(line) = lines.get(index) else {
+        return Vec::new();
+    };
+    let line_end = lines.get(index + 1).map(|next| next.start_time);
+    line.chunks
+        .iter()
+        .enumerate()
+        .map(|(k, chunk)| {
+            line.chunks
+                .get(k + 1)
+                .map(|next| next.start_time)
+                .or(line_end)
+                .filter(|end| *end > chunk.start_time)
+                .unwrap_or(chunk.start_time + LAST_CHUNK_FALLBACK_SECS)
+        })
+        .collect()
 }
 
 fn parse_lrc_time(time_str: &str) -> Option<f64> {
@@ -1246,5 +1325,58 @@ mod word_sync_tests {
             prefer_word_timed(Err(LyricsFailure::Network), line(false)),
             Ok(Some(line(false)))
         );
+    }
+}
+
+#[cfg(test)]
+mod enhanced_lrc_tests {
+    use super::*;
+
+    #[test]
+    fn enhanced_tags_become_chunks_and_leave_clean_text() {
+        let lines = parse_lrc("[00:01.00]<00:01.10>Hel<00:01.30>lo <00:01.60>world<00:02.00>");
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text, "Hello world");
+        let texts: Vec<_> = lines[0].chunks.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(texts, ["Hel", "lo ", "world"]);
+        assert!((lines[0].chunks[1].start_time - 1.3).abs() < 1e-9);
+    }
+
+    #[test]
+    fn plain_lrc_is_unchanged() {
+        let lines = parse_lrc("[00:01.00]Hello <b> world
+[00:03.00]Next");
+        assert_eq!(lines[0].text, "Hello <b> world");
+        assert!(lines[0].chunks.is_empty());
+        assert_eq!(lines.len(), 2);
+    }
+
+    #[test]
+    fn a_single_tag_is_stripped_without_chunks() {
+        let lines = parse_lrc("[00:01.00]<00:01.10>Hello");
+        assert_eq!(lines[0].text, "Hello");
+        assert!(lines[0].chunks.is_empty());
+    }
+
+    #[test]
+    fn chunk_ends_use_next_chunk_then_next_line_then_a_beat() {
+        let chunk = |t: f64| LyricChunk {
+            start_time: t,
+            text: "x".into(),
+        };
+        let line = |t: f64, chunks: Vec<LyricChunk>| LyricLine {
+            start_time: t,
+            text: "x".into(),
+            chunks,
+        };
+        let lines = vec![
+            line(1.0, vec![chunk(1.0), chunk(1.5)]),
+            line(4.0, vec![chunk(4.0), chunk(4.2)]),
+        ];
+        assert_eq!(chunk_end_times(&lines, 0), vec![1.5, 4.0]);
+        let ends = chunk_end_times(&lines, 1);
+        assert_eq!(ends[0], 4.2);
+        assert!((ends[1] - 4.55).abs() < 1e-9);
+        assert!(chunk_end_times(&lines, 9).is_empty());
     }
 }
