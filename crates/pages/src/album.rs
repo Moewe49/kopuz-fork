@@ -145,7 +145,10 @@ pub fn Album(
                                                         }
                                                     })
                                                     .collect();
-                                                let mut added = Vec::new();
+                                                let mut tally = components::playlist_add::PlaylistAddTally::for_server(
+                                                    &playlist_store.peek(),
+                                                    &pid,
+                                                );
                                                 match service {
                                                     MusicService::Jellyfin => {
                                                         let remote = JellyfinClient::new(
@@ -155,17 +158,13 @@ pub fn Album(
                                                             Some(&user_id),
                                                         );
                                                         for id in &item_ids {
-                                                            if remote.add_to_playlist(&pid, id).await.is_ok() {
-                                                                added.push(id.clone());
-                                                            }
+                                                            tally.add(id, remote.add_to_playlist(&pid, id)).await;
                                                         }
                                                     }
                                                     MusicService::Subsonic | MusicService::Custom => {
                                                         let remote = SubsonicClient::new(&url, &user_id, &token);
                                                         for id in &item_ids {
-                                                            if remote.add_to_playlist(&pid, id).await.is_ok() {
-                                                                added.push(id.clone());
-                                                            }
+                                                            tally.add(id, remote.add_to_playlist(&pid, id)).await;
                                                         }
                                                     }
                                                     MusicService::YtMusic => {
@@ -173,30 +172,12 @@ pub fn Album(
                                                             token.clone(),
                                                         );
                                                         for id in &item_ids {
-                                                            if yt
-                                                                .add_to_playlist(&pid, id)
-                                                                .await
-                                                                .is_ok()
-                                                            {
-                                                                added.push(id.clone());
-                                                            }
+                                                            tally.add(id, yt.add_to_playlist(&pid, id)).await;
                                                         }
                                                     }
                                                 }
-                                                if !added.is_empty() {
-                                                    let mut store = playlist_store.write();
-                                                    if let Some(pl) = store
-                                                        .jellyfin_playlists
-                                                        .iter_mut()
-                                                        .find(|p| p.id == pid)
-                                                    {
-                                                        for id in added {
-                                                            if !pl.tracks.contains(&id) {
-                                                                pl.tracks.push(id);
-                                                            }
-                                                        }
-                                                    }
-                                                }
+                                                tally.report();
+                                                tally.sync_store(playlist_store);
                                             });
                                         }
                                     } else {
@@ -206,11 +187,11 @@ pub fn Album(
                                             .iter_mut()
                                             .find(|p| p.id == playlist_id)
                                         {
-                                            for path in tracks {
-                                                if !playlist.tracks.contains(&path) {
-                                                    playlist.tracks.push(path);
-                                                }
-                                            }
+                                            let mut tally = components::playlist_add::PlaylistAddTally::local(
+                                                playlist.name.clone(),
+                                            );
+                                            tally.record_counts(playlist.add_unique(tracks));
+                                            tally.report();
                                         }
                                     }
                                 }

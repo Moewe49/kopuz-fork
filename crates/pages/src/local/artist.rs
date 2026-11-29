@@ -183,11 +183,10 @@ pub fn LocalArtist(
     let mut add_tracks_to_playlist = move |playlist_id: String, paths: Vec<PathBuf>| {
         let mut store = playlist_store.write();
         if let Some(playlist) = store.playlists.iter_mut().find(|p| p.id == playlist_id) {
-            for path in paths {
-                if !playlist.tracks.contains(&path) {
-                    playlist.tracks.push(path);
-                }
-            }
+            let mut tally =
+                components::playlist_add::PlaylistAddTally::local(playlist.name.clone());
+            tally.record_counts(playlist.add_unique(paths));
+            tally.report();
         }
     };
 

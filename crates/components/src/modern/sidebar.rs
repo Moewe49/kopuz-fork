@@ -76,7 +76,11 @@ const SECTIONS: &[(&str, &[NavItem])] = &[
     ),
 ];
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 const TOOL_ITEMS: &[NavItem] = &[
     NavItem {
         key: "ytdlp",
@@ -265,6 +269,15 @@ pub fn SidebarModern(props: SidebarProps) -> Element {
                     }
                 }
 
+                if !collapsed {
+                    crate::sidebar_playlists::SidebarPlaylists {
+                        modern: true,
+                        on_select: move |id: String| {
+                            props.on_select_playlist.call(id);
+                            if is_android { mobile_collapsed.set(true); }
+                        },
+                    }
+                }
                 div { class: "mx-3 my-2 h-px", style: "background: rgba(255,255,255,0.06);" }
                 for item in TOOL_ITEMS {
                     ModernNavItem {

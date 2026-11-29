@@ -297,7 +297,7 @@ pub fn JellyfinLibrary(
                         if !selected_paths.is_empty() {
                             let pid = playlist_id.clone();
                             spawn(async move {
-                                let mut tally = crate::server::album::PlaylistAddTally::default();
+                                let mut tally = components::playlist_add::PlaylistAddTally::for_server(&playlist_store.peek(), &pid);
                                 let conf = config.peek();
                                 if let Some(server) = &conf.server {
                                     let Some(token) = server.access_token.as_ref() else { return; };
@@ -318,7 +318,7 @@ pub fn JellyfinLibrary(
                                                     .collect();
                                                 if parts.len() >= 2 {
                                                     let item_id = parts[1];
-                                                    tally.record(remote.add_to_playlist(&pid, item_id).await);
+                                                    tally.add(item_id, remote.add_to_playlist(&pid, item_id)).await;
                                                 }
                                             }
                                         }
@@ -337,7 +337,7 @@ pub fn JellyfinLibrary(
                                                     .collect();
                                                 if parts.len() >= 2 {
                                                     let item_id = parts[1];
-                                                    tally.record(remote.add_to_playlist(&pid, item_id).await);
+                                                    tally.add(item_id, remote.add_to_playlist(&pid, item_id)).await;
                                                 }
                                             }
                                         }
@@ -352,13 +352,14 @@ pub fn JellyfinLibrary(
                                                     .split(':')
                                                     .collect();
                                                 if parts.len() >= 2 {
-                                                    tally.record(yt.add_to_playlist(&pid, parts[1]).await);
+                                                    tally.add(parts[1], yt.add_to_playlist(&pid, parts[1])).await;
                                                 }
                                                 }
                                             }
                                         }
                                     }
                                 tally.report();
+                                tally.sync_store(playlist_store);
                             });
                         }
                         show_playlist_modal.set(false);

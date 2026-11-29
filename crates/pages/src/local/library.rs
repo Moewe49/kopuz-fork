@@ -187,17 +187,14 @@ pub fn LocalLibrary(
                     on_add_to_playlist: move |playlist_id: String| {
                         let mut store = playlist_store.write();
                         if let Some(playlist) = store.playlists.iter_mut().find(|p| p.id == playlist_id) {
-                            if is_selection_mode() {
-                                for path in selected_tracks.read().iter() {
-                                    if !playlist.tracks.contains(path) {
-                                        playlist.tracks.push(path.clone());
-                                    }
-                                }
-                            } else if let Some(path) = selected_track_for_playlist.read().clone() {
-                                if !playlist.tracks.contains(&path) {
-                                    playlist.tracks.push(path);
-                                }
-                            }
+                            let paths: Vec<_> = if is_selection_mode() {
+                                selected_tracks.read().iter().cloned().collect()
+                            } else {
+                                selected_track_for_playlist.read().iter().cloned().collect()
+                            };
+                            let mut tally = components::playlist_add::PlaylistAddTally::local(playlist.name.clone());
+                            tally.record_counts(playlist.add_unique(paths));
+                            tally.report();
                         }
                         show_playlist_modal.set(false);
                         active_menu_track.set(None);

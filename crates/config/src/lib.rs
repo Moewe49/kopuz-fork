@@ -732,6 +732,13 @@ pub struct AppConfig {
     /// ReplayGain / volume normalization. Applied separately from the user volume.
     #[serde(default)]
     pub replay_gain: ReplayGainSettings,
+    // port/sidebar
+    /// Optional playlist list under the sidebar navigation.
+    #[serde(default)]
+    pub show_sidebar_playlists: bool,
+    /// Show cover art in that list; playlists without art keep the icon.
+    #[serde(default)]
+    pub sidebar_playlist_covers: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1046,6 +1053,9 @@ impl Default for AppConfig {
             show_quality_column: false,
             show_audio_quality: false,
             replay_gain: ReplayGainSettings::default(),
+            // port/sidebar
+            show_sidebar_playlists: false,
+            sidebar_playlist_covers: false,
         }
     }
 }

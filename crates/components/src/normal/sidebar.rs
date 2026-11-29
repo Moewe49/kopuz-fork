@@ -13,7 +13,11 @@ struct SidebarItem {
     icon: &'static str,
 }
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 const TOP_MENU: &[SidebarItem] = &[
     SidebarItem {
         key: "home",
@@ -394,6 +398,15 @@ pub fn SidebarNormal(props: SidebarProps) -> Element {
                                     order.swap(idx, idx + 1);
                                     config.write().sidebar_order = order;
                                 }
+                            },
+                        }
+                    }
+                    if !*is_collapsed.read() {
+                        crate::sidebar_playlists::SidebarPlaylists {
+                            modern: false,
+                            on_select: move |id: String| {
+                                props.on_select_playlist.call(id);
+                                if is_android { mobile_collapsed.set(true); }
                             },
                         }
                     }

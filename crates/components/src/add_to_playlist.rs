@@ -14,6 +14,7 @@ use dioxus::prelude::*;
 use reader::PlaylistStore;
 use reader::models::Track;
 
+use crate::playlist_add::playlist_name;
 use crate::playlist_modal::PlaylistModal;
 use crate::toast::show_toast;
 
@@ -98,17 +99,17 @@ pub fn AddToPlaylistHost(
                     // Optimistic local reflect + remote add to the YT playlist.
                     {
                         let mut s = store.write();
-                        if let Some(pl) =
-                            s.jellyfin_playlists.iter_mut().find(|p| p.id == playlist_id)
+                        if let Some(pl) = s
+                            .jellyfin_playlists
+                            .iter_mut()
+                            .find(|p| p.id == playlist_id)
                             && !pl.tracks.contains(&vid)
                         {
                             pl.tracks.push(vid.clone());
                         }
                     }
                     let conf = cfg.peek().clone();
-                    if let Some(token) =
-                        conf.server.as_ref().and_then(|s| s.access_token.clone())
-                    {
+                    if let Some(token) = conf.server.as_ref().and_then(|s| s.access_token.clone()) {
                         let yt = server::ytmusic::YouTubeMusicClient::with_cookies(token);
                         let _ = yt.add_to_playlist(&playlist_id, &vid).await;
                     }
@@ -144,12 +145,15 @@ pub fn AddToPlaylistHost(
         }
     };
     let mut create_local = move |name: String, track: Track| {
-        playlist_store.write().playlists.push(reader::models::Playlist {
-            id: uuid::Uuid::new_v4().to_string(),
-            name,
-            tracks: vec![track.path.clone()],
-            cover_path: None,
-        });
+        playlist_store
+            .write()
+            .playlists
+            .push(reader::models::Playlist {
+                id: uuid::Uuid::new_v4().to_string(),
+                name,
+                tracks: vec![track.path.clone()],
+                cover_path: None,
+            });
     };
 
     // Server add/create: dispatch on the active service. Optimistically
@@ -161,7 +165,10 @@ pub fn AddToPlaylistHost(
         };
         {
             let mut store = playlist_store.write();
-            if let Some(pl) = store.jellyfin_playlists.iter_mut().find(|p| p.id == playlist_id)
+            if let Some(pl) = store
+                .jellyfin_playlists
+                .iter_mut()
+                .find(|p| p.id == playlist_id)
                 && !pl.tracks.contains(&item_id)
             {
                 pl.tracks.push(item_id.clone());
@@ -192,8 +199,7 @@ pub fn AddToPlaylistHost(
                     let Some(user_id) = server.user_id.as_ref() else {
                         return;
                     };
-                    let remote =
-                        server::subsonic::SubsonicClient::new(&server.url, user_id, token);
+                    let remote = server::subsonic::SubsonicClient::new(&server.url, user_id, token);
                     let _ = remote.add_to_playlist(&playlist_id, &item_id).await;
                 }
                 MusicService::YtMusic => {
@@ -238,8 +244,7 @@ pub fn AddToPlaylistHost(
                     let Some(user_id) = server.user_id.as_ref() else {
                         return;
                     };
-                    let remote =
-                        server::subsonic::SubsonicClient::new(&server.url, user_id, token);
+                    let remote = server::subsonic::SubsonicClient::new(&server.url, user_id, token);
                     remote.create_playlist(&name, &[item_id.as_str()]).await
                 }
                 MusicService::YtMusic => {
@@ -273,15 +278,16 @@ pub fn AddToPlaylistHost(
                     // Show it straight away, the way `server_add` reflects an
                     // add — waiting for a resync looks like nothing happened.
                     let mut store = playlist_store;
-                    store.write().jellyfin_playlists.push(
-                        reader::models::JellyfinPlaylist {
+                    store
+                        .write()
+                        .jellyfin_playlists
+                        .push(reader::models::JellyfinPlaylist {
                             id,
                             name,
                             tracks: vec![item_id],
                             image_tag: None,
                             cover_path: None,
-                        },
-                    );
+                        });
                 }
                 Err(e) => show_toast(i18n::t_with("playlist_create_failed", &[("error", e)])),
             }
@@ -297,23 +303,36 @@ pub fn AddToPlaylistHost(
             is_jellyfin: is_server,
             on_close: move |_| pending.set(None),
             on_add_to_playlist: move |playlist_id: String| {
-                // Resolve the playlist's name for the confirmation toast.
-                let pl_name = {
+                let (pl_name, already_held) = {
                     let store = playlist_store.peek();
-                    store
-                        .jellyfin_playlists
-                        .iter()
-                        .find(|p| p.id == playlist_id)
-                        .map(|p| p.name.clone())
-                        .or_else(|| {
+                    let held = if is_external {
+                        store
+                            .external_tracks
+                            .get(&playlist_id)
+                            .is_some_and(|v| v.contains(&track_for_add.path))
+                    } else if is_server {
+                        server_track_id(&track_for_add).is_some_and(|id| {
                             store
-                                .playlists
+                                .jellyfin_playlists
                                 .iter()
-                                .find(|p| p.id == playlist_id)
-                                .map(|p| p.name.clone())
+                                .any(|p| p.id == playlist_id && p.tracks.contains(&id))
                         })
-                        .unwrap_or_default()
+                    } else {
+                        store
+                            .playlists
+                            .iter()
+                            .any(|p| p.id == playlist_id && p.tracks.contains(&track_for_add.path))
+                    };
+                    (playlist_name(&store, &playlist_id), held)
                 };
+                if already_held {
+                    show_toast(i18n::t_with(
+                        "playlist_track_already_holds",
+                        &[("playlist", pl_name)],
+                    ));
+                    pending.set(None);
+                    return;
+                }
                 if is_external && is_server && is_ytmusic {
                     // Match to a YT video (syncs across devices); overlay fallback.
                     attach_external_matched(playlist_id, track_for_add.clone());

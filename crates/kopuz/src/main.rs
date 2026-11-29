@@ -3187,6 +3187,9 @@ fn App() -> Element {
 
     provide_context(ctrl);
     provide_context(config);
+    // The sidebar playlist list reads these.
+    provide_context(playlist_store);
+    provide_context(library);
     let discover_now_playing = use_signal(|| None::<String>);
     provide_context(pages::server::discover::DiscoverNowPlaying(
         discover_now_playing,
@@ -3559,7 +3562,12 @@ fn App() -> Element {
                             discover_selected_playlist_id.set(None);
                         }
                         current_route.set(route);
-                    }
+                    },
+                    on_select_playlist: move |id: String| {
+                        discover_selected_playlist_id.set(None);
+                        selected_playlist_id.set(Some(id));
+                        current_route.set(Route::Playlists);
+                    },
                 }
                 div {
                     id: "main-scroll-area",
