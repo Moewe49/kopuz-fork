@@ -49,6 +49,10 @@ mod pot_minter_script;
 mod pot_minter_android;
 mod queue_state;
 mod web_storage;
+
+/// How many daily log files to keep in the cache dir before the oldest is pruned.
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+const MAX_LOG_FILES: usize = 7;
 #[cfg(target_os = "windows")]
 mod windows_titlebar;
 
@@ -1241,6 +1245,16 @@ fn main() {
     #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
     sweep_update_leftovers();
 
+    // Cover art handed to the OS media controls lives in the temp dir; drop
+    // what earlier sessions left there (off-thread: it is just cleanup).
+    #[cfg(not(target_arch = "wasm32"))]
+    std::thread::spawn(|| {
+        let removed = utils::temp_cover::purge();
+        if removed > 0 {
+            tracing::info!("Removed {removed} stale cover temp files");
+        }
+    });
+
     // Android has no file logger; instead route tracing to stderr, which the
     // mobile runtime pipes into logcat (tag RustStdoutStderr) alongside the
     // engine's eprintln lines. Without a subscriber the server-crate resolve
@@ -1267,8 +1281,21 @@ fn main() {
             .unwrap_or_else(|| std::path::PathBuf::from("logs"));
         let _ = std::fs::create_dir_all(&log_dir);
 
-        let file_appender = tracing_appender::rolling::daily(&log_dir, "kopuz.log");
-        let (non_blocking, _guard) = tracing_appender::non_blocking(file_appender);
+        // Keep only the last week of daily logs. `rolling::daily` never prunes,
+        // so the folder used to grow forever (150+ MB after a few months).
+        // Same "kopuz.log.<date>" naming as before, so old files get pruned too.
+        let (non_blocking, _guard) = match tracing_appender::rolling::RollingFileAppender::builder()
+            .rotation(tracing_appender::rolling::Rotation::DAILY)
+            .filename_prefix("kopuz.log")
+            .max_log_files(MAX_LOG_FILES)
+            .build(&log_dir)
+        {
+            Ok(appender) => tracing_appender::non_blocking(appender),
+            Err(e) => {
+                eprintln!("kopuz: cannot open log dir {}: {e}", log_dir.display());
+                tracing_appender::non_blocking(std::io::sink())
+            }
+        };
         tracing_subscriber::registry()
             .with(
                 tracing_subscriber::EnvFilter::try_from_default_env()

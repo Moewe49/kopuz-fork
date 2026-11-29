@@ -1285,17 +1285,26 @@ impl PlayerController {
                                     let play_generation = play_generation;
 
                                     spawn(async move {
-                                        if let Ok(response) = reqwest::get(&cover_url).await
-                                            && let Ok(bytes) = response.bytes().await
-                                        {
-                                            let temp_dir = std::env::temp_dir();
-                                            let random_id: u64 = rand::random();
-                                            let file_path = temp_dir
-                                                .join(format!("kopuz_cover_{}.jpg", random_id));
+                                        // One file per cover URL (purged at startup), so
+                                        // replays reuse it instead of leaking a new file.
+                                        let file_path =
+                                            utils::temp_cover::path_for_url(&cover_url);
+                                        let cached = tokio::fs::try_exists(&file_path)
+                                            .await
+                                            .unwrap_or(false);
+                                        let ready = cached || {
+                                            match reqwest::get(&cover_url).await {
+                                                Ok(response) => match response.bytes().await {
+                                                    Ok(bytes) => tokio::fs::write(&file_path, bytes)
+                                                        .await
+                                                        .is_ok(),
+                                                    Err(_) => false,
+                                                },
+                                                Err(_) => false,
+                                            }
+                                        };
 
-                                            if tokio::fs::write(&file_path, bytes).await.is_ok()
-                                                && *play_generation.read() == current_gen
-                                            {
+                                        if ready && *play_generation.read() == current_gen {
                                                 let path_str =
                                                     file_path.to_string_lossy().to_string();
                                                 let new_meta = NowPlayingMeta {
@@ -1308,7 +1317,6 @@ impl PlayerController {
                                                     artwork: Some(path_str),
                                                 };
                                                 player.write().update_metadata(new_meta);
-                                            }
                                         }
                                     });
                                 }
