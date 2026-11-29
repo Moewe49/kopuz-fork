@@ -72,16 +72,27 @@ pub struct GeneratedMixes(pub Signal<server::mixes::MixSet>);
 /// read and expensive to rebuild — eight paced network requests — so losing
 /// them to a cache clear would be a visible, silent regression on next launch.
 /// Directory holding the analysis output, beside the mixes themselves.
+///
+/// Android: `ProjectDirs` has no usable home there, so it would fall back to a
+/// relative path that is neither writable nor stable, and the mixes would be
+/// rebuilt on every launch. Use the app-internal files dir, like main.rs does
+/// for config.json.
 fn mixes_dir() -> std::path::PathBuf {
+    #[cfg(target_os = "android")]
+    {
+        if let Some(files) = player::systemint::get_files_dir() {
+            let dir = std::path::PathBuf::from(files).join("config");
+            let _ = std::fs::create_dir_all(&dir);
+            return dir;
+        }
+    }
     directories::ProjectDirs::from("com", "temidaradev", "kopuz")
         .map(|d| d.config_dir().to_path_buf())
         .unwrap_or_else(|| std::path::PathBuf::from("./config"))
 }
 
 fn mixes_path() -> std::path::PathBuf {
-    directories::ProjectDirs::from("com", "temidaradev", "kopuz")
-        .map(|d| d.config_dir().join("mixes.json"))
-        .unwrap_or_else(|| std::path::PathBuf::from("./config/mixes.json"))
+    mixes_dir().join("mixes.json")
 }
 
 /// Record a mix set on disk, whoever built it.
@@ -197,7 +208,12 @@ pub fn JellyfinHome(
     let mut mixes = use_context::<GeneratedMixes>().0;
     let mut mixes_loaded = use_signal(|| false);
     use_effect(move || {
-        if *mixes_loaded.peek() {
+        // Config is loaded asynchronously at startup. On a slow phone the home
+        // screen can mount first, and with a default config there is no server
+        // and so no anchors; since this runs once, the mixes would then never
+        // be built. Reading the server here also re-runs the effect once the
+        // real config arrives.
+        if config.read().server.is_none() || *mixes_loaded.peek() {
             return;
         }
         mixes_loaded.set(true);
@@ -1610,6 +1626,10 @@ fn render_albums_row(
                             div { class: "absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors duration-300" }
                             div {
                                 class: "absolute right-3 bottom-3 w-10 h-10 bg-white text-black rounded-full flex items-center justify-center translate-y-4 opacity-0 group-hover:translate-y-0 group-hover:opacity-100 transition-all duration-300",
+                                // Tailwind's hover: variants never fire on a touch
+                                // screen, so on Android the button would stay
+                                // invisible and unreachable.
+                                style: if cfg!(target_os = "android") { "opacity: 1; translate: 0 0;" } else { "" },
                                 onclick: {
                                     let id = album_id.clone();
                                     move |evt| {
