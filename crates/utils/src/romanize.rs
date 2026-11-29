@@ -353,6 +353,7 @@ mod tests {
             start_time: 0.0,
             text: text.into(),
             chunks: Vec::new(),
+            translation: None,
         };
         let synced = Lyrics::Synced(vec![line("Привет"), line("hello")]);
         assert_eq!(

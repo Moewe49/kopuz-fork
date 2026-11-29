@@ -12,6 +12,36 @@ use utils;
 #[cfg(not(target_arch = "wasm32"))]
 use player::decoder;
 
+/// Max cached ReplayGain tag reads per session.
+#[cfg(not(target_arch = "wasm32"))]
+const REPLAY_GAIN_CACHE_CAP: usize = 5000;
+
+/// Process-wide per-path cache of lazy tag reads (including "no tags"), so a
+/// file is parsed at most once per session.
+#[cfg(not(target_arch = "wasm32"))]
+fn cached_tag_gain(
+    path: &std::path::Path,
+    read: impl FnOnce(&std::path::Path) -> config::ReplayGainInfo,
+) -> config::ReplayGainInfo {
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<
+        Mutex<HashMap<std::path::PathBuf, config::ReplayGainInfo>>,
+    > = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(hit) = cache.lock().ok().and_then(|c| c.get(path).copied()) {
+        return hit;
+    }
+    // Read outside the lock so slow IO never blocks other lookups.
+    let info = read(path);
+    if let Ok(mut c) = cache.lock() {
+        if c.len() >= REPLAY_GAIN_CACHE_CAP {
+            c.clear();
+        }
+        c.insert(path.to_path_buf(), info);
+    }
+    info
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum LoopMode {
     None,
@@ -132,8 +162,14 @@ impl PlayerController {
         {
             return track.replay_gain;
         }
-        if track.path.is_absolute() && track.path.is_file() {
-            return reader::replaygain::read(&track.path);
+        if track.path.is_absolute() {
+            return cached_tag_gain(&track.path, |p| {
+                if p.is_file() {
+                    reader::replaygain::read(p)
+                } else {
+                    config::ReplayGainInfo::default()
+                }
+            });
         }
         track.replay_gain
     }
@@ -2725,5 +2761,26 @@ mod history_tests {
         assert_eq!(h.len(), MAX_HISTORY);
         assert_eq!(h.first(), Some(&50));
         assert_eq!(h.last(), Some(&249));
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod replay_gain_cache_tests {
+    use super::cached_tag_gain;
+    use std::cell::Cell;
+    use std::path::Path;
+
+    #[test]
+    fn reads_each_path_once_even_when_untagged() {
+        let calls = Cell::new(0);
+        let p = Path::new("/nonexistent/replay_gain_cache_test.flac");
+        for _ in 0..3 {
+            let info = cached_tag_gain(p, |_| {
+                calls.set(calls.get() + 1);
+                config::ReplayGainInfo::default()
+            });
+            assert!(info.is_empty());
+        }
+        assert_eq!(calls.get(), 1);
     }
 }

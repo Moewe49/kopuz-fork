@@ -925,7 +925,25 @@ pub fn use_player_task(ctrl: PlayerController) {
                                         record_play(&mut config_write, &track_id, &track);
                                     }
                                 }
-                                ctrl.play_next();
+                                // End-of-track sleep: stop here instead of advancing
+                                // (also covers loop-one and the last track), and
+                                // disarm so it can't pause a later, unrelated track.
+                                let eot_timer = try_consume_context::<
+                                    crate::sleep_timer::SleepTimerState,
+                                >()
+                                .filter(|s| {
+                                    matches!(
+                                        *s.0.peek(),
+                                        Some(crate::sleep_timer::SleepAfter::EndOfTrack { .. })
+                                    )
+                                });
+                                if let Some(mut s) = eot_timer {
+                                    s.0.set(None);
+                                    ctrl.skip_in_progress.set(false);
+                                    ctrl.pause();
+                                } else {
+                                    ctrl.play_next();
+                                }
                                 nudge_event_loop();
                             }
                         }

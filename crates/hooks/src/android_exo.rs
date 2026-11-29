@@ -22,6 +22,9 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
+
+use crate::sleep_timer::{ListenTracker, transition_is_natural};
 
 /// Upcoming tracks kept resolved ahead of the current one in ExoPlayer's
 /// playlist. Bigger = more resilient to a refill hiccup / a background stall
@@ -222,6 +225,8 @@ static CUR_INDEX: AtomicUsize = AtomicUsize::new(0);
 static INDEX_DIRTY: AtomicBool = AtomicBool::new(false);
 static PLAYING: AtomicBool = AtomicBool::new(false);
 static POSITION_MS: AtomicI64 = AtomicI64::new(0);
+/// How much of the current track was actually heard (see [`ListenTracker`]).
+static LISTEN: Mutex<ListenTracker> = Mutex::new(ListenTracker::new());
 /// ExoPlayer's authoritative media duration — the ONLY reliable source when
 /// track metadata has none (e.g. YT search results). 0 = not yet known.
 static DURATION_MS: AtomicI64 = AtomicI64::new(0);
@@ -344,14 +349,32 @@ fn coalesce_events(events: Vec<ExoEvent>) -> Vec<ExoEvent> {
     let last_transition = events
         .iter()
         .rposition(|e| matches!(e, ExoEvent::Transition { .. }));
+    // A dropped natural transition must still count as one for the sleep timer
+    // and play counting, even when a later skip is what survives.
+    let any_natural = events.iter().any(|e| {
+        matches!(e, ExoEvent::Transition { reason, .. } if transition_is_natural(*reason))
+    });
     let mut out = Vec::new();
     let mut newest_state = None;
     for (i, ev) in events.into_iter().enumerate() {
         match ev {
             ExoEvent::State { .. } => newest_state = Some(ev),
-            ExoEvent::Transition { .. } => {
+            ExoEvent::Transition {
+                media_id,
+                index,
+                reason,
+            } => {
                 if Some(i) == last_transition {
-                    out.push(ev);
+                    let reason = if any_natural && !transition_is_natural(reason) {
+                        crate::sleep_timer::TRANSITION_REASON_AUTO
+                    } else {
+                        reason
+                    };
+                    out.push(ExoEvent::Transition {
+                        media_id,
+                        index,
+                        reason,
+                    });
                 }
             }
             // Superseded by a later transition → drop; otherwise still current.
@@ -570,7 +593,12 @@ fn send_items(items: Vec<serde_json::Value>, replace_pending: &mut bool) {
 
 async fn handle_cmd(cmd: Cmd) {
     let position_ms = match cmd {
-        Cmd::PlayFrom { position_ms } | Cmd::Reresolve { position_ms } => position_ms,
+        Cmd::PlayFrom { position_ms } => {
+            // A new queue / restart: nothing heard so far belongs to it.
+            reset_listen();
+            position_ms
+        }
+        Cmd::Reresolve { position_ms } => position_ms,
         Cmd::ReorderUpcoming => return handle_reorder_upcoming().await,
     };
     let (start, cookies, offline) = {
@@ -837,20 +865,26 @@ fn maybe_prefetch_autoradio(position_ms: i64, duration_ms: i64) {
     });
 }
 
-/// Log the track that just stopped being current as a play if it was heard
-/// for at least half its length (or 30s when the length is unknown). ExoPlayer
-/// auto-advance and a manual skip look the same here, so a threshold stands in
-/// for the desktop's "finished naturally" rule. Runs on the engine thread, so
-/// it also counts plays that finish while the app is backgrounded.
-fn record_finished_play() {
-    let pos_ms = POSITION_MS.load(Ordering::Acquire);
+fn reset_listen() {
+    LISTEN.lock().unwrap_or_else(|e| e.into_inner()).reset();
+}
+
+/// Log the track that just finished as a play, but only if it ended naturally
+/// (`natural`: auto-advance / queue end — never a manual skip or seek) and was
+/// actually heard for at least half its length (or 30s when the length is
+/// unknown). Heard time is accumulated from position ticks, so seeking to the
+/// end does not count. Runs on the engine thread, so it also counts plays that
+/// finish while the app is backgrounded. Always resets the listen counter, which
+/// also stops a Transition followed by Ended from counting twice.
+fn record_finished_play(natural: bool) {
     let dur_ms = DURATION_MS.load(Ordering::Acquire);
-    let heard = if dur_ms > 0 {
-        pos_ms * 2 >= dur_ms
-    } else {
-        pos_ms >= 30_000
+    let heard = {
+        let mut l = LISTEN.lock().unwrap_or_else(|e| e.into_inner());
+        let heard = l.heard_enough(dur_ms);
+        l.reset();
+        heard
     };
-    if !heard {
+    if !natural || !heard {
         return;
     }
     let track = {
@@ -870,17 +904,32 @@ fn record_finished_play() {
             &t.album,
             dur,
         ));
-        // Consume so a Transition followed by Ended doesn't count twice.
-        POSITION_MS.store(0, Ordering::Release);
+    }
+}
+
+/// The end-of-track sleep timer fired: stop ExoPlayer pausing at item ends and
+/// make sure we are paused. Returns whether it was armed.
+fn fire_sleep_eot() -> bool {
+    if SLEEP_EOT.swap(false, Ordering::AcqRel) {
+        systemint::exo_set_pause_at_end(false);
+        pause();
+        true
+    } else {
+        false
     }
 }
 
 async fn handle_event(ev: ExoEvent) {
     match ev {
-        ExoEvent::Transition { media_id, .. } => {
-            record_finished_play();
-            if SLEEP_EOT.swap(false, Ordering::AcqRel) {
-                pause();
+        ExoEvent::Transition {
+            media_id, reason, ..
+        } => {
+            let natural = transition_is_natural(reason);
+            record_finished_play(natural);
+            // ExoPlayer already paused itself at the item end (pause-at-end);
+            // a manual skip / queue change leaves the timer armed.
+            if natural {
+                fire_sleep_eot();
             }
             // New track → the previous track's duration must not leak onto it
             // (ExoPlayer reports the fresh one within ~a tick once loaded).
@@ -940,6 +989,10 @@ async fn handle_event(ev: ExoEvent) {
             PLAYING.store(playing, Ordering::Release);
             if position_ms >= 0 {
                 POSITION_MS.store(position_ms, Ordering::Release);
+                LISTEN
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .on_tick(playing, position_ms, Instant::now());
             }
             if duration_ms > 0 {
                 DURATION_MS.store(duration_ms, Ordering::Release);
@@ -948,7 +1001,13 @@ async fn handle_event(ev: ExoEvent) {
             maybe_prefetch_autoradio(position_ms, duration_ms);
         }
         ExoEvent::Ended => {
-            record_finished_play();
+            record_finished_play(true);
+            // End-of-track sleep timer: stop here, don't recover/advance or seed
+            // autoradio.
+            if fire_sleep_eot() {
+                eprintln!("[exo] ended — sleep timer paused playback");
+                return;
+            }
             // ExoPlayer ran out of items. If the mirror still has tracks ahead,
             // the look-ahead window under-filled (a resolve failed / a refill
             // lagged) — recover by resolving+playing from the next track instead
@@ -1144,7 +1203,12 @@ static SLEEP_EOT: AtomicBool = AtomicBool::new(false);
 
 pub fn set_sleep(deadline_secs: u64, end_of_track: bool) {
     SLEEP_DEADLINE.store(deadline_secs, Ordering::Release);
-    SLEEP_EOT.store(end_of_track, Ordering::Release);
+    let was = SLEEP_EOT.swap(end_of_track, Ordering::AcqRel);
+    if was != end_of_track {
+        // ExoPlayer itself pauses at the end of the item, so the next track is
+        // never audible and a manual skip does not consume the timer.
+        systemint::exo_set_pause_at_end(end_of_track);
+    }
 }
 
 /// True while the engine still holds an unfired timer.

@@ -276,6 +276,9 @@ pub fn LyricsView(
                                                 }
                                             }
                                         }
+                                        if let Some(translation) = &line.translation {
+                                            span { class: "block text-sm font-normal opacity-70 leading-snug mt-0.5 whitespace-pre-wrap", "{translation}" }
+                                        }
                                         if let Some(Some(reading)) = readings.read().get(i) {
                                             span { class: "block text-sm font-normal opacity-70 leading-snug mt-0.5", "{reading}" }
                                         }

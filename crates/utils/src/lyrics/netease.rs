@@ -150,11 +150,8 @@ fn parse_yrc(yrc: &str) -> Vec<LyricLine> {
             continue;
         };
         let mut chunks = Vec::new();
-        while let Some((timing, after)) = rest.strip_prefix('(').and_then(|r| r.split_once(')')) {
-            let Some(at) = first_ms(timing) else {
-                break;
-            };
-            let end = after.find('(').unwrap_or(after.len());
+        while let Some((at, after)) = split_timing(rest) {
+            let end = next_timing(after);
             let word = &after[..end];
             if !word.is_empty() {
                 chunks.push(LyricChunk {
@@ -177,6 +174,7 @@ fn parse_yrc(yrc: &str) -> Vec<LyricLine> {
             start_time: line_start as f64 / 1000.0,
             text,
             chunks,
+            translation: None,
         });
     }
     lines.sort_by(|a, b| {
@@ -185,6 +183,31 @@ fn parse_yrc(yrc: &str) -> Vec<LyricLine> {
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     lines
+}
+
+/// Splits a leading `(start,length,flag)` tuple (all digits) off `text`; words that merely
+/// start with a bracket, like `(ooh)`, are not timings.
+fn split_timing(text: &str) -> Option<(u64, &str)> {
+    let (timing, after) = text.strip_prefix('(')?.split_once(')')?;
+    let mut fields = timing.split(',');
+    let mut next = || {
+        let f = fields.next()?;
+        (!f.is_empty() && f.bytes().all(|b| b.is_ascii_digit())).then_some(f)
+    };
+    let (start, _len, _flag) = (next()?, next()?, next()?);
+    if fields.next().is_some() {
+        return None;
+    }
+    Some((start.parse().ok()?, after))
+}
+
+/// Byte offset of the next timing tuple in `text`, or its length.
+fn next_timing(text: &str) -> usize {
+    text.char_indices()
+        .filter(|(_, c)| *c == '(')
+        .map(|(i, _)| i)
+        .find(|&i| split_timing(&text[i..]).is_some())
+        .unwrap_or(text.len())
 }
 
 fn first_ms(field: &str) -> Option<u64> {
@@ -223,6 +246,16 @@ mod tests {
         assert_eq!(lines[1].chunks[2].text, "complete");
         assert!((lines[0].start_time - 53.88).abs() < 0.01);
         assert!((lines[0].chunks[1].start_time - 54.84).abs() < 0.01);
+    }
+
+    #[test]
+    fn parenthesised_words_are_not_timings() {
+        let lines = parse_yrc("[1000,2000](1000,500,0)(ooh) (1500,500,0)we (2000,500,0)go (x)");
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].chunks.len(), 3);
+        assert_eq!(lines[0].chunks[0].text, "(ooh) ");
+        assert_eq!(lines[0].chunks[2].text, "go (x)");
+        assert_eq!(lines[0].text, "(ooh) we go (x)");
     }
 
     #[test]

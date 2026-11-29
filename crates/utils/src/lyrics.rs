@@ -27,6 +27,9 @@ pub struct LyricLine {
     pub text: String,
     /// Empty for line-timed lyrics.
     pub chunks: Vec<LyricChunk>,
+    /// Translation lines that follow the sung text in the LRC, shown under it. Kept apart so
+    /// word-timed lines (rendered from chunks) can show it and romanization sees only the sung text.
+    pub translation: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -280,6 +283,10 @@ struct SubsonicPlainLyricsData {
 
 // --- Public API ---
 
+/// 900 polls of 50 ms: 45 s, above the provider chain's worst case.
+const INFLIGHT_POLL: Duration = Duration::from_millis(50);
+const INFLIGHT_WAIT_POLLS: u32 = 900;
+
 /// Fetch lyrics for a track, trying sources in priority order:
 /// 1. Local .lrc file alongside the audio file (local tracks only)
 /// 2. Jellyfin or Subsonic server lyrics API (server tracks)
@@ -307,8 +314,10 @@ pub async fn fetch_lyrics(req: &LyricsRequest<'_>) -> Result<Option<Lyrics>, Lyr
     } else {
         // Another task is fetching the same track: wait for its answer. If it ends without
         // caching (a failure), fall through and try ourselves.
-        for _ in 0..100 {
-            crate::sleep(Duration::from_millis(50)).await;
+        // Never report a timeout while the other fetch is still running: wait for it, up to a
+        // bound above the provider chain's worst case.
+        for _ in 0..INFLIGHT_WAIT_POLLS {
+            crate::sleep(INFLIGHT_POLL).await;
             if let Some(cached) = cache_get(&cache_key) {
                 return Ok(cached);
             }
@@ -688,6 +697,7 @@ fn jellyfin_to_lyrics(data: JellyfinLyricsResponse) -> Option<Lyrics> {
             .filter_map(|l| {
                 l.start.map(|ticks| LyricLine {
                     chunks: Vec::new(),
+                    translation: None,
                     // Jellyfin uses 100-nanosecond ticks; divide by 10,000,000 to get seconds
                     start_time: ticks as f64 / 10_000_000.0,
                     text: l.text.clone(),
@@ -815,6 +825,7 @@ async fn subsonic_get_by_id(
             .filter_map(|l| {
                 l.start.map(|ms| LyricLine {
                     chunks: Vec::new(),
+                    translation: None,
                     start_time: ms as f64 / 1000.0,
                     text: l.value.clone(),
                 })
@@ -978,6 +989,13 @@ fn extract_from_lrclib_response(data: &LrcLibResponse) -> Option<Lyrics> {
     None
 }
 
+/// Adds a translation line under `line`, kept apart from the sung text.
+fn add_translation(line: &mut LyricLine, text: &str) {
+    let mut joined = line.translation.take().unwrap_or_default();
+    append_translation(&mut joined, text);
+    line.translation = (!joined.is_empty()).then_some(joined);
+}
+
 fn append_translation(target: &mut String, text: &str) {
     let text = text.trim();
 
@@ -1049,7 +1067,7 @@ fn parse_lrc(lrc_text: &str) -> Vec<LyricLine> {
                 text.starts_with('[') && text.ends_with(']') && text.contains(':');
             if !is_metadata_tag {
                 if let Some(last) = lines.last_mut() {
-                    append_translation(&mut last.text, &text);
+                    add_translation(last, &text);
                 }
             }
             continue;
@@ -1071,7 +1089,10 @@ fn parse_lrc(lrc_text: &str) -> Vec<LyricLine> {
     for line in lines {
         if let Some(last) = merged.last_mut() {
             if last.start_time == line.start_time {
-                append_translation(&mut last.text, &line.text);
+                add_translation(last, &line.text);
+                if let Some(extra) = &line.translation {
+                    add_translation(last, extra);
+                }
                 continue;
             }
         }
@@ -1089,6 +1110,7 @@ fn lrc_line(start_time: f64, text: &str) -> LyricLine {
         start_time,
         text,
         chunks,
+        translation: None,
     }
 }
 
@@ -1284,7 +1306,19 @@ mod word_sync_tests {
             } else {
                 Vec::new()
             },
+            translation: None,
         }])
+    }
+
+    #[test]
+    fn translation_lines_stay_apart_from_the_sung_text() {
+        let lines = parse_lrc("[00:01.00]Hel<00:01.00>lo <00:01.50>world
+[00:01.00]Hallo Welt
+[00:05.00]Next");
+        assert_eq!(lines[0].text, "Hello world");
+        assert_eq!(lines[0].chunks.len(), 3);
+        assert_eq!(lines[0].translation.as_deref(), Some("(Hallo Welt)"));
+        assert_eq!(lines[1].translation, None);
     }
 
     #[test]
@@ -1370,6 +1404,7 @@ mod enhanced_lrc_tests {
             start_time: t,
             text: "x".into(),
             chunks,
+            translation: None,
         };
         let lines = vec![
             line(1.0, vec![chunk(1.0), chunk(1.5)]),

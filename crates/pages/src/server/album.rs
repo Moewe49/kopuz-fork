@@ -818,47 +818,20 @@ pub fn JellyfinAlbumDetails(
                         p { class: "text-lg", "{i18n::t(\"no_songs_here\")}" }
                     }
                 } else {
-                    if is_modern {
-                        div {
-                            class: "grid px-3 py-2 text-[10px] font-bold uppercase tracking-widest border-b mb-1",
-                            style: "grid-template-columns: 40px 1fr 180px 56px 40px; color: rgba(255,255,255,0.25); border-color: rgba(255,255,255,0.06);",
-                            div {}
-                            div { "{i18n::t(\"title\")}" }
-                            div { "{i18n::t(\"artist\")}" }
-                            div { class: "text-right pr-2", i { class: "fa-regular fa-clock" } }
-                            div {}
-                        }
-                    } else {
-                        div { class: "grid grid-cols-[auto_1fr_1fr_auto_auto] gap-4 px-2 py-2 border-b border-white/5 text-sm font-medium text-slate-500 mb-2 uppercase tracking-wider",
-                            div { class: "flex items-center w-24 shrink-0",
-                                div { class: "mr-4 flex items-center justify-center w-6 h-6 shrink-0",
-                                    button {
-                                        class: if !album_tracks().is_empty() && album_tracks().iter().all(|(track, _)| selected_tracks.read().contains(&track.path)) {
-                                            "w-4 h-4 rounded border border-indigo-400 bg-indigo-500 text-white flex items-center justify-center transition-colors"
-                                        } else {
-                                            "w-4 h-4 rounded border border-white/20 bg-white/5 hover:border-white/50 transition-colors"
-                                        },
-                                        aria_label: "Select all tracks",
-                                        onclick: move |_| {
-                                            let tracks = album_tracks();
-                                            let all_selected = !tracks.is_empty() && tracks.iter().all(|(track, _)| selected_tracks.read().contains(&track.path));
-                                            if all_selected {
-                                                selected_tracks.write().clear();
-                                                is_selection_mode.set(false);
-                                            } else {
-                                                selected_tracks.set(tracks.into_iter().map(|(track, _)| track.path).collect());
-                                                is_selection_mode.set(true);
-                                            }
-                                        },
-                                        if !album_tracks().is_empty() && album_tracks().iter().all(|(track, _)| selected_tracks.read().contains(&track.path)) {
-                                            i { class: "fa-solid fa-check", style: "font-size: 9px;" }
-                                        }
-                                    }
-                                }
+                    components::header::Header {
+                        is_modern,
+                        is_album: true,
+                        is_selection_mode: is_selection_mode(),
+                        all_selected: !album_tracks().is_empty() && album_tracks().iter().all(|(track, _)| selected_tracks.read().contains(&track.path)),
+                        on_select_all: Some(EventHandler::new(move |select_all: bool| {
+                            if select_all {
+                                selected_tracks.set(album_tracks().into_iter().map(|(track, _)| track.path).collect());
+                                is_selection_mode.set(true);
+                            } else {
+                                selected_tracks.write().clear();
+                                is_selection_mode.set(false);
                             }
-                            div { "{i18n::t(\"title\")}" }
-                            div { "{i18n::t(\"album\")}" }
-                        }
+                        })),
                     }
                 }
                 div { class: "flex-1 min-h-0 w-full flex flex-col overflow-hidden",

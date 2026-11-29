@@ -92,8 +92,16 @@ class PlaybackService : MediaSessionService() {
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 applyVolume(player)
-                safeNative { nativeOnTransition(mediaItem?.mediaId ?: "", player.currentMediaItemIndex) }
+                safeNative { nativeOnTransition(mediaItem?.mediaId ?: "", player.currentMediaItemIndex, reason) }
                 refreshNotification()
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                // The end-of-track sleep timer paused us at the end of an item:
+                // one-shot, so the next track plays normally once resumed.
+                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
+                    player.setPauseAtEndOfMediaItems(false)
+                }
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -312,6 +320,10 @@ class PlaybackService : MediaSessionService() {
 
         @JvmStatic fun cmdPause() = onPlayer { it.playWhenReady = false }
         @JvmStatic fun cmdResume() = onPlayer { it.playWhenReady = true }
+        /** End-of-track sleep timer: pause when the current item finishes (media3
+         *  ExoPlayer.setPauseAtEndOfMediaItems). A manual skip does not trigger it. */
+        @JvmStatic fun cmdSetPauseAtEnd(enabled: Boolean) =
+            onPlayer { (it as? ExoPlayer)?.setPauseAtEndOfMediaItems(enabled) }
         @JvmStatic fun cmdNext() = onPlayer { if (it.hasNextMediaItem()) it.seekToNextMediaItem() }
         @JvmStatic fun cmdPrev() = onPlayer { it.seekToPreviousMediaItem() }
         @JvmStatic fun cmdSeek(positionMs: Long) = onPlayer { it.seekTo(positionMs) }
@@ -337,7 +349,7 @@ class PlaybackService : MediaSessionService() {
 
         // --- Kotlin → Rust callbacks (implemented in Rust via JNI) ---------
 
-        @JvmStatic external fun nativeOnTransition(mediaId: String, index: Int)
+        @JvmStatic external fun nativeOnTransition(mediaId: String, index: Int, reason: Int)
         @JvmStatic external fun nativeOnState(isPlaying: Boolean, positionMs: Long, durationMs: Long)
         @JvmStatic external fun nativeOnEnded()
         @JvmStatic external fun nativeOnError(mediaId: String, errorCode: Int)

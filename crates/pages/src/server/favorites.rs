@@ -279,6 +279,17 @@ pub fn JellyfinFavorites(
     let displayed_tracks_for_selection = sorted_displayed_tracks.clone();
     let is_empty = displayed_tracks.is_empty();
     let is_modern = config.read().ui_style == UiStyle::Modern;
+    let show_quality =
+        components::constants::shows_quality_column(config.read().show_quality_column);
+    let header_columns = components::constants::track_columns(
+        if is_modern {
+            components::constants::COLUMNS_MODERN
+        } else {
+            components::constants::COLUMNS_NORMAL
+        },
+        show_quality,
+    );
+    let header_gap = if cfg!(target_os = "android") { "0.5rem" } else { "1.5rem" };
 
     let tracks_nodes = sorted_displayed_tracks
         .iter()
@@ -679,9 +690,9 @@ pub fn JellyfinFavorites(
                         "grid gap-6 px-2 py-2 border-b border-white/5 text-sm font-medium text-slate-500 mb-2 uppercase tracking-wider"
                     },
                     style: if is_modern {
-                        "grid-template-columns: 40px minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) 56px 40px; color: rgba(255,255,255,0.25); border-color: rgba(255,255,255,0.06);"
+                        format!("grid-template-columns: {header_columns}; color: rgba(255,255,255,0.25); border-color: rgba(255,255,255,0.06);")
                     } else {
-                        "grid-template-columns: 40px minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) 64px 40px; align-items: center;"
+                        format!("grid-template-columns: {header_columns}; column-gap: {header_gap}; align-items: center;")
                     },
                     div {}
                     button {
@@ -701,6 +712,9 @@ pub fn JellyfinFavorites(
                         onclick: move |_| showcase::toggle_sort_state(sort_state, SortField::Album),
                         "{i18n::t(\"album\")}"
                         i { class: "{showcase::sort_icon(*sort_state.read(), SortField::Album)} text-[10px]" }
+                    }
+                    if show_quality {
+                        div { class: "text-right truncate", "{i18n::t(\"library_column_quality\")}" }
                     }
                     button {
                         class: "flex items-center justify-end gap-1 uppercase tracking-wider text-right hover:text-white transition-colors",

@@ -95,6 +95,9 @@ async fn load_standard(
     .await
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+const YOUTUBE_LOOKUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+
 /// Look lyrics up. `Ok(None)` is a conclusive "no lyrics"; `Err` means a source could not be
 /// reached and the outcome was not cached.
 ///
@@ -110,10 +113,17 @@ pub async fn load(
         if let Some(cached) = cached(track, settings) {
             return Ok(cached);
         }
-        let (youtube, standard) = tokio::join!(
-            fetch_youtube(&video_id, settings.yt_cookies.as_deref()),
-            load_standard(track, settings)
-        );
+        // fetch_youtube can chain several slow calls: bound it so it never holds back the
+        // standard providers' answer.
+        let youtube_lookup = async {
+            tokio::time::timeout(
+                YOUTUBE_LOOKUP_TIMEOUT,
+                fetch_youtube(&video_id, settings.yt_cookies.as_deref()),
+            )
+            .await
+            .unwrap_or(Err(LyricsFailure::Timeout))
+        };
+        let (youtube, standard) = tokio::join!(youtube_lookup, load_standard(track, settings));
         let merged = match (youtube, standard) {
             (Ok(yt), Ok(other)) => Ok(merge_youtube(yt, other)),
             (Ok(Some(yt)), Err(_)) => Ok(Some(yt)),
@@ -189,6 +199,7 @@ fn youtube_to_lyrics(found: ::server::ytmusic::lyrics::YtLyrics) -> Option<Lyric
                     start_time: l.start_ms as f64 / 1000.0,
                     text: l.text.trim().to_string(),
                     chunks: Vec::new(),
+                    translation: None,
                 })
                 .collect();
             lines.sort_by(|a, b| a.start_time.total_cmp(&b.start_time));
@@ -262,6 +273,7 @@ mod tests {
         Lyrics::Synced(vec![LyricLine {
             start_time: 1.0,
             text: "x".into(),
+            translation: None,
             chunks: if words {
                 vec![utils::lyrics::LyricChunk {
                     start_time: 1.0,
