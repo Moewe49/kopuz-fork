@@ -554,3 +554,5 @@ playlist_add_failed = Could not add to the playlist: { $error }
 show_quality_column = Show quality column
 library_column_quality = Quality
 bit_depth = Bit depth
+audio_format = Format
+show_audio_quality = Show audio quality

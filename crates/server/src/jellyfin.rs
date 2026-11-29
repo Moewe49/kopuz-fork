@@ -143,6 +143,7 @@ pub struct MediaStream {
     pub stream_type: Option<String>,
     pub sample_rate: Option<u32>,
     pub bit_depth: Option<u32>,
+    pub codec: Option<String>,
 }
 
 impl Item {
@@ -170,6 +171,16 @@ impl Item {
             .and_then(|s| s.bit_depth)
             .and_then(|b| u8::try_from(b).ok())
             .unwrap_or(0)
+    }
+
+    /// Upper-case codec ("FLAC", "AAC"); falls back to a single-valued
+    /// container, never a "mov,mp4,m4a" list.
+    pub fn audio_format(&self) -> String {
+        self.audio_stream()
+            .and_then(|s| s.codec.clone())
+            .or_else(|| self.container.clone().filter(|c| !c.contains(',')))
+            .map(|c| c.to_ascii_uppercase())
+            .unwrap_or_default()
     }
 
     /// Bitrate in bps, preferring the media source over the item field.

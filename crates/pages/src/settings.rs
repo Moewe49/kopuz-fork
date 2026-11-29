@@ -766,6 +766,15 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                             }
                         }
                         SettingItem {
+                            title: i18n::t("show_audio_quality").to_string(),
+                            control: rsx! {
+                                ToggleSetting {
+                                    enabled: config.read().show_audio_quality,
+                                    on_change: move |val| config.write().show_audio_quality = val,
+                                }
+                            }
+                        }
+                        SettingItem {
                             title: i18n::t("autoradio_setting").to_string(),
                             control: rsx! {
                                 ToggleSetting {

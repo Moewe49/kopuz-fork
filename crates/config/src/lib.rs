@@ -721,6 +721,10 @@ pub struct AppConfig {
     /// Desktop only; never rendered on Android.
     #[serde(default)]
     pub show_quality_column: bool,
+    /// Show format / bit depth / sample rate (bitrate for lossy) in the
+    /// player bar and Now Playing.
+    #[serde(default)]
+    pub show_audio_quality: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1033,6 +1037,7 @@ impl Default for AppConfig {
             onboarded: false,
             // port/audio
             show_quality_column: false,
+            show_audio_quality: false,
         }
     }
 }

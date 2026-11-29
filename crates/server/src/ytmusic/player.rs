@@ -46,6 +46,15 @@ impl AudioFormat {
         }
     }
 
+    /// Display label; YouTube's webm audio is Opus.
+    pub fn label(self) -> &'static str {
+        match self {
+            AudioFormat::Webm => "OPUS",
+            AudioFormat::M4a => "M4A",
+            AudioFormat::Mp3 => "MP3",
+        }
+    }
+
     fn from_mime(mime: &str) -> Option<AudioFormat> {
         if mime.contains("webm") {
             Some(AudioFormat::Webm)

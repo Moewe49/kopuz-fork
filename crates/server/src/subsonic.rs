@@ -58,6 +58,9 @@ pub struct SubsonicSong {
     /// OpenSubsonic `bitDepth`; absent or 0 for lossy.
     #[serde(default)]
     pub bit_depth: Option<u32>,
+    /// File extension as the server reports it ("flac", "mp3").
+    #[serde(default)]
+    pub suffix: Option<String>,
     pub track: Option<u32>,
     pub disc_number: Option<u32>,
     pub genre: Option<String>,

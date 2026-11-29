@@ -28,6 +28,9 @@ pub struct Track {
     /// Bits per sample for lossless sources; 0 = lossy or unknown.
     #[serde(default)]
     pub bit_depth: u8,
+    /// Upper-case container/codec label ("FLAC", "OPUS"); empty = unknown.
+    #[serde(default)]
+    pub format: String,
     pub track_number: Option<u32>,
     pub disc_number: Option<u32>,
     #[serde(default)]
@@ -40,6 +43,46 @@ pub struct Track {
     pub playlist_item_id: Option<String>,
     #[serde(default)]
     pub artists: Vec<String>,
+}
+
+impl Track {
+    /// Format label: the stored one, else the file extension of a real local
+    /// path (so existing libraries show it without a rescan).
+    pub fn format_label(&self) -> String {
+        if !self.format.is_empty() {
+            return self.format.clone();
+        }
+        if !self.path.is_absolute() {
+            return String::new();
+        }
+        self.path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_uppercase())
+            .unwrap_or_default()
+    }
+
+    /// Display parts such as ["FLAC", "24-bit", "96 kHz"]; unknown parts are
+    /// omitted. Bitrate ("320 kbps") is appended only when `with_bitrate`.
+    pub fn quality(&self, with_bitrate: bool) -> Vec<String> {
+        let mut parts = Vec::new();
+        let format = self.format_label();
+        if !format.is_empty() {
+            parts.push(format);
+        }
+        let depth = format_bit_depth(self.bit_depth);
+        if !depth.is_empty() {
+            parts.push(depth);
+        }
+        let rate = format_sample_rate(self.khz);
+        if !rate.is_empty() {
+            parts.push(rate);
+        }
+        if with_bitrate && self.bitrate > 0 {
+            parts.push(format!("{} kbps", self.bitrate));
+        }
+        parts
+    }
 }
 
 /// What to do with the track's embedded front-cover picture on save.
@@ -361,6 +404,41 @@ mod quality_format_tests {
     fn bit_depth_formatting() {
         assert_eq!(format_bit_depth(0), "");
         assert_eq!(format_bit_depth(24), "24-bit");
+    }
+
+    fn blank_track() -> Track {
+        serde_json::from_str(
+            r#"{"path":"jellyfin:1","album_id":"x","title":"t","artist":"a","album":"b","duration":1,"khz":0,"track_number":null,"disc_number":null}"#,
+        )
+        .expect("track json")
+    }
+
+    #[test]
+    fn quality_hi_res_flac() {
+        let mut t = blank_track();
+        t.format = "FLAC".into();
+        t.bit_depth = 24;
+        t.khz = 96_000;
+        t.bitrate = 2304;
+        assert_eq!(t.quality(false), vec!["FLAC", "24-bit", "96 kHz"]);
+        assert_eq!(t.quality(true).last().map(String::as_str), Some("2304 kbps"));
+    }
+
+    #[test]
+    fn quality_lossy_and_unknown() {
+        let mut t = blank_track();
+        assert!(t.quality(true).is_empty());
+        t.format = "MP3".into();
+        t.khz = 44_100;
+        t.bitrate = 320;
+        assert_eq!(t.quality(true).join(" · "), "MP3 · 44.1 kHz · 320 kbps");
+    }
+
+    #[test]
+    fn quality_format_falls_back_to_local_extension() {
+        let mut t = blank_track();
+        t.path = std::env::temp_dir().join("song.flac");
+        assert_eq!(t.quality(false), vec!["FLAC"]);
     }
 
     #[test]

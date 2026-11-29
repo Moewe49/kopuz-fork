@@ -275,6 +275,7 @@ fn to_tracks(tracks: &[SharedTrack], target: usize) -> (Vec<Track>, usize) {
             khz: 0,
             bitrate: 0,
             bit_depth: 0,
+            format: String::new(),
             track_number: None,
             disc_number: None,
             musicbrainz_release_id: None,

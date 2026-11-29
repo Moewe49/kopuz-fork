@@ -234,6 +234,22 @@ fn TrackMetadata(
     #[props(default = None)]
     on_cover_hold: Option<EventHandler<()>>,
 ) -> Element {
+    let config = use_context::<Signal<AppConfig>>();
+    let ctrl_for_quality = use_context::<PlayerController>();
+    // Toggle on: full stats incl. bitrate. Off: the plain bitrate line as before.
+    let stats = if config.read().show_audio_quality {
+        ctrl_for_quality
+            .current_track_snapshot
+            .read()
+            .as_ref()
+            .map(|t| t.quality(true).join(" · "))
+            .unwrap_or_default()
+    } else if current_song_bitrate() > 0 {
+        format!("{} kbps", current_song_bitrate())
+    } else {
+        String::new()
+    };
+
     // The hold gesture: a 500ms timer armed on touch-down and cancelled by a
     // lift or a scroll, so only a deliberate press-and-hold fires. contextmenu
     // is swallowed so the webview's native long-press image menu doesn't fight
@@ -327,8 +343,8 @@ fn TrackMetadata(
         div {
             class: "flex items-center gap-4 text-xs text-white/50 mb-6 w-full",
             style: "max-width: 420px;",
-            if current_song_bitrate() > 0 {
-                span { style: "font-size: 10px;", "{current_song_bitrate} kbps" }
+            if !stats.is_empty() {
+                span { style: "font-size: 10px;", "{stats}" }
             }
         }
     }

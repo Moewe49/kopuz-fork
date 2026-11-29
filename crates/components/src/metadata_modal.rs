@@ -72,6 +72,7 @@ pub fn MetadataModal(props: MetadataModalProps) -> Element {
     let sample_rate_text = i18n::t("sample_rate").to_string();
     let bitrate_text = i18n::t("bitrate").to_string();
     let bit_depth_text = i18n::t("bit_depth").to_string();
+    let format_text = i18n::t("audio_format").to_string();
     let musicbrainz_release_text = i18n::t("musicbrainz_release").to_string();
     let musicbrainz_recording_text = i18n::t("musicbrainz_recording").to_string();
     let musicbrainz_track_text = i18n::t("musicbrainz_track").to_string();
@@ -92,6 +93,7 @@ pub fn MetadataModal(props: MetadataModalProps) -> Element {
     if t.duration > 0 {
         push(&duration_text, fmt_dur(t.duration));
     }
+    push(&format_text, t.format_label());
     if t.khz > 0 {
         push(&sample_rate_text, reader::models::format_sample_rate(t.khz));
     }

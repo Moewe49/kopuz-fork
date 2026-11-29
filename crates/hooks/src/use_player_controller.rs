@@ -722,6 +722,7 @@ impl PlayerController {
                     let current_queue_index_for_yt = self.current_queue_index;
                     let mut current_song_duration_for_yt = self.current_song_duration;
                     let mut current_song_bitrate_for_yt = self.current_song_bitrate;
+                    let mut snapshot_for_yt = self.current_track_snapshot;
                     // Physical queue slot for the metadata write-backs below — the
                     // resolve closure's `get_mut` indexes the raw Vec, so the
                     // display/shuffle `idx` would hit the wrong track in shuffle.
@@ -793,6 +794,21 @@ impl PlayerController {
                                             current_song_duration_for_yt.set(secs);
                                         }
                                     }
+                                    // Record the resolved codec so the quality readout can
+                                    // show it (YT tracks carry no format metadata).
+                                    if *play_generation.read() == current_gen {
+                                        let label = info.format.label().to_string();
+                                        if let Some(p) = phys_idx
+                                            && let Some(t) = queue_for_yt.write().get_mut(p)
+                                        {
+                                            t.format = label.clone();
+                                        }
+                                        if *current_queue_index_for_yt.peek() == idx
+                                            && let Some(s) = snapshot_for_yt.write().as_mut()
+                                        {
+                                            s.format = label;
+                                        }
+                                    }
                                     // Surface the resolved stream bitrate (kbps) for the
                                     // debug readout — 128 anon vs ~270 Premium. Write it
                                     // back onto the queue Track too (YT tracks carry no
@@ -808,6 +824,9 @@ impl PlayerController {
                                         }
                                         if *current_queue_index_for_yt.peek() == idx {
                                             current_song_bitrate_for_yt.set(kbps);
+                                            if let Some(s) = snapshot_for_yt.write().as_mut() {
+                                                s.bitrate = kbps;
+                                            }
                                         }
                                     }
                                     // Recovery closure for mid-track URL expiry:
@@ -2265,6 +2284,7 @@ impl PlayerController {
             khz: 0,
             bitrate: 0,
             bit_depth: 0,
+            format: String::new(),
             track_number: None,
             disc_number: None,
             musicbrainz_release_id: None,

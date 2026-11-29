@@ -557,3 +557,5 @@ playlist_add_failed = Hinzufügen zur Playlist fehlgeschlagen: { $error }
 show_quality_column = Qualitätsspalte anzeigen
 library_column_quality = Qualität
 bit_depth = Bittiefe
+audio_format = Format
+show_audio_quality = Audioqualität anzeigen

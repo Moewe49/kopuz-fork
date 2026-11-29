@@ -195,6 +195,7 @@ pub fn PlaylistDetail(
                                         }
                                         let bitrate_kbps = item.audio_bitrate() / 1000;
                                         let bit_depth = item.audio_bit_depth();
+                                        let format = item.audio_format();
                                         let sample_rate = item.audio_sample_rate();
                                         let bitrate_u16 = bitrate_kbps.min(u16::MAX as u32) as u16;
                                         let artist_str = item
@@ -215,6 +216,7 @@ pub fn PlaylistDetail(
                                             khz: sample_rate,
                                             bitrate: bitrate_u16,
                                             bit_depth,
+                                            format,
                                             track_number: item.index_number,
                                             disc_number: item.parent_index_number,
                                             musicbrainz_release_id: None,
@@ -277,6 +279,11 @@ pub fn PlaylistDetail(
                                                 .bit_depth
                                                 .and_then(|b| u8::try_from(b).ok())
                                                 .unwrap_or(0),
+                                            format: item
+                                                .suffix
+                                                .as_deref()
+                                                .map(str::to_ascii_uppercase)
+                                                .unwrap_or_default(),
                                             track_number: item.track,
                                             disc_number: item.disc_number,
                                             musicbrainz_release_id: None,
