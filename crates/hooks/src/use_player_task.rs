@@ -124,6 +124,15 @@ fn record_play(config: &mut AppConfig, track_id: &str, track: &reader::models::T
     entry.artist = track.artist.clone();
     entry.plays += 1;
     entry.last_played = now;
+    // Timestamped log for the listening-stats view. One short line append.
+    // `config` here is the AppConfig parameter, so the crate needs a leading `::`.
+    ::config::plays::record(&::config::plays::event_now(
+        track_id,
+        &track.title,
+        &track.artist,
+        &track.album,
+        track.duration,
+    ));
 }
 
 pub fn use_player_task(ctrl: PlayerController) {
@@ -769,8 +778,7 @@ pub fn use_player_task(ctrl: PlayerController) {
                             let seeked = duration != u64::MAX
                                 && last_presence_send.peek().is_some_and(|t| {
                                     let since = t.elapsed().as_secs();
-                                    let predicted =
-                                        last_sent_progress.peek().saturating_add(since);
+                                    let predicted = last_sent_progress.peek().saturating_add(since);
                                     since >= SEEK_RESEND_COOLDOWN
                                         && pos.as_secs().abs_diff(predicted) > SEEK_JUMP_SECS
                                 });
@@ -825,7 +833,18 @@ pub fn use_player_task(ctrl: PlayerController) {
                     #[cfg(not(target_os = "android"))]
                     {
                         let remaining_secs = duration.saturating_sub(pos_secs);
-                        let should_crossfade = duration > 0
+                        // Crossfading would bleed the next track in before the
+                        // end-of-track sleep timer pauses it.
+                        let sleep_eot =
+                            try_consume_context::<crate::sleep_timer::SleepTimerState>()
+                                .is_some_and(|s| {
+                                    matches!(
+                                        *s.0.peek(),
+                                        Some(crate::sleep_timer::SleepAfter::EndOfTrack { .. })
+                                    )
+                                });
+                        let should_crossfade = !sleep_eot
+                            && duration > 0
                             && pos_secs < duration
                             && ctrl.should_crossfade()
                             && ctrl.has_next_track()

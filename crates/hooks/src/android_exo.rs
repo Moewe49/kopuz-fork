@@ -313,6 +313,11 @@ fn engine_tx() -> &'static Sender<Cmd> {
                         eprintln!("[exo] stall retry");
                         rt.block_on(handle_cmd(Cmd::PlayFrom { position_ms: 0 }));
                     }
+                    let deadline = SLEEP_DEADLINE.load(Ordering::Acquire);
+                    if deadline != 0 && sleep_now_secs() >= deadline {
+                        SLEEP_DEADLINE.store(0, Ordering::Release);
+                        pause();
+                    }
                     std::thread::sleep(std::time::Duration::from_millis(120));
                 }
             });
@@ -832,9 +837,51 @@ fn maybe_prefetch_autoradio(position_ms: i64, duration_ms: i64) {
     });
 }
 
+/// Log the track that just stopped being current as a play if it was heard
+/// for at least half its length (or 30s when the length is unknown). ExoPlayer
+/// auto-advance and a manual skip look the same here, so a threshold stands in
+/// for the desktop's "finished naturally" rule. Runs on the engine thread, so
+/// it also counts plays that finish while the app is backgrounded.
+fn record_finished_play() {
+    let pos_ms = POSITION_MS.load(Ordering::Acquire);
+    let dur_ms = DURATION_MS.load(Ordering::Acquire);
+    let heard = if dur_ms > 0 {
+        pos_ms * 2 >= dur_ms
+    } else {
+        pos_ms >= 30_000
+    };
+    if !heard {
+        return;
+    }
+    let track = {
+        let m = mirror().lock().unwrap_or_else(|e| e.into_inner());
+        m.tracks.get(m.index).cloned()
+    };
+    if let Some(t) = track {
+        let dur = if dur_ms > 0 {
+            (dur_ms / 1000) as u64
+        } else {
+            t.duration
+        };
+        config::plays::record(&config::plays::event_now(
+            &t.path.to_string_lossy(),
+            &t.title,
+            &t.artist,
+            &t.album,
+            dur,
+        ));
+        // Consume so a Transition followed by Ended doesn't count twice.
+        POSITION_MS.store(0, Ordering::Release);
+    }
+}
+
 async fn handle_event(ev: ExoEvent) {
     match ev {
         ExoEvent::Transition { media_id, .. } => {
+            record_finished_play();
+            if SLEEP_EOT.swap(false, Ordering::AcqRel) {
+                pause();
+            }
             // New track → the previous track's duration must not leak onto it
             // (ExoPlayer reports the fresh one within ~a tick once loaded).
             DURATION_MS.store(0, Ordering::Release);
@@ -901,6 +948,7 @@ async fn handle_event(ev: ExoEvent) {
             maybe_prefetch_autoradio(position_ms, duration_ms);
         }
         ExoEvent::Ended => {
+            record_finished_play();
             // ExoPlayer ran out of items. If the mirror still has tracks ahead,
             // the look-ahead window under-filled (a resolve failed / a refill
             // lagged) — recover by resolving+playing from the next track instead
@@ -1086,6 +1134,29 @@ pub fn reorder_upcoming(
         m.attempts.clear();
     }
     let _ = engine_tx().send(Cmd::ReorderUpcoming);
+}
+
+/// Sleep timer mirror, enforced on the engine thread because the Dioxus loop
+/// is suspended while the screen is off (the main sleep-timer scenario).
+/// `SLEEP_DEADLINE` is unix seconds, 0 = none.
+static SLEEP_DEADLINE: AtomicU64 = AtomicU64::new(0);
+static SLEEP_EOT: AtomicBool = AtomicBool::new(false);
+
+pub fn set_sleep(deadline_secs: u64, end_of_track: bool) {
+    SLEEP_DEADLINE.store(deadline_secs, Ordering::Release);
+    SLEEP_EOT.store(end_of_track, Ordering::Release);
+}
+
+/// True while the engine still holds an unfired timer.
+pub fn sleep_armed() -> bool {
+    SLEEP_DEADLINE.load(Ordering::Acquire) != 0 || SLEEP_EOT.load(Ordering::Acquire)
+}
+
+fn sleep_now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 pub fn pause() {

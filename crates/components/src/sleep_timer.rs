@@ -1,92 +1,116 @@
-//! Sleep timer — pauses playback after a chosen duration. The state
-//! lives in an app-level context so the countdown survives switching
-//! between the modern and normal bottombar styles.
+//! Sleep timer button + menu. State and driver live in `hooks::sleep_timer`
+//! (app-level context), so the countdown survives switching bottombar styles.
 
 use dioxus::prelude::*;
-use hooks::use_player_controller::PlayerController;
-
-/// Unix-seconds deadline; `None` = timer off. Provided once in main.
-#[derive(Clone, Copy)]
-pub struct SleepTimerState(pub Signal<Option<u64>>);
+use hooks::sleep_timer::{SleepAfter, SleepTimerState, now_secs, remaining_minutes};
 
 const CHOICES_MIN: [u64; 5] = [15, 30, 45, 60, 90];
 
-fn now_secs() -> u64 {
-    web_time::SystemTime::now()
-        .duration_since(web_time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
+/// `large` = touch-sized trigger and rows, for the fullscreen player.
 #[component]
-pub fn SleepTimerButton() -> Element {
+pub fn SleepTimerButton(#[props(default = false)] large: bool) -> Element {
     let mut state = use_context::<SleepTimerState>().0;
-    let mut ctrl = use_context::<PlayerController>();
     let mut open = use_signal(|| false);
-
-    // Watchdog: while a deadline is set, check every 5s and pause
-    // playback once it passes. Cheap enough to just always run while
-    // the bar is mounted.
+    // Only a clock tick to refresh the countdown while the menu/badge shows.
+    let mut tick = use_signal(|| 0u32);
     use_future(move || async move {
         loop {
-            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-            let Some(deadline) = *state.peek() else {
-                continue;
-            };
-            if now_secs() >= deadline {
-                state.set(None);
-                if *ctrl.is_playing.peek() {
-                    ctrl.toggle();
-                }
+            utils::sleep(std::time::Duration::from_secs(5)).await;
+            if state.peek().is_some() {
+                tick += 1;
             }
         }
     });
+    let _ = tick.read();
 
-    let deadline = *state.read();
-    let remaining_min = deadline
-        .map(|d| d.saturating_sub(now_secs()).div_ceil(60))
-        .filter(|m| *m > 0);
+    let current = state.read().clone();
+    let is_eot = matches!(current, Some(SleepAfter::EndOfTrack { .. }));
+    let remaining_min = match &current {
+        Some(SleepAfter::Deadline(d)) => Some(remaining_minutes(*d, now_secs())).filter(|m| *m > 0),
+        _ => None,
+    };
+    let active = current.is_some();
+
+    let btn_class = match (large, active) {
+        (true, true) => {
+            "shrink-0 w-11 h-11 flex items-center justify-center text-indigo-300 active:scale-90 transition-transform"
+        }
+        (true, false) => {
+            "shrink-0 w-11 h-11 flex items-center justify-center text-white/50 active:scale-90 transition-transform"
+        }
+        (false, true) => {
+            "w-7 h-7 flex items-center justify-center text-indigo-300 hover:text-indigo-200 transition-colors"
+        }
+        (false, false) => {
+            "w-7 h-7 flex items-center justify-center text-slate-500 hover:text-white transition-colors"
+        }
+    };
+    let icon_class = if large {
+        "fa-solid fa-moon text-xl"
+    } else {
+        "fa-solid fa-moon text-[10px]"
+    };
+    let popover_pos = if large { "bottom-12" } else { "bottom-9" };
+    let row = if large {
+        "w-full text-left px-3 min-h-11 flex items-center rounded text-sm"
+    } else {
+        "w-full text-left px-2 py-1.5 rounded text-xs"
+    };
+    let title = match remaining_min {
+        Some(m) => i18n::t_with("sleep_timer_left", &[("minutes", m.to_string())]).to_string(),
+        None if is_eot => i18n::t("sleep_timer_end_of_track").to_string(),
+        None => i18n::t("sleep_timer").to_string(),
+    };
 
     rsx! {
         div { class: "relative",
             button {
-                class: if deadline.is_some() {
-                    "w-7 h-7 flex items-center justify-center text-indigo-300 hover:text-indigo-200 transition-colors"
-                } else {
-                    "w-7 h-7 flex items-center justify-center text-slate-500 hover:text-white transition-colors"
-                },
-                title: i18n::t("sleep_timer").to_string(),
-                onclick: move |_| {
+                class: "{btn_class}",
+                title: "{title}",
+                "aria-label": "{title}",
+                onclick: move |evt| {
+                    evt.stop_propagation();
                     let c = *open.read();
                     open.set(!c);
                 },
-                i { class: "fa-solid fa-moon text-[10px]" }
+                i { class: "{icon_class}" }
                 if let Some(min) = remaining_min {
                     span { class: "absolute -top-1 -right-1 text-[8px] font-bold text-indigo-300",
                         "{min}"
                     }
+                } else if is_eot {
+                    i { class: "fa-solid fa-flag-checkered absolute -top-0.5 -right-0.5 text-[8px] text-indigo-300" }
                 }
             }
             if *open.read() {
                 div {
-                    class: "absolute bottom-9 right-0 bg-neutral-900 border border-white/10 rounded-lg shadow-xl p-1.5 z-50 min-w-32",
+                    class: "absolute {popover_pos} right-0 bg-neutral-900 border border-white/10 rounded-lg shadow-xl p-1.5 z-50 min-w-40",
+                    onclick: move |evt| evt.stop_propagation(),
                     p { class: "text-[10px] uppercase tracking-wider text-white/40 px-2 py-1",
-                        "{i18n::t(\"sleep_timer\")}"
+                        "{title}"
                     }
                     for min in CHOICES_MIN {
                         button {
                             key: "{min}",
-                            class: "w-full text-left px-2 py-1.5 rounded text-xs text-white/80 hover:bg-white/10 transition-colors",
+                            class: "{row} text-white/80 hover:bg-white/10 transition-colors",
                             onclick: move |_| {
-                                state.set(Some(now_secs() + min * 60));
+                                state.set(Some(SleepAfter::Deadline(now_secs() + min * 60)));
                                 open.set(false);
                             },
                             {i18n::t_with("sleep_timer_minutes", &[("min", min.to_string())])}
                         }
                     }
-                    if deadline.is_some() {
+                    button {
+                        class: "{row} text-white/80 hover:bg-white/10 transition-colors",
+                        onclick: move |_| {
+                            state.set(Some(SleepAfter::EndOfTrack { armed: None }));
+                            open.set(false);
+                        },
+                        {i18n::t("sleep_timer_end_of_track")}
+                    }
+                    if active {
                         button {
-                            class: "w-full text-left px-2 py-1.5 rounded text-xs text-rose-300 hover:bg-white/10 transition-colors",
+                            class: "{row} text-rose-300 hover:bg-white/10 transition-colors",
                             onclick: move |_| {
                                 state.set(None);
                                 open.set(false);

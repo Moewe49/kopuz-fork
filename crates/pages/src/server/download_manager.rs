@@ -419,9 +419,7 @@ async fn download_worker(
                     if cancel_flag.load(Ordering::Relaxed) {
                         let _ = std::fs::remove_file(&path);
                         clear_progress(&id);
-                        if let Some(item) =
-                            queue.write().items.iter_mut().find(|i| i.id == id)
-                        {
+                        if let Some(item) = queue.write().items.iter_mut().find(|i| i.id == id) {
                             item.status = DownloadStatus::Failed;
                         }
                         break;

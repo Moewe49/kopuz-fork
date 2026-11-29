@@ -1867,6 +1867,7 @@ fn App() -> Element {
         std::path::PathBuf::from("./config")
     });
     let lib_path = use_memo(move || config_dir().join("library.json"));
+    config::plays::set_log_path(config_dir().join("plays.jsonl"));
     let config_path = use_memo(move || config_dir().join("config.json"));
     let mut config = use_signal(config::AppConfig::default);
     // Start the PoToken minter whenever a YouTube Music server is active — not
@@ -3199,10 +3200,9 @@ fn App() -> Element {
     ));
     provide_context(download_queue);
     provide_context(download_progress);
-    let sleep_timer_deadline = use_signal(|| None::<u64>);
-    provide_context(components::sleep_timer::SleepTimerState(
-        sleep_timer_deadline,
-    ));
+    let sleep_timer_state = use_signal(|| None::<hooks::sleep_timer::SleepAfter>);
+    provide_context(hooks::sleep_timer::SleepTimerState(sleep_timer_state));
+    hooks::sleep_timer::use_sleep_timer_driver(ctrl);
     let add_to_playlist_pending = use_signal(|| None::<reader::models::Track>);
     provide_context(components::add_to_playlist::AddToPlaylistState(
         add_to_playlist_pending,
