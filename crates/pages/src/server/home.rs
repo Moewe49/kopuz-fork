@@ -8,7 +8,7 @@ use reader::{Album, FavoritesStore, Library, PlaylistStore, Track};
 use std::collections::HashMap;
 
 use crate::server::discover::ShelfRow;
-use crate::server::mix_pipeline::{self, MIX_STATE, MixState};
+use crate::server::mix_pipeline::{self, MIX_STATE};
 
 type AlbumCard = (String, String, String, Option<String>);
 
@@ -813,9 +813,11 @@ fn render_server_section(
                     Some(crate::server::mixes_shelf::refresh_button(on_refresh_mixes)),
                 );
             }
-            if let Some(el) =
-                crate::server::mixes_shelf::placeholder(*MIX_STATE.read(), is_modern, on_refresh_mixes)
-            {
+            if let Some(el) = crate::server::mixes_shelf::placeholder(
+                *MIX_STATE.read(),
+                is_modern,
+                on_refresh_mixes,
+            ) {
                 return el;
             }
             let (genre, albums) = made_for_you;
