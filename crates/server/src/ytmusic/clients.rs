@@ -158,3 +158,20 @@ pub const MAIN_CLIENT: YouTubeClient = WEB_REMIX;
 /// from byte 0, so even when /player returns OK, chunked Range fetches
 /// for the rest of the track 403 mid-playback. Worse than failing fast.
 pub const STREAM_FALLBACK_CLIENTS: &[YouTubeClient] = &[ANDROID_VR_1_43_32, ANDROID_VR_1_61_48];
+
+/// The YouTube Music Android app. Only used to read a song's lyrics tab,
+/// which answers it with timed lines where the web client gets plain text.
+pub const ANDROID_MUSIC: YouTubeClient = YouTubeClient {
+    client_name: "ANDROID_MUSIC",
+    client_version: "7.27.52",
+    client_id: "21",
+    user_agent: "com.google.android.apps.youtube.music/7.27.52 (Linux; U; Android 14) gzip",
+    os_name: "Android",
+    os_version: "14",
+    device_make: "",
+    device_model: "",
+    android_sdk_version: Some(34),
+    login_supported: false,
+    use_signature_timestamp: false,
+    is_embedded: false,
+};

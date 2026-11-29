@@ -184,6 +184,13 @@ impl LyricsCache {
         self.entries.insert(key, value);
     }
 
+    fn remove(&mut self, key: &str) {
+        self.entries.remove(key);
+        if let Some(pos) = self.order.iter().position(|existing| existing == key) {
+            self.order.remove(pos);
+        }
+    }
+
     fn touch(&mut self, key: &str) {
         if let Some(pos) = self.order.iter().position(|existing| existing == key) {
             self.order.remove(pos);
@@ -408,8 +415,7 @@ async fn upgrade_to_word_timing(
     if matches!(&base, Ok(Some(l)) if l.has_word_timing()) {
         return base;
     }
-    let Some(candidate) =
-        netease::fetch_from_netease(req.artist, req.title, req.duration).await
+    let Some(candidate) = netease::fetch_from_netease(req.artist, req.title, req.duration).await
     else {
         return base;
     };
@@ -458,6 +464,18 @@ fn cache_get(key: &str) -> Option<Option<Lyrics>> {
         .lock()
         .ok()
         .and_then(|mut cache| cache.get_cloned(key))
+}
+
+/// Stores an answer computed outside this module (a merge of several providers).
+pub fn prime(key: String, value: Option<Lyrics>) {
+    cache_put(key, value);
+}
+
+/// Drops a cached answer that turned out to be inconclusive after all.
+pub fn invalidate(key: &str) {
+    if let Ok(mut cache) = lyrics_cache().lock() {
+        cache.remove(key);
+    }
 }
 
 fn cache_put(key: String, value: Option<Lyrics>) {
@@ -1003,7 +1021,7 @@ fn parse_lrc(lrc_text: &str) -> Vec<LyricLine> {
                         if !text.is_empty() {
                             for t in &current_timestamps {
                                 lines.push(LyricLine {
-                    chunks: Vec::new(),
+                                    chunks: Vec::new(),
                                     start_time: *t,
                                     text: text.clone(),
                                 });
@@ -1043,7 +1061,7 @@ fn parse_lrc(lrc_text: &str) -> Vec<LyricLine> {
 
         for t in current_timestamps {
             lines.push(LyricLine {
-                    chunks: Vec::new(),
+                chunks: Vec::new(),
                 start_time: t,
                 text: text.clone(),
             });
@@ -1216,7 +1234,10 @@ mod word_sync_tests {
 
     #[test]
     fn line_timed_candidate_fills_a_gap() {
-        assert_eq!(prefer_word_timed(Ok(None), line(false)), Ok(Some(line(false))));
+        assert_eq!(
+            prefer_word_timed(Ok(None), line(false)),
+            Ok(Some(line(false)))
+        );
         assert_eq!(
             prefer_word_timed(Ok(Some(Lyrics::Plain("x".into()))), line(false)),
             Ok(Some(line(false)))
