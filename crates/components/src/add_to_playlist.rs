@@ -14,6 +14,7 @@ use dioxus::prelude::*;
 use reader::PlaylistStore;
 use reader::models::Track;
 
+use crate::playlist_add::playlist_name;
 use crate::playlist_modal::PlaylistModal;
 use crate::toast::show_toast;
 
@@ -297,23 +298,36 @@ pub fn AddToPlaylistHost(
             is_jellyfin: is_server,
             on_close: move |_| pending.set(None),
             on_add_to_playlist: move |playlist_id: String| {
-                // Resolve the playlist's name for the confirmation toast.
-                let pl_name = {
+                let (pl_name, already_held) = {
                     let store = playlist_store.peek();
-                    store
-                        .jellyfin_playlists
-                        .iter()
-                        .find(|p| p.id == playlist_id)
-                        .map(|p| p.name.clone())
-                        .or_else(|| {
+                    let held = if is_external {
+                        store
+                            .external_tracks
+                            .get(&playlist_id)
+                            .is_some_and(|v| v.contains(&track_for_add.path))
+                    } else if is_server {
+                        server_track_id(&track_for_add).is_some_and(|id| {
                             store
-                                .playlists
+                                .jellyfin_playlists
                                 .iter()
-                                .find(|p| p.id == playlist_id)
-                                .map(|p| p.name.clone())
+                                .any(|p| p.id == playlist_id && p.tracks.contains(&id))
                         })
-                        .unwrap_or_default()
+                    } else {
+                        store
+                            .playlists
+                            .iter()
+                            .any(|p| p.id == playlist_id && p.tracks.contains(&track_for_add.path))
+                    };
+                    (playlist_name(&store, &playlist_id), held)
                 };
+                if already_held {
+                    show_toast(i18n::t_with(
+                        "playlist_track_already_holds",
+                        &[("playlist", pl_name)],
+                    ));
+                    pending.set(None);
+                    return;
+                }
                 if is_external && is_server && is_ytmusic {
                     // Match to a YT video (syncs across devices); overlay fallback.
                     attach_external_matched(playlist_id, track_for_add.clone());

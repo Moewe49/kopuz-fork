@@ -81,9 +81,9 @@ pub fn LocalSearch(
                         if let Some(path) = selected_track_for_playlist.read().clone() {
                             let mut store = playlist_store.write();
                             if let Some(playlist) = store.playlists.iter_mut().find(|p| p.id == playlist_id) {
-                                if !playlist.tracks.contains(&path) {
-                                    playlist.tracks.push(path);
-                                }
+                                let mut tally = components::playlist_add::PlaylistAddTally::local(playlist.name.clone());
+                                tally.record_counts(playlist.add_unique([path]));
+                                tally.report();
                             }
                         }
                         show_playlist_modal.set(false);

@@ -4,6 +4,7 @@ pub mod normal;
 pub mod shared;
 pub use navigation_controller::NavigationController;
 pub mod add_to_playlist;
+pub mod playlist_add;
 pub mod album_details;
 pub mod bottombar;
 pub mod constants;

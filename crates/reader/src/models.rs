@@ -206,6 +206,40 @@ pub struct Playlist {
     pub cover_path: Option<PathBuf>,
 }
 
+impl Playlist {
+    /// Appends the paths not already present; returns `(added, skipped)`.
+    pub fn add_unique(&mut self, paths: impl IntoIterator<Item = PathBuf>) -> (usize, usize) {
+        let (mut added, mut skipped) = (0, 0);
+        for path in paths {
+            if self.tracks.contains(&path) {
+                skipped += 1;
+            } else {
+                self.tracks.push(path);
+                added += 1;
+            }
+        }
+        (added, skipped)
+    }
+}
+
+#[cfg(test)]
+mod playlist_tests {
+    use super::*;
+
+    #[test]
+    fn add_unique_counts_added_and_skipped() {
+        let mut pl = Playlist {
+            id: "1".into(),
+            name: "p".into(),
+            tracks: vec![PathBuf::from("a")],
+            cover_path: None,
+        };
+        let r = pl.add_unique(["a", "b", "b", "c"].map(PathBuf::from));
+        assert_eq!(r, (2, 2));
+        assert_eq!(pl.tracks.len(), 3);
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct JellyfinPlaylist {
     pub id: String,

@@ -549,5 +549,10 @@ delete_album_confirm = Permanently delete “{ $name }” and its files from dis
 delete_album_failed = Could not delete { $count } file(s); they were kept in your library.
 delete_saved_server = Delete Saved Server
 delete_saved_server_confirm = Remove “{ $name }” from your saved servers?
-playlist_tracks_added = Added { $count } track(s) to the playlist
+playlist_tracks_added = Added { $count } tracks to { $playlist }
 playlist_add_failed = Could not add to the playlist: { $error }
+# --- port/sidebar ---
+playlist_track_added = Added { $count } track to { $playlist }
+playlist_track_already_holds = { $playlist } already contains this track
+playlist_already_holds = { $playlist } already contains all of these tracks
+playlist_tracks_skipped = ({ $count } already in the playlist)

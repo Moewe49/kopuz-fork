@@ -550,5 +550,10 @@ delete_album_confirm = „{ $name }“ und die Dateien endgültig von der Festpl
 delete_album_failed = { $count } Datei(en) konnten nicht gelöscht werden; sie bleiben in deiner Bibliothek.
 delete_saved_server = Gespeicherten Server löschen
 delete_saved_server_confirm = „{ $name }“ aus den gespeicherten Servern entfernen?
-playlist_tracks_added = { $count } Titel zur Playlist hinzugefügt
+playlist_tracks_added = { $count } Titel zu { $playlist } hinzugefügt
 playlist_add_failed = Hinzufügen zur Playlist fehlgeschlagen: { $error }
+# --- port/sidebar ---
+playlist_track_added = { $count } Titel zu { $playlist } hinzugefügt
+playlist_track_already_holds = { $playlist } enthält diesen Titel bereits
+playlist_already_holds = { $playlist } enthält alle diese Titel bereits
+playlist_tracks_skipped = ({ $count } bereits in der Playlist)
