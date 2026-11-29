@@ -483,35 +483,16 @@ pub fn use_player_task(ctrl: PlayerController) {
                     let next_track_key = next_track.path.to_string_lossy().to_string();
                     if last_lyrics_prefetch_track.as_ref() != Some(&next_track_key) {
                         last_lyrics_prefetch_track = Some(next_track_key);
-                        let (server_url, server_token, server_user_id, prefer_local) = {
-                            let conf = config.read();
-                            let prefer_local = conf.prefer_local_lyrics;
-                            if let Some(server) = &conf.server {
-                                (
-                                    Some(server.url.clone()),
-                                    server.access_token.clone(),
-                                    server.user_id.clone(),
-                                    prefer_local,
-                                )
-                            } else {
-                                (None, None, None, prefer_local)
-                            }
+                        // no word-sync lookups for a track that is not playing yet (mobile data, battery)
+                        let settings = crate::lyrics::LyricsSettings {
+                            word_sync: false,
+                            ..crate::lyrics::LyricsSettings::from_config(&config.read())
                         };
+                        let lyrics_track = crate::lyrics::LyricsTrack::from_track(&next_track);
 
+                        // A failed prefetch is not cached, so the lyrics view retries.
                         spawn(async move {
-                            let next_track_path = next_track.path.to_string_lossy().into_owned();
-                            let _ = utils::lyrics::fetch_lyrics(
-                                &next_track.artist,
-                                &next_track.title,
-                                &next_track.album,
-                                next_track.duration,
-                                &next_track_path,
-                                server_url.as_deref(),
-                                server_token.as_deref(),
-                                server_user_id.as_deref(),
-                                prefer_local,
-                            )
-                            .await;
+                            let _ = crate::lyrics::load(&lyrics_track, &settings).await;
                         });
                     }
                 }

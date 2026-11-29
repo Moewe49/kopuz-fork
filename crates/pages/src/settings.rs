@@ -167,6 +167,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
     // Discord presence handle (for the diagnostic "Test" button).
     let discord_presence = use_context::<Option<std::sync::Arc<discord_presence::Presence>>>();
     let mut discord_test_result = use_signal(|| None::<Result<String, String>>);
+    let lyrics_offset_label = format!("{:+} ms", config.read().lyrics_offset_ms);
     let crossfade_label = if config.read().crossfade_seconds == 0 {
         i18n::t("crossfade_off")
     } else {
@@ -1098,6 +1099,69 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                     enabled: config.read().prefer_local_lyrics,
                                     on_change: move |val| config.write().prefer_local_lyrics = val,
                                 }
+                            }
+                        }
+                        // port/lyrics
+                        SettingItem {
+                            title: i18n::t("prefer_word_synced_lyrics").to_string(),
+                            control: rsx! {
+                                ToggleSetting {
+                                    enabled: config.read().prefer_word_synced_lyrics,
+                                    on_change: move |val| config.write().prefer_word_synced_lyrics = val,
+                                }
+                            }
+                        }
+                        p { class: "text-xs text-white/50 -mt-2", "{i18n::t(\"prefer_word_synced_lyrics_description\")}" }
+                        SettingItem {
+                            title: i18n::t("romanize_lyrics").to_string(),
+                            control: rsx! {
+                                ToggleSetting {
+                                    enabled: config.read().romanize_lyrics,
+                                    on_change: move |val| config.write().romanize_lyrics = val,
+                                }
+                            }
+                        }
+                        p { class: "text-xs text-white/50 -mt-2", "{i18n::t(\"romanize_lyrics_description\")}" }
+                        SettingItem {
+                            title: i18n::t("lyrics_offset").to_string(),
+                            control: rsx! {
+                                div { class: "flex items-center gap-3 min-w-[220px]",
+                                    input {
+                                        r#type: "range",
+                                        min: "-5000",
+                                        max: "5000",
+                                        step: "50",
+                                        value: format!("{}", config.read().lyrics_offset_ms),
+                                        class: "w-40",
+                                        style: "accent-color: var(--color-indigo-500);",
+                                        oninput: move |evt| {
+                                            if let Ok(value) = evt.value().parse::<i32>() {
+                                                config.write().lyrics_offset_ms = value.clamp(
+                                                    -config::LYRICS_OFFSET_LIMIT_MS,
+                                                    config::LYRICS_OFFSET_LIMIT_MS,
+                                                );
+                                            }
+                                        }
+                                    }
+                                    span {
+                                        class: "text-xs font-mono text-white/80 w-16 text-right",
+                                        "{lyrics_offset_label}"
+                                    }
+                                    button {
+                                        class: "text-xs text-white/60 hover:text-white px-2 py-1 rounded bg-white/5",
+                                        disabled: config.read().lyrics_offset_ms == 0,
+                                        onclick: move |_| config.write().lyrics_offset_ms = 0,
+                                        "{i18n::t(\"lyrics_offset_reset_all\")}"
+                                    }
+                                }
+                            }
+                        }
+                        p { class: "text-xs text-white/50 -mt-2", "{i18n::t(\"lyrics_offset_description\")}" }
+                        if !config.read().lyrics_track_offsets.is_empty() {
+                            button {
+                                class: "text-xs text-white/60 hover:text-white px-3 py-1.5 rounded bg-white/5",
+                                onclick: move |_| config.write().lyrics_track_offsets.clear(),
+                                "{i18n::t_with(\"lyrics_offset_clear_tracks\", &[(\"count\", config.read().lyrics_track_offsets.len().to_string())])}"
                             }
                         }
                         SettingItem {
