@@ -1,10 +1,10 @@
 pub mod color;
 pub mod jellyfin_image;
 pub mod lyrics;
-pub mod romanize;
 pub mod musicbrainz;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod range_source;
+pub mod romanize;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod stream_buffer;
 pub mod subsonic_image;

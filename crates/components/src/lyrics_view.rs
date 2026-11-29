@@ -219,7 +219,9 @@ pub fn LyricsView(
                             .unwrap_or(50);
                     } else {
                         // we are before the first line, invalidate current line
-                        let _ = eval(&format!("window.__{layout}_updateLyrics(-1, {current_time}, {playing})"));
+                        let _ = eval(&format!(
+                            "window.__{layout}_updateLyrics(-1, {current_time}, {playing})"
+                        ));
                         sleep_duration_ms = 50;
                     }
 

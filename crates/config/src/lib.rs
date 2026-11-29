@@ -1280,7 +1280,11 @@ pub fn lyrics_track_key(path: &str) -> String {
 impl AppConfig {
     /// Total lyrics offset for a track in ms: global plus per-track, clamped.
     pub fn lyrics_offset_for(&self, track_key: &str) -> i32 {
-        let track = self.lyrics_track_offsets.get(track_key).copied().unwrap_or(0);
+        let track = self
+            .lyrics_track_offsets
+            .get(track_key)
+            .copied()
+            .unwrap_or(0);
         self.lyrics_offset_ms
             .saturating_add(track)
             .clamp(-LYRICS_OFFSET_LIMIT_MS, LYRICS_OFFSET_LIMIT_MS)
