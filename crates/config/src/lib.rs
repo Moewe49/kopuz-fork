@@ -727,6 +727,9 @@ pub struct AppConfig {
     /// Keep looking for word-timed lyrics (extra network requests) even when line-timed ones exist.
     #[serde(default)]
     pub prefer_word_synced_lyrics: bool,
+    /// Show a Latin reading under lyric lines written in other scripts.
+    #[serde(default)]
+    pub romanize_lyrics: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1041,6 +1044,7 @@ impl Default for AppConfig {
             lyrics_offset_ms: 0,
             lyrics_track_offsets: HashMap::new(),
             prefer_word_synced_lyrics: false,
+            romanize_lyrics: false,
         }
     }
 }

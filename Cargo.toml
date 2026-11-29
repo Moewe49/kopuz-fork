@@ -31,6 +31,11 @@ rustls-platform-verifier = { path = "vendor/rustls-platform-verifier" }
 version = "0.7.124"
 
 [workspace.dependencies]
+# Lyrics romanization: small per-script tables, no morphological dictionary.
+wana_kana = { version = "5", default-features = false }
+pinyin = { version = "0.11", default-features = false, features = ["with_tone"] }
+any_ascii = "0.3"
+unicode-script = "0.5"
 dioxus = { version = "0.7.9", features = [] }
 getrandom = { version = "0.4", features = ["wasm_js"] }
 web-sys = { version = "0.3", features = ["AudioContext", "AudioDestinationNode", "AudioNode", "AudioParam", "BiquadFilterNode", "BiquadFilterType", "ChannelMergerNode", "ChannelSplitterNode", "GainNode", "HtmlAudioElement", "HtmlMediaElement", "MediaElementAudioSourceNode", "MediaError", "Window", "Storage"] }

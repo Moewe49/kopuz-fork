@@ -36,6 +36,17 @@ pub fn LyricsView(
             .unwrap_or_default()
     });
 
+    // Latin readings under the lines; empty when the setting is off or nothing needs one.
+    let readings = use_memo(move || {
+        if !config.read().romanize_lyrics {
+            return Vec::new();
+        }
+        match &*lyrics.read() {
+            Some(Some(found)) => utils::romanize::lyrics_readings(found),
+            _ => Vec::new(),
+        }
+    });
+
     // Clear functions when the component is dropped
     use_drop(move || {
         let _cleanup = eval(&format!(
@@ -63,12 +74,12 @@ pub fn LyricsView(
 
                 // Word-timed lines hold one span per word with its start in data-cs.
                 let paintWords = (el, time) => {{
-                    for (const w of el.children) {{
+                    for (const w of el.querySelectorAll('[data-cs]')) {{
                         w.style.opacity = time >= +w.dataset.cs ? '' : '0.45';
                     }}
                 }};
                 let clearWords = (el) => {{
-                    for (const w of el.children) {{
+                    for (const w of el.querySelectorAll('[data-cs]')) {{
                         w.style.opacity = '';
                     }}
                 }};
@@ -192,12 +203,27 @@ pub fn LyricsView(
                                                 }
                                             }
                                         }
+                                        if let Some(Some(reading)) = readings.read().get(i) {
+                                            span { class: "block text-sm font-normal opacity-70 leading-snug mt-0.5", "{reading}" }
+                                        }
                                     }
                                 }
                             }
                         }
                         Some(Some(utils::lyrics::Lyrics::Plain(text))) => rsx! {
-                            div { class: "whitespace-pre-wrap", "{text}" }
+                            if readings.read().is_empty() {
+                                div { class: "whitespace-pre-wrap", "{text}" }
+                            } else {
+                                for (i, line) in text.lines().enumerate() {
+                                    div { key: "{i}", class: "whitespace-pre-wrap",
+                                        // a blank line keeps the stanza gap
+                                        if line.is_empty() { "\u{a0}" } else { "{line}" }
+                                        if let Some(Some(reading)) = readings.read().get(i) {
+                                            span { class: "block text-xs opacity-70 leading-snug", "{reading}" }
+                                        }
+                                    }
+                                }
+                            }
                         },
                         Some(None) => rsx! { "" },
                         None => rsx! { "{i18n::t(\"loading_lyrics\")}" },
