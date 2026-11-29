@@ -564,7 +564,7 @@ pub fn JellyfinPlaylists(
                                         }
                                     }
                                 }
-                                h3 { class: "text-xl font-bold text-white mb-1 truncate", "{playlist.name}" }
+                                h3 { class: "text-xl font-bold text-white mb-1 truncate", title: "{playlist.name}", "{playlist.name}" }
                                 p { class: "text-sm text-slate-400", "Server • {total_tracks} tracks" }
 
                                 button {

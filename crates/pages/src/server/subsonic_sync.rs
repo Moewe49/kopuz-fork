@@ -56,9 +56,39 @@ pub async fn sync_server_library(
 
     info!("Starting server library sync for service: {:?}", service);
 
+    library.write().sync_in_progress = true;
+    let result = sync_inner(
+        service,
+        &server_url,
+        &token,
+        &user_id,
+        &device_id,
+        library,
+        clear_first,
+    )
+    .await;
+
+    {
+        let mut lib = library.write();
+        lib.sync_in_progress = false;
+        lib.sync_error = result.as_ref().err().cloned();
+    }
+
+    result
+}
+
+async fn sync_inner(
+    service: MusicService,
+    server_url: &str,
+    token: &str,
+    user_id: &str,
+    device_id: &str,
+    mut library: Signal<Library>,
+    clear_first: bool,
+) -> Result<(), String> {
     match service {
         MusicService::Jellyfin => {
-            let remote = JellyfinClient::new(&server_url, Some(&token), &device_id, Some(&user_id));
+            let remote = JellyfinClient::new(server_url, Some(token), device_id, Some(user_id));
             let mut out_albums = Vec::new();
             let mut out_tracks = Vec::new();
             let mut out_genres = Vec::new();
@@ -191,10 +221,10 @@ pub async fn sync_server_library(
                     if let Some(tags) = &artist.image_tags {
                         if let Some(tag) = tags.get("Primary") {
                             let url = utils::jellyfin_image::jellyfin_image_url(
-                                &server_url,
+                                server_url,
                                 &artist.id,
                                 Some(tag.as_str()),
-                                Some(&token),
+                                Some(token),
                                 512,
                                 90,
                             );
@@ -278,7 +308,7 @@ pub async fn sync_server_library(
                 tracks,
                 genres,
                 artist_images,
-            } = fetch_subsonic_library(service, &server_url, &user_id, &token).await?;
+            } = fetch_subsonic_library(service, server_url, user_id, token).await?;
             let mut lib_write = library.write();
             if clear_first {
                 let old_albums = std::mem::take(&mut lib_write.jellyfin_albums);
@@ -352,7 +382,7 @@ pub async fn sync_server_library(
             // Without this the YT branch was a no-op and those views were
             // empty — the "library albums/artist alles leer" report.
             info!("Fetching YouTube Music library (liked songs)...");
-            let yt = ::server::ytmusic::YouTubeMusicClient::with_cookies(token.clone());
+            let yt = ::server::ytmusic::YouTubeMusicClient::with_cookies(token.to_string());
             let mut tracks = match yt.get_liked_songs().await {
                 Ok(t) => t,
                 Err(e) => {
@@ -435,6 +465,13 @@ pub async fn sync_server_library(
     }
 
     Ok(())
+}
+
+pub async fn retry_library_sync(
+    library: Signal<Library>,
+    config: Signal<AppConfig>,
+) -> Result<(), String> {
+    sync_server_library(library, config, false).await
 }
 
 pub async fn fetch_subsonic_library(

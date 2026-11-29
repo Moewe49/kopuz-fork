@@ -612,3 +612,6 @@ prefer_word_synced_lyrics = Nach wortsynchronen Liedtexten suchen
 prefer_word_synced_lyrics_description = Sucht weiter in einer Online-Quelle (NetEase Cloud Music) nach Liedtexten mit Zeitmarken pro Wort, auch wenn zeilensynchrone gefunden wurden. Benötigt mehr Netzwerkanfragen und sendet Titel und Interpret an music.163.com. Wird ignoriert, wenn „Lokale Liedtexte bevorzugen“ aktiv ist.
 romanize_lyrics = Liedtexte romanisieren
 romanize_lyrics_description = Zeigt unter Zeilen in Koreanisch, japanischer Kana, Chinesisch und anderen Schriften eine Lesung in lateinischer Schrift. Japanische Kanji werden nicht gelesen.
+# --- port/libui ---
+library_read_failed = { $entity } konnten nicht geladen werden
+retry = Erneut versuchen
