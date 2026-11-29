@@ -141,6 +141,7 @@ pub async fn sync_server_library(
                         let sample_rate = item.audio_sample_rate();
                         let format = item.audio_format();
                         let bitrate_u16 = bitrate_kbps.min(u16::MAX as u32) as u16;
+                        let replay_gain = item.replay_gain_info();
 
                         out_tracks.push(Track {
                             path: PathBuf::from(path_str),
@@ -159,6 +160,7 @@ pub async fn sync_server_library(
                             khz: sample_rate,
                             bitrate: bitrate_u16,
                             bit_depth,
+                            replay_gain,
                             format,
                             track_number: item.index_number,
                             disc_number: item.parent_index_number,
@@ -543,6 +545,7 @@ pub async fn fetch_subsonic_library(
                     format!("{}:{}:none", provider_prefix, song.id)
                 };
 
+                let replay_gain = song.replay_gain_info();
                 tracks_out.push(Track {
                     path: PathBuf::from(song_path),
                     album_id: album_id_prefixed.clone(),
@@ -556,6 +559,7 @@ pub async fn fetch_subsonic_library(
                         .bit_depth
                         .and_then(|b| u8::try_from(b).ok())
                         .unwrap_or(0),
+                    replay_gain,
                     format: song
                         .suffix
                         .as_deref()

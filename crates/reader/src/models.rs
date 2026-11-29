@@ -43,6 +43,9 @@ pub struct Track {
     pub playlist_item_id: Option<String>,
     #[serde(default)]
     pub artists: Vec<String>,
+    /// ReplayGain values from tags or server metadata; empty = unknown.
+    #[serde(default)]
+    pub replay_gain: config::ReplayGainInfo,
 }
 
 impl Track {

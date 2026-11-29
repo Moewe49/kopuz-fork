@@ -203,6 +203,7 @@ pub fn PlaylistDetail(
                                             .clone()
                                             .or_else(|| item.artists.as_ref().map(|a| a.join(", ")))
                                             .unwrap_or_default();
+                                        let replay_gain = item.replay_gain_info();
                                         new_tracks.push(reader::models::Track {
                                             path: PathBuf::from(path_str),
                                             album_id: item
@@ -216,6 +217,7 @@ pub fn PlaylistDetail(
                                             khz: sample_rate,
                                             bitrate: bitrate_u16,
                                             bit_depth,
+                                            replay_gain,
                                             format,
                                             track_number: item.index_number,
                                             disc_number: item.parent_index_number,
@@ -265,6 +267,7 @@ pub fn PlaylistDetail(
                                             .unwrap_or_else(|| {
                                                 format!("jellyfin:{}:none", item.id)
                                             });
+                                        let replay_gain = item.replay_gain_info();
                                         new_tracks.push(reader::models::Track {
                                             path,
                                             album_id,
@@ -279,6 +282,7 @@ pub fn PlaylistDetail(
                                                 .bit_depth
                                                 .and_then(|b| u8::try_from(b).ok())
                                                 .unwrap_or(0),
+                                            replay_gain,
                                             format: item
                                                 .suffix
                                                 .as_deref()

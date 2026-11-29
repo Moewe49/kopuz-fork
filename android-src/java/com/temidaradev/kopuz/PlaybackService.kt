@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.core.app.NotificationCompat
@@ -90,6 +91,7 @@ class PlaybackService : MediaSessionService() {
 
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                applyVolume(player)
                 safeNative { nativeOnTransition(mediaItem?.mediaId ?: "", player.currentMediaItemIndex) }
                 refreshNotification()
             }
@@ -251,6 +253,16 @@ class PlaybackService : MediaSessionService() {
         private const val POSITION_TICK_MS = 500L
         private const val NOTIF_ID = 1001
         private const val CHANNEL_ID = "kopuz_playback"
+        // ReplayGain factor (<= 1, attenuation only) travels in each item's metadata extras.
+        private const val GAIN_EXTRA = "kopuz_replay_gain"
+        // The user's volume, kept apart from the per-track ReplayGain factor.
+        @Volatile private var userVolume = 1f
+
+        /** Effective player volume = user volume x the current item's ReplayGain factor. */
+        private fun applyVolume(p: Player) {
+            val gain = p.currentMediaItem?.mediaMetadata?.extras?.getFloat(GAIN_EXTRA, 1f) ?: 1f
+            p.volume = (userVolume * gain).coerceIn(0f, 1f)
+        }
 
         // --- Rust → Kotlin commands (called over JNI) ----------------------
 
@@ -303,7 +315,10 @@ class PlaybackService : MediaSessionService() {
         @JvmStatic fun cmdNext() = onPlayer { if (it.hasNextMediaItem()) it.seekToNextMediaItem() }
         @JvmStatic fun cmdPrev() = onPlayer { it.seekToPreviousMediaItem() }
         @JvmStatic fun cmdSeek(positionMs: Long) = onPlayer { it.seekTo(positionMs) }
-        @JvmStatic fun cmdSetVolume(volume: Float) = onPlayer { it.volume = volume.coerceIn(0f, 1f) }
+        @JvmStatic fun cmdSetVolume(volume: Float) = onPlayer {
+            userVolume = volume.coerceIn(0f, 1f)
+            applyVolume(it)
+        }
 
         @JvmStatic
         fun cmdStop(context: Context) {
@@ -380,6 +395,12 @@ class PlaybackService : MediaSessionService() {
                         .setAlbumTitle(o.optString("album"))
                     val art = o.optString("artworkUrl")
                     if (art.isNotEmpty()) metaBuilder.setArtworkUri(Uri.parse(art))
+                    if (o.has("gain")) {
+                        val gain = o.optDouble("gain", 1.0).toFloat()
+                        if (gain.isFinite() && gain in 0f..1f) {
+                            metaBuilder.setExtras(Bundle().apply { putFloat(GAIN_EXTRA, gain) })
+                        }
+                    }
                     val dur = o.optLong("durationMs", 0L)
                     out.add(
                         MediaItem.Builder()

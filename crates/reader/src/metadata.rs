@@ -157,6 +157,7 @@ pub fn extract_metadata(
         khz: sample_rate,
         bitrate: bitrate_kbps,
         bit_depth,
+        replay_gain: tag.map(crate::replaygain::from_tag).unwrap_or_default(),
         format: format_from_path(track_path),
         duration: properties.duration().as_secs()
             + u64::from(properties.duration().subsec_nanos() > 0),
@@ -518,6 +519,7 @@ fn read_with_symphonia(
         khz: sample_rate,
         bitrate: bitrate_kbps,
         bit_depth,
+        replay_gain: Default::default(),
         format: format_from_path(track_path),
         duration,
         track_number: find_symphonia_tag(

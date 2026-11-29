@@ -50,7 +50,8 @@ fn audio_analysis_section(_config: Signal<AppConfig>) -> Element {
 ))]
 use components::settings_items::AudioAnalysisSetting;
 use components::settings_items::{
-    BackBehaviorSelector, ChannelModeSelector, DiscordPresencePausedSettings,
+    BackBehaviorSelector, ChannelModeSelector, DiscordPresencePausedSettings, GainSlider,
+    ReplayGainModeSelector,
     DiscordPresenceSettings, DownloadFolderSetting, EqualizerPanel, LanguageSelector,
     LastFmSettings, MultiDirectoryPicker, MusicBrainzSettings, RadioRegistryDropdown, RelaySetting,
     ServerSettings, SettingItem, ThemeSelector, ToggleSetting,
@@ -1218,6 +1219,65 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                     on_change: move |mode| {
                                         config.write().channel_mode = mode;
                                         ctrl.player.write().set_channel_mode(mode);
+                                    }
+                                }
+                            }
+                        }
+                        // port/audio: ReplayGain / volume normalization
+                        SettingItem {
+                            title: i18n::t("replay_gain").to_string(),
+                            control: rsx! {
+                                ReplayGainModeSelector {
+                                    current: config.read().replay_gain.mode,
+                                    on_change: move |mode| {
+                                        let mut s = config.peek().replay_gain;
+                                        s.mode = mode;
+                                        config.write().replay_gain = s;
+                                        ctrl.apply_replay_gain(s);
+                                    }
+                                }
+                            }
+                        }
+                        if config.read().replay_gain.mode != config::ReplayGainMode::Off {
+                            SettingItem {
+                                title: i18n::t("replay_gain_prevent_clipping").to_string(),
+                                control: rsx! {
+                                    ToggleSetting {
+                                        enabled: config.read().replay_gain.prevent_clipping,
+                                        on_change: move |val| {
+                                            let mut s = config.peek().replay_gain;
+                                            s.prevent_clipping = val;
+                                            config.write().replay_gain = s;
+                                            ctrl.apply_replay_gain(s);
+                                        }
+                                    }
+                                }
+                            }
+                            SettingItem {
+                                title: i18n::t("replay_gain_preamp").to_string(),
+                                control: rsx! {
+                                    GainSlider {
+                                        value: config.read().replay_gain.preamp_db,
+                                        on_change: move |db| {
+                                            let mut s = config.peek().replay_gain;
+                                            s.preamp_db = db;
+                                            config.write().replay_gain = s;
+                                            ctrl.apply_replay_gain(s);
+                                        }
+                                    }
+                                }
+                            }
+                            SettingItem {
+                                title: i18n::t("replay_gain_fallback").to_string(),
+                                control: rsx! {
+                                    GainSlider {
+                                        value: config.read().replay_gain.fallback_gain_db,
+                                        on_change: move |db| {
+                                            let mut s = config.peek().replay_gain;
+                                            s.fallback_gain_db = db;
+                                            config.write().replay_gain = s;
+                                            ctrl.apply_replay_gain(s);
+                                        }
                                     }
                                 }
                             }

@@ -126,6 +126,11 @@ pub struct Item {
     pub sample_rate: Option<u32>,
     #[serde(default)]
     pub media_sources: Option<Vec<MediaSource>>,
+    /// Track loudness gain in dB (Jellyfin's ReplayGain equivalent).
+    #[serde(default)]
+    pub normalization_gain: Option<f32>,
+    #[serde(default)]
+    pub album_normalization_gain: Option<f32>,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -147,6 +152,15 @@ pub struct MediaStream {
 }
 
 impl Item {
+    /// Server-side gain values; Jellyfin publishes no peaks.
+    pub fn replay_gain_info(&self) -> config::ReplayGainInfo {
+        config::ReplayGainInfo {
+            track_gain_db: self.normalization_gain.filter(|g| g.is_finite()),
+            album_gain_db: self.album_normalization_gain.filter(|g| g.is_finite()),
+            ..Default::default()
+        }
+    }
+
     fn audio_stream(&self) -> Option<&MediaStream> {
         self.media_sources
             .as_ref()?
@@ -906,5 +920,29 @@ impl JellyfinClient {
 
         let items_resp: ItemsResponse = self.request_with_query(&path, &query).await?;
         Ok(items_resp.items)
+    }
+}
+
+#[cfg(test)]
+mod replay_gain_tests {
+    use super::Item;
+
+    #[test]
+    fn reads_normalization_gain() {
+        let item: Item = serde_json::from_str(
+            r#"{"Name":"n","Id":"1","Type":"Audio","NormalizationGain":-7.5,"AlbumNormalizationGain":-5.0}"#,
+        )
+        .unwrap();
+        let info = item.replay_gain_info();
+        assert_eq!(info.track_gain_db, Some(-7.5));
+        assert_eq!(info.album_gain_db, Some(-5.0));
+        assert_eq!(info.track_peak, None);
+    }
+
+    #[test]
+    fn absent_gain_is_empty() {
+        let item: Item =
+            serde_json::from_str(r#"{"Name":"n","Id":"1","Type":"Audio"}"#).unwrap();
+        assert!(item.replay_gain_info().is_empty());
     }
 }

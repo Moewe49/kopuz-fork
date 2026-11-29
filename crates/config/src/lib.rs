@@ -1,4 +1,7 @@
 pub mod atomic;
+pub mod replay_gain;
+
+pub use replay_gain::{album_context, ReplayGainInfo, ReplayGainMode, ReplayGainSettings};
 
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
@@ -725,6 +728,9 @@ pub struct AppConfig {
     /// player bar and Now Playing.
     #[serde(default)]
     pub show_audio_quality: bool,
+    /// ReplayGain / volume normalization. Applied separately from the user volume.
+    #[serde(default)]
+    pub replay_gain: ReplayGainSettings,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1038,6 +1044,7 @@ impl Default for AppConfig {
             // port/audio
             show_quality_column: false,
             show_audio_quality: false,
+            replay_gain: ReplayGainSettings::default(),
         }
     }
 }

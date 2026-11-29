@@ -257,6 +257,7 @@ mod tests {
             khz: 0,
             bitrate: 0,
             bit_depth: 0,
+            replay_gain: Default::default(),
             format: String::new(),
             track_number: None,
             disc_number: None,

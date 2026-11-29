@@ -65,6 +65,38 @@ pub struct SubsonicSong {
     pub disc_number: Option<u32>,
     pub genre: Option<String>,
     pub cover_art: Option<String>,
+    /// OpenSubsonic `replayGain` block.
+    #[serde(default)]
+    pub replay_gain: Option<SubsonicReplayGain>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubsonicReplayGain {
+    #[serde(default)]
+    pub track_gain: Option<f32>,
+    #[serde(default)]
+    pub album_gain: Option<f32>,
+    #[serde(default)]
+    pub track_peak: Option<f32>,
+    #[serde(default)]
+    pub album_peak: Option<f32>,
+}
+
+impl SubsonicSong {
+    pub fn replay_gain_info(&self) -> config::ReplayGainInfo {
+        let Some(rg) = &self.replay_gain else {
+            return config::ReplayGainInfo::default();
+        };
+        let gain = |v: Option<f32>| v.filter(|g| g.is_finite());
+        let peak = |v: Option<f32>| v.filter(|p| p.is_finite() && *p > 0.0);
+        config::ReplayGainInfo {
+            track_gain_db: gain(rg.track_gain),
+            track_peak: peak(rg.track_peak),
+            album_gain_db: gain(rg.album_gain),
+            album_peak: peak(rg.album_peak),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -483,5 +515,29 @@ impl SubsonicClient {
         }
 
         Err("Subsonic request failed with unknown error".to_string())
+    }
+}
+
+#[cfg(test)]
+mod replay_gain_tests {
+    use super::SubsonicSong;
+
+    #[test]
+    fn reads_opensubsonic_replay_gain() {
+        let song: SubsonicSong = serde_json::from_str(
+            r#"{"id":"1","title":"t","replayGain":{"trackGain":-6.5,"albumGain":-4.0,"trackPeak":0.9,"albumPeak":0}}"#,
+        )
+        .unwrap();
+        let info = song.replay_gain_info();
+        assert_eq!(info.track_gain_db, Some(-6.5));
+        assert_eq!(info.album_gain_db, Some(-4.0));
+        assert_eq!(info.track_peak, Some(0.9));
+        assert_eq!(info.album_peak, None);
+    }
+
+    #[test]
+    fn missing_block_is_empty() {
+        let song: SubsonicSong = serde_json::from_str(r#"{"id":"1","title":"t"}"#).unwrap();
+        assert!(song.replay_gain_info().is_empty());
     }
 }

@@ -2850,6 +2850,9 @@ fn App() -> Element {
                     player.write().set_volume(loaded.volume);
                     player.write().set_channel_mode(loaded.channel_mode);
                     player.write().set_equalizer(loaded.equalizer.clone());
+                    player.write().set_replay_gain(loaded.replay_gain);
+                    #[cfg(target_os = "android")]
+                    hooks::android_exo::set_replay_gain(loaded.replay_gain);
                     i18n::set_locale(&loaded.language);
                 }
                 if let Ok(Ok(loaded)) = pl_res {
@@ -2907,6 +2910,11 @@ fn App() -> Element {
             player
                 .write()
                 .set_equalizer(config.read().equalizer.clone());
+            player
+                .write()
+                .set_replay_gain(config.read().replay_gain);
+            #[cfg(target_os = "android")]
+            hooks::android_exo::set_replay_gain(config.read().replay_gain);
             i18n::set_locale(&loaded_language);
 
             if let Some((

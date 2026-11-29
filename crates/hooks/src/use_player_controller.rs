@@ -113,6 +113,47 @@ impl PlayerController {
         self.queue.peek().get(idx).cloned()
     }
 
+    /// Push ReplayGain settings to the active playback engine (cpal player, and the
+    /// ExoPlayer service mirror on Android).
+    pub fn apply_replay_gain(&self, settings: config::ReplayGainSettings) {
+        let mut player = self.player;
+        player.write().set_replay_gain(settings);
+        #[cfg(target_os = "android")]
+        crate::android_exo::set_replay_gain(settings);
+    }
+
+    /// ReplayGain values for a track: server/scan-time values, else a lazy tag read of
+    /// a local file (libraries scanned before ReplayGain support carry none).
+    /// Skipped entirely while normalization is off.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn replay_gain_for(&self, track: &Track) -> config::ReplayGainInfo {
+        if self.config.peek().replay_gain.mode == config::ReplayGainMode::Off
+            || !track.replay_gain.is_empty()
+        {
+            return track.replay_gain;
+        }
+        if track.path.is_absolute() && track.path.is_file() {
+            return reader::replaygain::read(&track.path);
+        }
+        track.replay_gain
+    }
+
+    /// True when the track at queue position `idx` plays next to a track of the same
+    /// album (shuffle-aware via `get_track_at`).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn album_context_at(&self, idx: usize) -> bool {
+        let Some(track) = self.get_track_at(idx) else {
+            return false;
+        };
+        let prev = idx.checked_sub(1).and_then(|i| self.get_track_at(i));
+        let next = self.get_track_at(idx + 1);
+        config::album_context(
+            &track.album_id,
+            prev.as_ref().map(|t| t.album_id.as_str()),
+            next.as_ref().map(|t| t.album_id.as_str()),
+        )
+    }
+
     /// Retrieves the current track
     pub fn current_track(&self) -> Option<Track> {
         self.get_track_at(*self.current_queue_index.peek())
@@ -463,6 +504,10 @@ impl PlayerController {
                 .next()
                 .unwrap_or_default()
                 .to_ascii_lowercase();
+            #[cfg(not(target_arch = "wasm32"))]
+            let replay_gain = self.replay_gain_for(&track);
+            #[cfg(not(target_arch = "wasm32"))]
+            let album_context = self.album_context_at(idx);
             let is_radio_item = scheme.as_str() == "radio";
             let is_soundcloud_item = scheme.as_str() == "soundcloud";
             let is_server_item = matches!(
@@ -540,6 +585,8 @@ impl PlayerController {
                                     album: track.album.clone(),
                                     duration: std::time::Duration::from_secs(track.duration),
                                     artwork: Some(cover_url),
+                                    replay_gain,
+                                    album_context,
                                 };
                                 let result = if use_crossfade {
                                     player.write().crossfade_to(
@@ -980,6 +1027,8 @@ impl PlayerController {
                                         resolved_duration_secs,
                                     ),
                                     artwork: Some(cover_url.clone()),
+                                    replay_gain,
+                                    album_context,
                                 };
 
                                 let result = if use_crossfade {
@@ -1335,6 +1384,8 @@ impl PlayerController {
                                                     track.duration,
                                                 ),
                                                 artwork: Some(path_str),
+                                                replay_gain: Default::default(),
+                                                album_context: false,
                                             };
                                             player.write().update_metadata(new_meta);
                                         }
@@ -1356,6 +1407,8 @@ impl PlayerController {
                                 album: track.album.clone(),
                                 duration: std::time::Duration::from_secs(track.duration),
                                 artwork: Some(cover_url.clone()),
+                                replay_gain: Default::default(),
+                                album_context: false,
                             };
 
                             let started = {
@@ -1644,6 +1697,8 @@ impl PlayerController {
                             album: track.album.clone(),
                             duration: std::time::Duration::from_secs(track.duration),
                             artwork,
+                            replay_gain,
+                            album_context,
                         };
 
                         let result = if use_crossfade {
@@ -2284,6 +2339,7 @@ impl PlayerController {
             khz: 0,
             bitrate: 0,
             bit_depth: 0,
+            replay_gain: Default::default(),
             format: String::new(),
             track_number: None,
             disc_number: None,

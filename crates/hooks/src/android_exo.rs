@@ -176,6 +176,47 @@ pub fn set_autoradio(on: bool) {
     AUTORADIO_ON.store(on, Ordering::Release);
 }
 
+fn replay_gain_settings() -> &'static Mutex<config::ReplayGainSettings> {
+    static S: OnceLock<Mutex<config::ReplayGainSettings>> = OnceLock::new();
+    S.get_or_init(|| Mutex::new(config::ReplayGainSettings::default()))
+}
+
+/// Mirror of `config.replay_gain`. Applies to items resolved from now on; items
+/// already queued in ExoPlayer keep their gain until they are refilled.
+pub fn set_replay_gain(settings: config::ReplayGainSettings) {
+    *replay_gain_settings()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = settings;
+}
+
+/// ReplayGain factor for the item at mirror position `index`, or `None` when
+/// normalization is off. Attenuation only: the service cannot boost above the
+/// user volume, so factors above 1 are reported as 1.
+fn replay_gain_factor(track: &Track, index: usize, local_file: Option<&str>) -> Option<f32> {
+    let settings = *replay_gain_settings()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if settings.mode == config::ReplayGainMode::Off {
+        return None;
+    }
+    let mut info = track.replay_gain;
+    if info.is_empty()
+        && let Some(path) = local_file
+    {
+        info = reader::replaygain::read(std::path::Path::new(path));
+    }
+    let album_context = {
+        let m = mirror().lock().unwrap_or_else(|e| e.into_inner());
+        let album_of = |i: usize| m.tracks.get(i).map(|t| t.album_id.as_str());
+        config::album_context(
+            &track.album_id,
+            index.checked_sub(1).and_then(album_of),
+            album_of(index + 1),
+        )
+    };
+    Some(settings.linear_gain(info, album_context).min(1.0))
+}
+
 // --- Shared playback state: engine writes, the Dioxus driver reads. ----------
 static CUR_INDEX: AtomicUsize = AtomicUsize::new(0);
 static INDEX_DIRTY: AtomicBool = AtomicBool::new(false);
@@ -378,7 +419,9 @@ async fn resolve_item(
     let downloaded = offline_key(track)
         .and_then(|k| offline.get(&k).cloned())
         .filter(|p| std::path::Path::new(p).exists());
+    let mut local_file: Option<String> = None;
     let url = if let Some(local) = downloaded {
+        local_file = Some(local.clone());
         format!("file://{local}")
     } else if let Some(vid) = video_id(track) {
         let yt = ::server::ytmusic::YouTubeMusicClient::with_cookies(
@@ -402,11 +445,13 @@ async fn resolve_item(
             }
         }
     } else if std::path::Path::new(&id).exists() {
+        local_file = Some(id.clone());
         format!("file://{id}")
     } else {
         return None;
     };
-    Some(serde_json::json!({
+    let gain = replay_gain_factor(track, index, local_file.as_deref());
+    let mut item = serde_json::json!({
         "url": url,
         "mediaId": index.to_string(),
         "title": track.title,
@@ -414,7 +459,11 @@ async fn resolve_item(
         "album": track.album,
         "artworkUrl": cover_url(track),
         "durationMs": (track.duration as i64).saturating_mul(1000),
-    }))
+    });
+    if let Some(gain) = gain {
+        item["gain"] = serde_json::json!(gain);
+    }
+    Some(item)
 }
 
 /// How a refill's first batch reaches ExoPlayer.
