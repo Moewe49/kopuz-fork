@@ -588,3 +588,8 @@ playlist_already_holds = { $playlist } already contains all of these tracks
 playlist_tracks_skipped = ({ $count } already in the playlist)
 show_sidebar_playlists = Show playlists in sidebar
 sidebar_playlist_covers = Show playlist covers in sidebar
+# --- port/mixes ---
+refresh_mixes = Refresh mixes
+mixes_loading = Building your mixes…
+mixes_empty_hint = Like or play a few songs to get mixes made for you.
+mixes_failed = Could not build your mixes right now. Check your connection and try again.

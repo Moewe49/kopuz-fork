@@ -589,3 +589,8 @@ playlist_already_holds = { $playlist } enthält alle diese Titel bereits
 playlist_tracks_skipped = ({ $count } bereits in der Playlist)
 show_sidebar_playlists = Playlists in der Seitenleiste anzeigen
 sidebar_playlist_covers = Playlist-Cover in der Seitenleiste anzeigen
+# --- port/mixes ---
+refresh_mixes = Mixe aktualisieren
+mixes_loading = Deine Mixe werden erstellt…
+mixes_empty_hint = Markiere oder höre ein paar Songs, um Mixe für dich zu bekommen.
+mixes_failed = Deine Mixe konnten gerade nicht erstellt werden. Prüfe deine Verbindung und versuche es erneut.

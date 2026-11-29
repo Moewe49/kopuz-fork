@@ -7,6 +7,8 @@ pub mod favorites;
 pub mod home;
 pub mod library;
 pub mod mix_detail;
+pub mod mix_pipeline;
+pub mod mixes_shelf;
 pub mod playlists;
 pub mod search;
 pub mod subsonic_sync;

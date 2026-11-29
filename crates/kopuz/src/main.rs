@@ -3600,6 +3600,7 @@ fn App() -> Element {
                                 Route::Album => !selected_album_id.read().is_empty(),
                                 Route::Artist => !selected_artist_name.read().is_empty(),
                                 Route::Playlists => selected_playlist_id.read().is_some(),
+                                Route::MixDetail => true,
                                 _ => false,
                             };
                             let page_title = match *current_route.read() {
@@ -3619,13 +3620,15 @@ fn App() -> Element {
                                         button {
                                             class: "w-10 h-10 flex items-center justify-center rounded-xl bg-white/5 text-white active:scale-95 transition-all border border-white/10",
                                             onclick: move |_| {
-                                                match *current_route.peek() {
+                                                let route = *current_route.peek();
+                                                match route {
                                                     Route::Album => selected_album_id.set(String::new()),
                                                     Route::Artist => {
                                                         selected_artist_name.set(String::new());
                                                         selected_artist_channel_id.set(None);
                                                     }
                                                     Route::Playlists => selected_playlist_id.set(None),
+                                                    Route::MixDetail => current_route.set(Route::Home),
                                                     _ => {}
                                                 }
                                             },
