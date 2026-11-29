@@ -1,5 +1,7 @@
 use crate::server::download_manager::{DownloadQueue, DownloadStatus, queue_downloads};
+use crate::server::subsonic_sync::retry_library_sync;
 use components::dots_menu::{DotsMenu, MenuAction};
+use components::load_failed::LoadFailed;
 use components::playlist_modal::PlaylistModal;
 use components::selection_bar::SelectionBar;
 use components::track_row::TrackRow;
@@ -143,10 +145,28 @@ pub fn JellyfinAlbum(
         MenuAction::new(remove_from_cache_text.as_str(), "fa-solid fa-trash").destructive(),
     ];
 
+    let (sync_error, syncing) = {
+        let lib = library.read();
+        (lib.sync_error.clone(), lib.sync_in_progress)
+    };
+
     rsx! {
         div {
             if jellyfin_albums().is_empty() {
-                p { class: "text-slate-500", "{i18n::t(\"no_albums_found\")}" }
+                if let Some(err) = sync_error {
+                    LoadFailed {
+                        entity: i18n::t("albums"),
+                        message: err,
+                        busy: syncing,
+                        on_retry: move |_| {
+                            spawn(async move {
+                                let _ = retry_library_sync(library, config).await;
+                            });
+                        },
+                    }
+                } else {
+                    p { class: "text-slate-500", "{i18n::t(\"no_albums_found\")}" }
+                }
             } else {
                 div { class: "grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-6",
                     for (album_id_val, album_title, artist, cover_url) in jellyfin_albums() {
@@ -289,6 +309,11 @@ pub fn JellyfinAlbumDetails(
         let id = album_id_sig.read();
         lib.jellyfin_albums.iter().find(|a| a.id == *id).cloned()
     });
+
+    let (failure, syncing) = {
+        let lib = library.read();
+        (lib.sync_error.clone(), lib.sync_in_progress)
+    };
 
     let album_tracks = use_memo(move || {
         let lib = library.read();
@@ -848,7 +873,18 @@ pub fn JellyfinAlbumDetails(
             }
 
             div {
-                if album_tracks().is_empty() {
+                if album_tracks().is_empty() && failure.is_some() {
+                    LoadFailed {
+                        entity: i18n::t("tracks"),
+                        message: failure.clone().unwrap_or_default(),
+                        busy: syncing,
+                        on_retry: move |_| {
+                            spawn(async move {
+                                let _ = retry_library_sync(library, config).await;
+                            });
+                        },
+                    }
+                } else if album_tracks().is_empty() {
                     div { class: "py-12 flex flex-col items-center justify-center text-slate-600",
                         i { class: "fa-regular fa-folder-open text-4xl mb-4" }
                         p { class: "text-lg", "{i18n::t(\"no_songs_here\")}" }
