@@ -542,3 +542,11 @@ premium_downloads_hint = ni li kama insa tawa kama jo e kalama AAC pi 256 kbps. 
 remove_downloads = o weka e kalama pi kama jo
 reset_to_default = o ante e ni tawa nasin open
 search_elsewhere = { $source } li jo ala. taso ni li jo:
+
+# Delete confirmations and add-to-playlist feedback.
+delete_album_confirm = Permanently delete “{ $name }” and its files from disk? This cannot be undone.
+delete_album_failed = Could not delete { $count } file(s); they were kept in your library.
+delete_saved_server = Delete Saved Server
+delete_saved_server_confirm = Remove “{ $name }” from your saved servers?
+playlist_tracks_added = Added { $count } track(s) to the playlist
+playlist_add_failed = Could not add to the playlist: { $error }

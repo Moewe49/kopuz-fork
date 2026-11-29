@@ -1,4 +1,3 @@
-use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -33,7 +32,7 @@ struct ValidateResponse {
 }
 
 pub async fn validate_token(token: &str) -> Result<Option<String>, reqwest::Error> {
-    let client = Client::new();
+    let client = crate::http_client();
     let url = "https://api.listenbrainz.org/1/validate-token";
 
     let resp = client
@@ -58,7 +57,7 @@ pub async fn submit_listens(
     listens: Vec<Listen<'_>>,
     listen_type: &str,
 ) -> Result<reqwest::Response, reqwest::Error> {
-    let client = Client::new();
+    let client = crate::http_client();
     let url = "https://api.listenbrainz.org/1/submit-listens";
     let body = SubmitListens {
         listen_type,

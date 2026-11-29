@@ -542,3 +542,11 @@ premium_downloads_hint = Loguje się, aby pobrać AAC 256 kb/s. Pomaga tylko kon
 remove_downloads = Usuń pobrane
 reset_to_default = Przywróć domyślne
 search_elsewhere = Nic w { $source } — inne źródła mają:
+
+# Delete confirmations and add-to-playlist feedback.
+delete_album_confirm = Permanently delete “{ $name }” and its files from disk? This cannot be undone.
+delete_album_failed = Could not delete { $count } file(s); they were kept in your library.
+delete_saved_server = Delete Saved Server
+delete_saved_server_confirm = Remove “{ $name }” from your saved servers?
+playlist_tracks_added = Added { $count } track(s) to the playlist
+playlist_add_failed = Could not add to the playlist: { $error }

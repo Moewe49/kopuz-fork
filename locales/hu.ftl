@@ -542,3 +542,11 @@ premium_downloads_hint = Bejelentkezik a 256 kbps-os AAC letöltéséhez. Csak Y
 remove_downloads = Letöltések eltávolítása
 reset_to_default = Visszaállítás alapértelmezettre
 search_elsewhere = Semmi a(z) { $source } forráson — más forrásokban:
+
+# Delete confirmations and add-to-playlist feedback.
+delete_album_confirm = Permanently delete “{ $name }” and its files from disk? This cannot be undone.
+delete_album_failed = Could not delete { $count } file(s); they were kept in your library.
+delete_saved_server = Delete Saved Server
+delete_saved_server_confirm = Remove “{ $name }” from your saved servers?
+playlist_tracks_added = Added { $count } track(s) to the playlist
+playlist_add_failed = Could not add to the playlist: { $error }

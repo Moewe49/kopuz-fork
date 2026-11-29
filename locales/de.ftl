@@ -544,3 +544,11 @@ autoradio_setting = Autoplay radio when the queue ends
 
 # Added to close the parity gap with en.ftl (see scripts/check_locales.nu).
 search_elsewhere = Nichts auf { $source } — andere Quellen haben:
+
+# Delete confirmations and add-to-playlist feedback.
+delete_album_confirm = „{ $name }“ und die Dateien endgültig von der Festplatte löschen? Das kann nicht rückgängig gemacht werden.
+delete_album_failed = { $count } Datei(en) konnten nicht gelöscht werden; sie bleiben in deiner Bibliothek.
+delete_saved_server = Gespeicherten Server löschen
+delete_saved_server_confirm = „{ $name }“ aus den gespeicherten Servern entfernen?
+playlist_tracks_added = { $count } Titel zur Playlist hinzugefügt
+playlist_add_failed = Hinzufügen zur Playlist fehlgeschlagen: { $error }

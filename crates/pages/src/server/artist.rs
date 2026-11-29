@@ -389,6 +389,7 @@ pub fn JellyfinArtist(
                                 if !selected_paths.is_empty() {
                                     let pid = playlist_id.clone();
                                     spawn(async move {
+                                        let mut tally = crate::server::album::PlaylistAddTally::default();
                                         let conf = config.peek();
                                         if let Some(server) = &conf.server {
                                             let Some(token) = server.access_token.as_ref() else { return; };
@@ -409,7 +410,7 @@ pub fn JellyfinArtist(
                                                             .collect();
                                                         if parts.len() >= 2 {
                                                             let item_id = parts[1];
-                                                            let _ = remote.add_to_playlist(&pid, item_id).await;
+                                                            tally.record(remote.add_to_playlist(&pid, item_id).await);
                                                         }
                                                     }
                                                 }
@@ -424,7 +425,7 @@ pub fn JellyfinArtist(
                                                             .collect();
                                                         if parts.len() >= 2 {
                                                             let item_id = parts[1];
-                                                            let _ = remote.add_to_playlist(&pid, item_id).await;
+                                                            tally.record(remote.add_to_playlist(&pid, item_id).await);
                                                         }
                                                     }
                                                 }
@@ -439,14 +440,13 @@ pub fn JellyfinArtist(
                                                             .split(':')
                                                             .collect();
                                                         if parts.len() >= 2 {
-                                                            let _ = yt
-                                                                .add_to_playlist(&pid, parts[1])
-                                                                .await;
+                                                            tally.record(yt.add_to_playlist(&pid, parts[1]).await);
                                                         }
                                                     }
                                                 }
                                             }
                                         }
+                                        tally.report();
                                     });
                                 }
                                 show_playlist_modal.set(false);
@@ -566,6 +566,7 @@ pub fn JellyfinArtist(
                                         drop(lib);
                                         let pid = playlist_id.clone();
                                         spawn(async move {
+                                            let mut tally = crate::server::album::PlaylistAddTally::default();
                                             let conf = config.peek();
                                             if let Some(server) = &conf.server {
                                                 let Some(token) = server.access_token.as_ref() else { return; };
@@ -586,7 +587,7 @@ pub fn JellyfinArtist(
                                                                 .collect();
                                                             if parts.len() >= 2 {
                                                                 let item_id = parts[1];
-                                                                let _ = remote.add_to_playlist(&pid, item_id).await;
+                                                                tally.record(remote.add_to_playlist(&pid, item_id).await);
                                                             }
                                                         }
                                                     }
@@ -601,7 +602,7 @@ pub fn JellyfinArtist(
                                                                 .collect();
                                                             if parts.len() >= 2 {
                                                                 let item_id = parts[1];
-                                                                let _ = remote.add_to_playlist(&pid, item_id).await;
+                                                                tally.record(remote.add_to_playlist(&pid, item_id).await);
                                                             }
                                                         }
                                                     }
@@ -616,14 +617,13 @@ pub fn JellyfinArtist(
                                                                 .split(':')
                                                                 .collect();
                                                             if parts.len() >= 2 {
-                                                                let _ = yt
-                                                                    .add_to_playlist(&pid, parts[1])
-                                                                    .await;
+                                                                tally.record(yt.add_to_playlist(&pid, parts[1]).await);
                                                             }
                                                         }
                                                     }
                                                 }
                                             }
+                                            tally.report();
                                         });
                                     }
                                     show_album_playlist_modal.set(false);

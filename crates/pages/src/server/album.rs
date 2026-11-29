@@ -12,6 +12,43 @@ use server::subsonic::SubsonicClient;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+/// Collects the outcome of a batch of add-to-playlist calls so the page can
+/// show a single toast instead of silently dropping errors.
+#[derive(Default)]
+pub struct PlaylistAddTally {
+    added: usize,
+    first_error: Option<String>,
+}
+
+impl PlaylistAddTally {
+    pub fn record(&mut self, result: Result<(), String>) {
+        match result {
+            Ok(()) => self.added += 1,
+            Err(e) => {
+                self.first_error.get_or_insert(e);
+            }
+        }
+    }
+
+    /// Message for the outcome, or `None` if nothing was attempted.
+    pub fn message(&self) -> Option<String> {
+        match (&self.first_error, self.added) {
+            (Some(e), _) => Some(i18n::t_with("playlist_add_failed", &[("error", e.clone())])),
+            (None, 0) => None,
+            (None, n) => Some(i18n::t_with(
+                "playlist_tracks_added",
+                &[("count", n.to_string())],
+            )),
+        }
+    }
+
+    pub fn report(&self) {
+        if let Some(msg) = self.message() {
+            components::toast::show_toast(msg);
+        }
+    }
+}
+
 #[component]
 pub fn JellyfinAlbum(
     library: Signal<Library>,
@@ -394,6 +431,7 @@ pub fn JellyfinAlbumDetails(
                         if !selected_paths.is_empty() {
                             let pid = playlist_id.clone();
                             spawn(async move {
+                                let mut tally = crate::server::album::PlaylistAddTally::default();
                                 let conf = config.peek();
                                 if let Some(server) = &conf.server {
                                     let Some(token) = server.access_token.as_ref() else { return; };
@@ -410,7 +448,7 @@ pub fn JellyfinAlbumDetails(
                                                 let parts: Vec<&str> = path.to_str().unwrap_or_default().split(':').collect();
                                                 if parts.len() >= 2 {
                                                     let item_id = parts[1];
-                                                    let _ = remote.add_to_playlist(&pid, item_id).await;
+                                                    tally.record(remote.add_to_playlist(&pid, item_id).await);
                                                 }
                                             }
                                         }
@@ -421,7 +459,7 @@ pub fn JellyfinAlbumDetails(
                                                 let parts: Vec<&str> = path.to_str().unwrap_or_default().split(':').collect();
                                                 if parts.len() >= 2 {
                                                     let item_id = parts[1];
-                                                    let _ = remote.add_to_playlist(&pid, item_id).await;
+                                                    tally.record(remote.add_to_playlist(&pid, item_id).await);
                                                 }
                                             }
                                         }
@@ -436,14 +474,13 @@ pub fn JellyfinAlbumDetails(
                                                     .split(':')
                                                     .collect();
                                                 if parts.len() >= 2 {
-                                                    let _ = yt
-                                                        .add_to_playlist(&pid, parts[1])
-                                                        .await;
+                                                    tally.record(yt.add_to_playlist(&pid, parts[1]).await);
                                                 }
                                             }
                                         }
                                     }
                                 }
+                                tally.report();
                             });
                         }
                         show_playlist_modal.set(false);

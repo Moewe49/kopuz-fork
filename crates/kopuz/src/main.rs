@@ -53,6 +53,8 @@ mod web_storage;
 /// How many daily log files to keep in the cache dir before the oldest is pruned.
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 const MAX_LOG_FILES: usize = 7;
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+mod window_state;
 #[cfg(target_os = "windows")]
 mod windows_titlebar;
 
@@ -417,8 +419,17 @@ fn start_update(installer_url: String, version: String, mut on_status: Signal<Op
         };
         if ok {
             on_status.set(Some("installing".to_string()));
-            launch_update(&dest);
-            on_status.set(None);
+            match launch_update(&dest) {
+                Ok(()) => on_status.set(None),
+                Err(e) => {
+                    tracing::error!("update failed: {e}");
+                    // Drop the staged file, or the next click would skip the
+                    // download and re-apply the same broken package forever.
+                    let _ = std::fs::remove_file(&dest);
+                    let _ = std::fs::remove_file(staged_marker_path(&dest));
+                    on_status.set(Some("failed".to_string()));
+                }
+            }
         } else {
             on_status.set(Some("failed".to_string()));
         }
@@ -479,8 +490,10 @@ fn update_dest_path(url: &str) -> std::path::PathBuf {
 /// Apply a downloaded update. Platform-specific: Android → package installer;
 /// Windows → run the installer and exit; Linux → replace the AppImage in place
 /// and relaunch (or open it); macOS → open the disk image.
+// Windows ends in process::exit, so the trailing Ok(()) is unreachable there.
 #[cfg(not(target_arch = "wasm32"))]
-fn launch_update(path: &std::path::Path) {
+#[allow(unreachable_code)]
+fn launch_update(path: &std::path::Path) -> Result<(), String> {
     #[cfg(target_os = "android")]
     {
         player::systemint::install_apk(&path.to_string_lossy());
@@ -502,10 +515,7 @@ fn launch_update(path: &std::path::Path) {
                     }
                     std::process::exit(0);
                 }
-                Err(e) => {
-                    tracing::error!("in-place update failed: {e}");
-                    return;
-                }
+                Err(e) => return Err(format!("in-place update failed: {e}")),
             }
         }
         // Fallback for releases without a portable zip: hand over to the
@@ -527,6 +537,7 @@ fn launch_update(path: &std::path::Path) {
         if spawned {
             std::process::exit(0);
         }
+        return Err("could not start the installer".to_string());
     }
     #[cfg(target_os = "macos")]
     {
@@ -546,6 +557,7 @@ fn launch_update(path: &std::path::Path) {
         }
         let _ = std::process::Command::new("xdg-open").arg(path).spawn();
     }
+    Ok(())
 }
 
 /// Unpack the portable zip over the current installation and return the path of
@@ -670,6 +682,7 @@ fn relaunch_detached(exe: &std::path::Path) -> bool {
         0,
     ] {
         let mut cmd = std::process::Command::new(exe);
+        cmd.arg(RELAUNCHED_ARG);
         // Start in the install directory so the app resolves its assets the
         // same way the launcher shortcut does.
         if let Some(dir) = exe.parent() {
@@ -757,7 +770,89 @@ fn sweep_update_leftovers() {
         && let Some(dir) = exe.parent()
     {
         sweep(dir, 2);
+        // Staging dir of an update that died halfway.
+        let _ = std::fs::remove_dir_all(dir.join(".kopuz-update"));
     }
+    // Downloaded packages (zip/exe/msi + .staged-version marker). Startup is
+    // after any apply, so nothing here is still needed.
+    if let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file()
+                && entry
+                    .file_name()
+                    .to_string_lossy()
+                    .to_ascii_lowercase()
+                    .starts_with("kopuz-update")
+            {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+}
+
+/// Passed by the updater to the new process it starts.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+const RELAUNCHED_ARG: &str = "--relaunched-after-update";
+
+/// Title of the main window; also what the single-instance guard looks for.
+#[cfg(not(target_arch = "wasm32"))]
+const WINDOW_TITLE: &str = "Kopuz";
+
+/// Returns false when another Kopuz already runs (and has been brought to the
+/// front), in which case this process should exit.
+///
+/// A process the updater relaunched starts while the old one is still shutting
+/// down, so it waits a few seconds for the mutex instead of giving up at once.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+fn acquire_single_instance() -> bool {
+    use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError};
+    use windows::Win32::System::Threading::CreateMutexW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    };
+    use windows::core::{PCWSTR, w};
+
+    let relaunched = std::env::args().any(|a| a == RELAUNCHED_ARG);
+    let attempts = if relaunched { 20 } else { 1 };
+    for attempt in 0..attempts {
+        // SAFETY: plain Win32 calls with valid arguments; the handle is kept
+        // for the life of the process on purpose (it IS the lock).
+        let (handle, already) = unsafe {
+            let handle = CreateMutexW(None, false, w!("Local\\Kopuz.SingleInstance"));
+            let already = GetLastError() == ERROR_ALREADY_EXISTS;
+            (handle, already)
+        };
+        match handle {
+            // Cannot create the mutex at all: better a second instance than none.
+            Err(e) => {
+                eprintln!("kopuz: single-instance mutex unavailable: {e}");
+                return true;
+            }
+            Ok(_) if !already => return true,
+            Ok(h) => {
+                // SAFETY: closing the duplicate handle we just obtained.
+                unsafe {
+                    let _ = CloseHandle(h);
+                }
+            }
+        }
+        if attempt + 1 < attempts {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+    }
+
+    let title: Vec<u16> = WINDOW_TITLE.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: `title` is NUL-terminated and outlives the calls.
+    unsafe {
+        if let Ok(hwnd) = FindWindowW(PCWSTR::null(), PCWSTR(title.as_ptr())) {
+            if IsIconic(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+            }
+            let _ = SetForegroundWindow(hwnd);
+        }
+    }
+    false
 }
 
 /// The in-app "Update" button for the banner: downloads the platform installer
@@ -796,7 +891,9 @@ fn update_button(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn persist_config_snapshot(config_snapshot: config::AppConfig, path: std::path::PathBuf) {
+fn persist_config_snapshot(mut config_snapshot: config::AppConfig, path: std::path::PathBuf) {
+    #[cfg(not(target_os = "android"))]
+    window_state::overlay(&mut config_snapshot);
     spawn(async move {
         let result = tokio::task::spawn_blocking(move || config_snapshot.save(&path)).await;
         match result {
@@ -1240,6 +1337,11 @@ fn make_hq_image(raw: &[u8], cache_path: &std::path::Path) -> Option<Vec<u8>> {
 }
 
 fn main() {
+    #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+    if !acquire_single_instance() {
+        return;
+    }
+
     // Clear out what the last in-place update had to leave behind (the old
     // binary was still locked by the process that installed the new one).
     #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
@@ -1332,10 +1434,12 @@ fn main() {
             player::systemint::init();
         }
 
+        let ((width, height), maximized) = window_state::saved_state();
         let mut window = dioxus::desktop::WindowBuilder::new()
-            .with_title("Kopuz")
+            .with_title(WINDOW_TITLE)
             .with_resizable(true)
-            .with_inner_size(LogicalSize::new(1350.0, 800.0));
+            .with_inner_size(LogicalSize::new(width, height))
+            .with_maximized(maximized);
 
         if let Some(icon) = build_window_icon() {
             window = window.with_window_icon(Some(icon));
@@ -1371,6 +1475,7 @@ fn main() {
             // Anon PoToken minter: stand up the hidden music.youtube.com webview
             // once we have the event-loop target (issue #349).
             .with_custom_event_handler(|_event, _target| {
+                window_state::flush_on_close(_event);
                 crate::pot_minter::install_if_wanted(_target);
                 crate::pot_minter::pump();
                 // Drive the in-app YouTube sign-in WebView (needs the event and
@@ -1652,6 +1757,14 @@ fn main() {
 
 #[component]
 fn App() -> Element {
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+    {
+        let win = dioxus::desktop::use_window();
+        dioxus::desktop::use_wry_event_handler(move |event, _| {
+            window_state::track(&win.window, event);
+        });
+    }
+
     // Native YouTube sig/n deciphering runs in this WebView's own
     // JavaScriptCore (issue #349): register a JS engine that forwards each
     // solver program to this task, which executes it via `document::eval` and

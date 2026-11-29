@@ -377,6 +377,7 @@ impl PlayerController {
         self.history.with_mut(|h| {
             if h.last() != Some(&current_idx) {
                 h.push(current_idx);
+                trim_history(h);
             }
         });
 
@@ -1287,17 +1288,18 @@ impl PlayerController {
                                     spawn(async move {
                                         // One file per cover URL (purged at startup), so
                                         // replays reuse it instead of leaking a new file.
-                                        let file_path =
-                                            utils::temp_cover::path_for_url(&cover_url);
+                                        let file_path = utils::temp_cover::path_for_url(&cover_url);
                                         let cached = tokio::fs::try_exists(&file_path)
                                             .await
                                             .unwrap_or(false);
                                         let ready = cached || {
                                             match reqwest::get(&cover_url).await {
                                                 Ok(response) => match response.bytes().await {
-                                                    Ok(bytes) => tokio::fs::write(&file_path, bytes)
-                                                        .await
-                                                        .is_ok(),
+                                                    Ok(bytes) => {
+                                                        tokio::fs::write(&file_path, bytes)
+                                                            .await
+                                                            .is_ok()
+                                                    }
                                                     Err(_) => false,
                                                 },
                                                 Err(_) => false,
@@ -1305,18 +1307,17 @@ impl PlayerController {
                                         };
 
                                         if ready && *play_generation.read() == current_gen {
-                                                let path_str =
-                                                    file_path.to_string_lossy().to_string();
-                                                let new_meta = NowPlayingMeta {
-                                                    title: track.title,
-                                                    artist: track.artist,
-                                                    album: track.album,
-                                                    duration: std::time::Duration::from_secs(
-                                                        track.duration,
-                                                    ),
-                                                    artwork: Some(path_str),
-                                                };
-                                                player.write().update_metadata(new_meta);
+                                            let path_str = file_path.to_string_lossy().to_string();
+                                            let new_meta = NowPlayingMeta {
+                                                title: track.title,
+                                                artist: track.artist,
+                                                album: track.album,
+                                                duration: std::time::Duration::from_secs(
+                                                    track.duration,
+                                                ),
+                                                artwork: Some(path_str),
+                                            };
+                                            player.write().update_metadata(new_meta);
                                         }
                                     });
                                 }
@@ -1635,6 +1636,10 @@ impl PlayerController {
                         };
                         if let Err(e) = result {
                             eprintln!("Playback error: {e}");
+                            self.playback_error
+                                .set(Some(format!("Could not play \"{}\"", track.title)));
+                            self.is_playing.set(false);
+                            self.is_loading.set(false);
                             self.skip_in_progress.set(false);
                             return;
                         }
@@ -1804,6 +1809,13 @@ impl PlayerController {
                             });
                         }
                     }
+                } else {
+                    // Missing/unreadable file: surface it instead of leaving the UI stuck.
+                    self.playback_error
+                        .set(Some(format!("Could not open \"{}\"", track.title)));
+                    self.is_playing.set(false);
+                    self.is_loading.set(false);
+                    self.skip_in_progress.set(false);
                 }
             }
         }
@@ -1976,6 +1988,7 @@ impl PlayerController {
         self.history.with_mut(|h| {
             if h.last() != Some(&current_idx) {
                 h.push(current_idx);
+                trim_history(h);
             }
         });
         self.play_track_no_history_with_transition(track_idx, allow_crossfade);
@@ -2061,8 +2074,11 @@ impl PlayerController {
         }
 
         self.queue.set(tracks);
+        self.history.write().clear();
         let start = rand::rng().random_range(0..queue_len);
         self.play_track(start);
+        // play_track records the previous queue position; a new queue has no such past.
+        self.history.write().clear();
     }
 
     pub fn play_queue_linear(&mut self, tracks: Vec<Track>) {
@@ -2070,10 +2086,13 @@ impl PlayerController {
             return;
         }
         self.queue.set(tracks);
+        self.history.write().clear();
         // `play_track` already starts track 0 (with history + shuffle handling);
         // a second bare play call here just bumped the play generation and
         // spawned a duplicate stream resolve for the same video.
         self.play_track(0);
+        // play_track records the previous queue position; a new queue has no such past.
+        self.history.write().clear();
     }
 
     /// Start a queue at a given track and position.
@@ -2092,7 +2111,10 @@ impl PlayerController {
             self.set_pending_resume_for_track(&tracks[index], progress_secs);
         }
         self.queue.set(tracks);
+        self.history.write().clear();
         self.play_track(index);
+        // play_track records the previous queue position; a new queue has no such past.
+        self.history.write().clear();
     }
 
     pub fn add_to_queue(&mut self, tracks: impl IntoIterator<Item = Track>) {
@@ -2603,5 +2625,28 @@ impl PlayerController {
         }
         self.current_song_progress.set(0);
         self.is_loading.set(false);
+    }
+}
+
+const MAX_HISTORY: usize = 200;
+
+/// Drops the oldest entries so the back-history cannot grow without bound.
+fn trim_history(h: &mut Vec<usize>) {
+    if h.len() > MAX_HISTORY {
+        h.drain(..h.len() - MAX_HISTORY);
+    }
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+
+    #[test]
+    fn trim_history_keeps_newest_entries() {
+        let mut h: Vec<usize> = (0..250).collect();
+        trim_history(&mut h);
+        assert_eq!(h.len(), MAX_HISTORY);
+        assert_eq!(h.first(), Some(&50));
+        assert_eq!(h.last(), Some(&249));
     }
 }

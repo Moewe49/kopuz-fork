@@ -1,3 +1,5 @@
+pub mod atomic;
+
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -671,6 +673,13 @@ pub struct AppConfig {
     pub ytdlp_history: Vec<YtdlpHistoryEntry>,
     #[serde(default)]
     pub titlebar_mode: TitlebarMode,
+    /// Last window size (logical px) and maximized state, desktop only.
+    #[serde(default)]
+    pub window_width: Option<f64>,
+    #[serde(default)]
+    pub window_height: Option<f64>,
+    #[serde(default)]
+    pub window_maximized: bool,
     #[serde(default)]
     pub offline_quality: OfflineQuality,
     #[serde(default)]
@@ -998,6 +1007,9 @@ impl Default for AppConfig {
             ytdlp_options: YtdlpOptions::default(),
             ytdlp_history: Vec::new(),
             titlebar_mode: TitlebarMode::Custom,
+            window_width: None,
+            window_height: None,
+            window_maximized: false,
             offline_quality: OfflineQuality::default(),
             offline_tracks: HashMap::new(),
             download_directory: None,
@@ -1194,6 +1206,11 @@ impl AppConfig {
                 }
                 Err(e) => {
                     eprintln!("Failed to parse config at {:?}: {}", path, e);
+                    let bak = atomic::sibling_with_suffix(path, ".bak");
+                    match fs::copy(path, &bak) {
+                        Ok(_) => eprintln!("Warning: broken config backed up to {:?}", bak),
+                        Err(be) => eprintln!("Warning: could not back up broken config: {}", be),
+                    }
                     Self::default()
                 }
             },
@@ -1218,7 +1235,7 @@ impl AppConfig {
                 return Err(std::io::Error::other(e));
             }
         };
-        if let Err(e) = fs::write(path, data) {
+        if let Err(e) = atomic::write_atomic(path, data) {
             eprintln!("Failed to write config to {:?}: {}", path, e);
             return Err(e);
         }

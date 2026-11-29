@@ -173,6 +173,8 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
         format!("{}s", config.read().crossfade_seconds)
     };
     let mut show_add_server = use_signal(|| false);
+    // (saved server id, display name) awaiting delete confirmation.
+    let mut pending_delete_server = use_signal(|| None::<(String, String)>);
     let mut show_login = use_signal(|| false);
 
     let mut server_name = use_signal(|| String::new());
@@ -539,7 +541,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
         }
     };
 
-    let handle_delete_saved = move |id: String| {
+    let mut handle_delete_saved = move |id: String| {
         let was_ytmusic = config
             .peek()
             .find_saved_server(&id)
@@ -717,7 +719,14 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                     active: config.read().server.clone(),
                                     servers: config.read().servers.clone(),
                                     on_add: move |_| show_add_server.set(true),
-                                    on_delete: handle_delete_saved,
+                                    on_delete: move |id: String| {
+                                        let name = config
+                                            .peek()
+                                            .find_saved_server(&id)
+                                            .map(|s| s.name.clone())
+                                            .unwrap_or_default();
+                                        pending_delete_server.set(Some((id, name)));
+                                    },
                                     on_switch: handle_switch_server,
                                     on_login: move |_| {
                                         let is_ytmusic = config
@@ -1211,6 +1220,18 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                 {theme_editor_section(config)}
 
 
+
+                if let Some((del_id, del_name)) = pending_delete_server() {
+                    crate::local::album::ConfirmDialog {
+                        title: i18n::t("delete_saved_server").to_string(),
+                        message: i18n::t_with("delete_saved_server_confirm", &[("name", del_name)]),
+                        on_cancel: move |_| pending_delete_server.set(None),
+                        on_confirm: move |_| {
+                            handle_delete_saved(del_id.clone());
+                            pending_delete_server.set(None);
+                        },
+                    }
+                }
 
                 if show_add_server() {
                     AddServerPopup {

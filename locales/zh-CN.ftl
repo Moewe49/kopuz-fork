@@ -542,3 +542,11 @@ premium_downloads_hint = 登录后获取 256 kbps 的 AAC。仅对 YouTube Premi
 remove_downloads = 移除下载
 reset_to_default = 恢复默认
 search_elsewhere = { $source } 上没有 —— 其他来源有：
+
+# Delete confirmations and add-to-playlist feedback.
+delete_album_confirm = Permanently delete “{ $name }” and its files from disk? This cannot be undone.
+delete_album_failed = Could not delete { $count } file(s); they were kept in your library.
+delete_saved_server = Delete Saved Server
+delete_saved_server_confirm = Remove “{ $name }” from your saved servers?
+playlist_tracks_added = Added { $count } track(s) to the playlist
+playlist_add_failed = Could not add to the playlist: { $error }

@@ -10,7 +10,11 @@ pub const USER_AGENT: &str = concat!(
 );
 
 fn build_client() -> Result<reqwest::Client, reqwest::Error> {
-    reqwest::Client::builder().user_agent(USER_AGENT).build()
+    reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .connect_timeout(std::time::Duration::from_secs(5))
+        .timeout(std::time::Duration::from_secs(8))
+        .build()
 }
 
 #[derive(Debug, Deserialize)]
