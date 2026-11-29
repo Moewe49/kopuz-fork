@@ -552,3 +552,8 @@ delete_saved_server = Gespeicherten Server löschen
 delete_saved_server_confirm = „{ $name }“ aus den gespeicherten Servern entfernen?
 playlist_tracks_added = { $count } Titel zur Playlist hinzugefügt
 playlist_add_failed = Hinzufügen zur Playlist fehlgeschlagen: { $error }
+# --- port/mixes ---
+refresh_mixes = Mixe aktualisieren
+mixes_loading = Deine Mixe werden erstellt…
+mixes_empty_hint = Markiere oder höre ein paar Songs, um Mixe für dich zu bekommen.
+mixes_failed = Deine Mixe konnten gerade nicht erstellt werden. Prüfe deine Verbindung und versuche es erneut.

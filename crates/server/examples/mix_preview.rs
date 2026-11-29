@@ -39,7 +39,7 @@ async fn main() {
 
     // Anonymous: the mixes are meant to reflect this library, not the account's
     // wider YouTube taste.
-    let set = server::mixes::generate(&anchors, "", 0).await;
+    let set = server::mixes::generate(&anchors, "", 0, &Default::default()).await;
     println!("{} distinct direction(s)\n", set.mixes.len());
     for m in &set.mixes {
         println!("=== {} ({} tracks) [{}]", m.name, m.tracks.len(), m.id);

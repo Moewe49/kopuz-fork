@@ -550,3 +550,8 @@ delete_saved_server = Delete Saved Server
 delete_saved_server_confirm = Remove “{ $name }” from your saved servers?
 playlist_tracks_added = Added { $count } track(s) to the playlist
 playlist_add_failed = Could not add to the playlist: { $error }
+# --- port/mixes ---
+refresh_mixes = Refresh mixes
+mixes_loading = Building your mixes…
+mixes_empty_hint = Like or play a few songs to get mixes made for you.
+mixes_failed = Could not build your mixes right now. Check your connection and try again.

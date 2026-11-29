@@ -30,7 +30,14 @@ use crate::recommend::track_key;
 
 /// Anchors to try. Each costs one radio request, paced, so this is the wall
 /// clock of a refresh more than anything else.
-const ANCHORS_TRIED: usize = 8;
+const ANCHORS_TRIED: usize = 10;
+/// Radios fetched at once. Small, to stay clear of the bot gate (see
+/// [`REQUEST_SPACING`]) while still cutting the first-launch wait on a phone.
+const FETCH_BATCH: usize = 3;
+/// Most-played tracks that always seed a radio, however the day's draw falls.
+const TOP_PLAYED_ANCHORS: usize = 3;
+/// Liked tracks drawn per day as seeds.
+const LIKED_ANCHORS: usize = 5;
 /// Mixes to keep. More than a handful stops being a choice and starts being a
 /// list to scroll past.
 const MAX_MIXES: usize = 4;
@@ -88,6 +95,11 @@ pub struct MixSet {
     /// instant it arrives, and the phone replaces good mixes with radio ones.
     #[serde(default)]
     pub relay_version: u64,
+    /// Which account these were built for (empty for sets from before this
+    /// field existed). Lets a login switch discard another service's mixes
+    /// instead of showing them until the daily refresh.
+    #[serde(default)]
+    pub source: String,
 }
 
 /// What a device should do about its mixes when it starts.
@@ -339,6 +351,20 @@ fn name_for(tracks: &[Track], taken: &HashSet<String>) -> String {
 /// look like one that was kept — so the strongest taste gets its mix, and each
 /// later one has to earn its place by being different.
 pub fn distinct_mixes(candidates: &[(String, Vec<Track>)]) -> Vec<Mix> {
+    distinct_mixes_excluding(candidates, &HashSet::new())
+}
+
+/// [`distinct_mixes`] that also leaves out `exclude` (track keys the listener
+/// already has, such as likes) and never shows one song in two mixes.
+///
+/// The per-mix overlap test only compares whole radios; two mixes that pass it
+/// can still share a handful of songs, and the same track twice on one shelf
+/// reads as a bug.
+pub fn distinct_mixes_excluding(
+    candidates: &[(String, Vec<Track>)],
+    exclude: &HashSet<String>,
+) -> Vec<Mix> {
+    let mut shown: HashSet<String> = HashSet::new();
     let mut kept: Vec<(HashSet<String>, Mix)> = Vec::new();
     let mut named: HashSet<String> = HashSet::new();
     for (anchor, tracks) in candidates {
@@ -355,7 +381,19 @@ pub fn distinct_mixes(candidates: &[(String, Vec<Track>)]) -> Vec<Mix> {
         {
             continue;
         }
-        let tracks: Vec<Track> = tracks.iter().take(MIX_LEN).cloned().collect();
+        let tracks: Vec<Track> = tracks
+            .iter()
+            .filter(|t| {
+                let key = track_key(&t.path);
+                !exclude.contains(&key) && !shown.contains(&key)
+            })
+            .take(MIX_LEN)
+            .cloned()
+            .collect();
+        if tracks.len() < MIN_MIX_LEN {
+            continue;
+        }
+        shown.extend(tracks.iter().map(|t| track_key(&t.path)));
         let name = name_for(&tracks, &named);
         for part in name.split(" & ") {
             named.insert(part.to_lowercase());
@@ -381,32 +419,113 @@ pub fn distinct_mixes(candidates: &[(String, Vec<Track>)]) -> Vec<Mix> {
 /// reason to hurry.
 const REQUEST_SPACING: std::time::Duration = std::time::Duration::from_millis(600);
 
-/// Build the mix shelf from the listener's most-played tracks.
+/// Anchors for a build: the listener's top plays, plus a few likes that rotate
+/// with `day_seed`.
 ///
-/// `anchor_ids` are YouTube video ids, most-played first — the caller owns the
-/// history, this owns the fetching. `now_secs` is passed in rather than read
-/// from the clock so the result is reproducible in a test.
-pub async fn generate(anchor_ids: &[String], cookies: &str, now_secs: u64) -> MixSet {
-    let mut candidates: Vec<(String, Vec<Track>)> = Vec::new();
-    for anchor in anchor_ids.iter().take(ANCHORS_TRIED) {
-        match crate::ytmusic::mix::start_mix(anchor, cookies).await {
-            Ok(tracks) if !tracks.is_empty() => {
-                // Compilations and hour-long uploads look plausible to any
-                // similarity measure because they contain a bit of everything.
-                // They have to go before the selection, not after.
-                let tracks: Vec<Track> = tracks
-                    .into_iter()
-                    .filter(|t| reader::candidates::reject(&t.title).is_none())
-                    .collect();
-                candidates.push((anchor.clone(), tracks));
-            }
-            Ok(_) => {}
-            Err(e) => tracing::debug!("mix anchor {anchor} failed: {e}"),
+/// `plays` is `(video id, play count)`; `likes` are video ids. The top plays
+/// are a fixed core, so the shelf stays recognisable; the liked tracks are
+/// drawn by a hash of the id and the day, so the same history gives the same
+/// shelf all day and a different one tomorrow. Likes also cover a fresh install
+/// where nothing has been played three times yet.
+pub fn pick_anchors(plays: &[(String, u64)], likes: &[String], day_seed: u64) -> Vec<String> {
+    let mut by_plays: Vec<&(String, u64)> = plays.iter().collect();
+    // Ties by id, so an unchanged history picks the same core.
+    by_plays.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+
+    fn push(id: &str, out: &mut Vec<String>) {
+        if !id.is_empty() && !out.iter().any(|x| x == id) {
+            out.push(id.to_string());
         }
-        tokio::time::sleep(REQUEST_SPACING).await;
+    }
+    let mut out: Vec<String> = Vec::new();
+    for (id, _) in by_plays.iter().take(TOP_PLAYED_ANCHORS) {
+        push(id, &mut out);
+    }
+    let mut drawn: Vec<&String> = likes.iter().collect();
+    drawn.sort_by_key(|id| (mix64(hash_str(id) ^ day_seed), (*id).clone()));
+    for id in drawn.into_iter().take(LIKED_ANCHORS) {
+        push(id, &mut out);
+    }
+    for (id, _) in by_plays.iter().skip(TOP_PLAYED_ANCHORS) {
+        if out.len() >= ANCHORS_TRIED {
+            break;
+        }
+        push(id, &mut out);
+    }
+    out.truncate(ANCHORS_TRIED);
+    out
+}
+
+fn hash_str(s: &str) -> u64 {
+    // FNV-1a: stable across runs and platforms, unlike the std hasher.
+    s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+fn mix64(mut x: u64) -> u64 {
+    x ^= x >> 33;
+    x = x.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    x ^= x >> 33;
+    x = x.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+    x ^ (x >> 33)
+}
+
+/// Fetch one anchor's radio, dropping compilations.
+async fn fetch_radio(anchor: String, cookies: String) -> Option<(String, Vec<Track>)> {
+    match crate::ytmusic::mix::start_mix(&anchor, &cookies).await {
+        Ok(tracks) if !tracks.is_empty() => {
+            // Compilations and hour-long uploads look plausible to any
+            // similarity measure because they contain a bit of everything.
+            // They have to go before the selection, not after.
+            let tracks: Vec<Track> = tracks
+                .into_iter()
+                .filter(|t| reader::candidates::reject(&t.title).is_none())
+                .collect();
+            Some((anchor, tracks))
+        }
+        Ok(_) => None,
+        Err(e) => {
+            tracing::debug!("mix anchor {anchor} failed: {e}");
+            None
+        }
+    }
+}
+
+/// Build the mix shelf from the listener's anchors.
+///
+/// `anchor_ids` are YouTube video ids in priority order — the caller owns the
+/// history, this owns the fetching. `exclude` holds track keys not to offer
+/// (likes, recent plays). Radios are fetched [`FETCH_BATCH`] at a time, each
+/// started [`REQUEST_SPACING`] after the last, and a failed radio is just
+/// skipped. `now_secs` is passed in rather than read from the clock so the
+/// result is reproducible in a test.
+pub async fn generate(
+    anchor_ids: &[String],
+    cookies: &str,
+    now_secs: u64,
+    exclude: &HashSet<String>,
+) -> MixSet {
+    let mut candidates: Vec<(String, Vec<Track>)> = Vec::new();
+    let anchors: Vec<&String> = anchor_ids.iter().take(ANCHORS_TRIED).collect();
+    for batch in anchors.chunks(FETCH_BATCH) {
+        let mut handles = Vec::new();
+        for anchor in batch {
+            handles.push(tokio::spawn(fetch_radio(
+                (*anchor).clone(),
+                cookies.to_string(),
+            )));
+            tokio::time::sleep(REQUEST_SPACING).await;
+        }
+        // Joined in spawn order, so candidates keep the caller's priority.
+        for handle in handles {
+            if let Ok(Some(radio)) = handle.await {
+                candidates.push(radio);
+            }
+        }
     }
     MixSet {
-        mixes: distinct_mixes(&candidates),
+        mixes: distinct_mixes_excluding(&candidates, exclude),
         generated: now_secs,
         // Built from radios, not from audio: anything analysed later should
         // supersede this rather than wait out the refresh interval.
@@ -414,6 +533,7 @@ pub async fn generate(anchor_ids: &[String], cookies: &str, now_secs: u64) -> Mi
         // Built here, so no relay version. A device that receives a set
         // stamps this itself from what the relay reported.
         relay_version: 0,
+        source: String::new(),
     }
 }
 
@@ -506,6 +626,7 @@ pub fn from_vectors(
             generated: now_secs,
             feature_version: reader::vectors::FEATURE_VERSION,
             relay_version: 0,
+            source: String::new(),
         };
     }
 
@@ -570,6 +691,7 @@ pub fn from_vectors(
         generated: now_secs,
         feature_version: reader::vectors::FEATURE_VERSION,
         relay_version: 0,
+        source: String::new(),
     }
 }
 
@@ -929,6 +1051,7 @@ mod tests {
             generated,
             feature_version,
             relay_version,
+            source: String::new(),
         }
     }
 
@@ -1075,6 +1198,7 @@ mod tests {
             generated: 1_000,
             feature_version: 2,
             relay_version: 0,
+            source: String::new(),
         };
         assert!(!should_publish(&empty_measured, 2, true));
     }
@@ -1159,6 +1283,7 @@ mod tests {
             generated: 1_000_000,
             feature_version: 1,
             relay_version: 0,
+            source: String::new(),
         };
         assert!(
             just_made.is_stale(1_000_001, 2),
@@ -1184,6 +1309,7 @@ mod tests {
             generated: 1_000_000,
             feature_version: 0,
             relay_version: 0,
+            source: String::new(),
         };
         assert!(
             !from_radio.is_stale(1_000_001, 0),
@@ -1205,6 +1331,7 @@ mod tests {
             generated: 1_700_000_000,
             feature_version: reader::vectors::FEATURE_VERSION,
             relay_version: 0,
+            source: String::new(),
         };
         assert_eq!(original.mixes.len(), 2);
 
@@ -1233,6 +1360,7 @@ mod tests {
             generated: 1_000_000,
             feature_version: 0,
             relay_version: 0,
+            source: String::new(),
         };
         assert!(
             !empty.is_stale(1_000_000 + RETRY_SECS - 1, 0),
@@ -1257,11 +1385,56 @@ mod tests {
             generated: 1_000_000,
             feature_version: reader::vectors::FEATURE_VERSION,
             relay_version: 0,
+            source: String::new(),
         };
         let v = reader::vectors::FEATURE_VERSION;
         assert!(!fresh.is_stale(1_000_000 + REFRESH_SECS - 1, v));
         assert!(fresh.is_stale(1_000_000 + REFRESH_SECS, v));
         // Never generated is always stale.
         assert!(MixSet::default().is_stale(0, 0));
+    }
+
+    #[test]
+    fn anchors_keep_top_plays_and_rotate_likes_by_day() {
+        let plays: Vec<(String, u64)> = (0..6).map(|i| (format!("p{i}"), 10 - i as u64)).collect();
+        let likes: Vec<String> = (0..20).map(|i| format!("l{i}")).collect();
+        let day1 = pick_anchors(&plays, &likes, 1);
+        let day2 = pick_anchors(&plays, &likes, 2);
+        assert_eq!(&day1[..3], ["p0", "p1", "p2"]);
+        assert_eq!(&day2[..3], ["p0", "p1", "p2"]);
+        assert_eq!(day1, pick_anchors(&plays, &likes, 1), "stable within a day");
+        assert_ne!(day1, day2, "different draw on another day");
+        assert!(day1.len() <= ANCHORS_TRIED);
+    }
+
+    #[test]
+    fn anchors_work_from_likes_alone_and_dedupe() {
+        let likes = vec!["a".to_string(), "b".to_string(), "a".to_string()];
+        let plays = vec![("a".to_string(), 1)];
+        let out = pick_anchors(&plays, &likes, 7);
+        assert_eq!(out.iter().filter(|x| *x == "a").count(), 1);
+        assert!(out.contains(&"b".to_string()));
+        assert!(pick_anchors(&[], &[], 1).is_empty());
+    }
+
+    #[test]
+    fn excluded_and_repeated_tracks_stay_off_the_shelf() {
+        // Two radios that pass the overlap test but share v100..v103.
+        let mut second = radio(100, 4, "B");
+        second.extend(radio(200, 20, "B"));
+        let candidates = vec![
+            ("a".to_string(), radio(100, 20, "A")),
+            ("b".to_string(), second),
+        ];
+        let exclude: HashSet<String> = ["v105".to_string()].into_iter().collect();
+        let mixes = distinct_mixes_excluding(&candidates, &exclude);
+        let mut seen = HashSet::new();
+        for m in &mixes {
+            for t in &m.tracks {
+                let key = track_key(&t.path);
+                assert!(key != "v105", "liked track leaked");
+                assert!(seen.insert(key), "track shown twice");
+            }
+        }
     }
 }
