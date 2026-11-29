@@ -86,9 +86,8 @@ impl ReplayGainInfo {
 /// previous or next neighbour in play order. Remote streams carry a thumbnail in
 /// the album id (YouTube, SoundCloud), which says nothing about an album.
 pub fn album_context(album_id: &str, prev: Option<&str>, next: Option<&str>) -> bool {
-    let real = |id: &str| {
-        !id.is_empty() && !id.starts_with("ytmusic:") && !id.starts_with("soundcloud:")
-    };
+    let real =
+        |id: &str| !id.is_empty() && !id.starts_with("ytmusic:") && !id.starts_with("soundcloud:");
     real(album_id) && [prev, next].into_iter().flatten().any(|n| n == album_id)
 }
 

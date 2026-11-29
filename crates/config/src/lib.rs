@@ -1,7 +1,7 @@
 pub mod atomic;
 pub mod replay_gain;
 
-pub use replay_gain::{album_context, ReplayGainInfo, ReplayGainMode, ReplayGainSettings};
+pub use replay_gain::{ReplayGainInfo, ReplayGainMode, ReplayGainSettings, album_context};
 
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;

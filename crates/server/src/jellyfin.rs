@@ -941,8 +941,7 @@ mod replay_gain_tests {
 
     #[test]
     fn absent_gain_is_empty() {
-        let item: Item =
-            serde_json::from_str(r#"{"Name":"n","Id":"1","Type":"Audio"}"#).unwrap();
+        let item: Item = serde_json::from_str(r#"{"Name":"n","Id":"1","Type":"Audio"}"#).unwrap();
         assert!(item.replay_gain_info().is_empty());
     }
 }

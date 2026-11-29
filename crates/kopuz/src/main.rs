@@ -2910,9 +2910,7 @@ fn App() -> Element {
             player
                 .write()
                 .set_equalizer(config.read().equalizer.clone());
-            player
-                .write()
-                .set_replay_gain(config.read().replay_gain);
+            player.write().set_replay_gain(config.read().replay_gain);
             #[cfg(target_os = "android")]
             hooks::android_exo::set_replay_gain(config.read().replay_gain);
             i18n::set_locale(&loaded_language);

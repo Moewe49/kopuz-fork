@@ -1,7 +1,7 @@
 use crate::constants::*;
 use crate::showcase::{self, SortField};
-use dioxus::core::Element;
 use config::AppConfig;
+use dioxus::core::Element;
 use dioxus::prelude::*;
 
 fn icon_class(

@@ -1,7 +1,11 @@
 use config::MusicService;
 use dioxus::prelude::*;
 use reader::{Library, PlaylistStore};
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 use rfd::AsyncFileDialog;
 use std::path::PathBuf;
 
@@ -113,9 +117,7 @@ pub fn PlaylistDetail(
                     // External entries (e.g. SoundCloud) aren't in the scanned
                     // library — rebuild them from their self-describing path so
                     // they show and play inside the playlist.
-                    .or_else(|| {
-                        server::soundcloud::track_from_path(&path.to_string_lossy())
-                    })
+                    .or_else(|| server::soundcloud::track_from_path(&path.to_string_lossy()))
             })
             .collect();
         let local_tracks_for_effect = local_tracks.clone();
@@ -157,8 +159,10 @@ pub fn PlaylistDetail(
                                 // playlist so they appear + queue even though YT
                                 // can't store them. Overlay still shows if the
                                 // YT fetch fails (e.g. expired session).
-                                let mut merged =
-                                    yt.get_playlist_entries(&pid_clone).await.unwrap_or_default();
+                                let mut merged = yt
+                                    .get_playlist_entries(&pid_clone)
+                                    .await
+                                    .unwrap_or_default();
                                 let overlay = playlist_store
                                     .peek()
                                     .external_tracks
@@ -166,9 +170,9 @@ pub fn PlaylistDetail(
                                     .cloned()
                                     .unwrap_or_default();
                                 for p in overlay {
-                                    if let Some(t) = server::soundcloud::track_from_path(
-                                        &p.to_string_lossy(),
-                                    ) {
+                                    if let Some(t) =
+                                        server::soundcloud::track_from_path(&p.to_string_lossy())
+                                    {
                                         merged.push(t);
                                     }
                                 }

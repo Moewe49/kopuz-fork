@@ -3,7 +3,7 @@ use dioxus::prelude::*;
 use hooks::use_player_controller::PlayerController;
 
 use crate::NavigationController;
-use crate::constants::{shows_quality_column, track_columns, COLUMNS_MODERN, COLUMNS_MODERN_ALBUM};
+use crate::constants::{COLUMNS_MODERN, COLUMNS_MODERN_ALBUM, shows_quality_column, track_columns};
 use crate::header::Header;
 use crate::showcase::{self, ShowcaseProps};
 use crate::track_row::TrackRow;

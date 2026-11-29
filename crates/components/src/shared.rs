@@ -4,7 +4,10 @@ use reader::FavoritesStore;
 
 /// Player-bar quality line ("FLAC · 24-bit · 96 kHz", or with bitrate for
 /// lossy tracks); empty when the setting is off or nothing is known.
-pub fn bar_quality_text(config: &config::AppConfig, track: Option<&reader::models::Track>) -> String {
+pub fn bar_quality_text(
+    config: &config::AppConfig,
+    track: Option<&reader::models::Track>,
+) -> String {
     if !config.show_audio_quality {
         return String::new();
     }

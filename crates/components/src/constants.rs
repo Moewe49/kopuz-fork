@@ -75,7 +75,10 @@ mod tests {
 
     #[test]
     fn columns_unchanged_when_disabled() {
-        assert_eq!(track_columns("40px 1fr 64px 40px", false), "40px 1fr 64px 40px");
+        assert_eq!(
+            track_columns("40px 1fr 64px 40px", false),
+            "40px 1fr 64px 40px"
+        );
     }
 
     #[test]

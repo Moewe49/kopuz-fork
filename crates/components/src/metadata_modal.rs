@@ -37,10 +37,18 @@ pub fn MetadataModal(props: MetadataModalProps) -> Element {
     });
     let mut album = use_signal(|| props.track.album.clone());
     let mut track_no = use_signal(|| {
-        props.track.track_number.map(|n| n.to_string()).unwrap_or_default()
+        props
+            .track
+            .track_number
+            .map(|n| n.to_string())
+            .unwrap_or_default()
     });
     let mut disc_no = use_signal(|| {
-        props.track.disc_number.map(|n| n.to_string()).unwrap_or_default()
+        props
+            .track
+            .disc_number
+            .map(|n| n.to_string())
+            .unwrap_or_default()
     });
 
     let mut cover_preview = use_signal(|| None::<String>);
@@ -98,14 +106,26 @@ pub fn MetadataModal(props: MetadataModalProps) -> Element {
         push(&sample_rate_text, reader::models::format_sample_rate(t.khz));
     }
     if t.bit_depth > 0 {
-        push(&bit_depth_text, reader::models::format_bit_depth(t.bit_depth));
+        push(
+            &bit_depth_text,
+            reader::models::format_bit_depth(t.bit_depth),
+        );
     }
     if t.bitrate > 0 {
         push(&bitrate_text, format!("{} kbps", t.bitrate));
     }
-    push(&musicbrainz_release_text, t.musicbrainz_release_id.clone().unwrap_or_default());
-    push(&musicbrainz_recording_text, t.musicbrainz_recording_id.clone().unwrap_or_default());
-    push(&musicbrainz_track_text, t.musicbrainz_track_id.clone().unwrap_or_default());
+    push(
+        &musicbrainz_release_text,
+        t.musicbrainz_release_id.clone().unwrap_or_default(),
+    );
+    push(
+        &musicbrainz_recording_text,
+        t.musicbrainz_recording_id.clone().unwrap_or_default(),
+    );
+    push(
+        &musicbrainz_track_text,
+        t.musicbrainz_track_id.clone().unwrap_or_default(),
+    );
     push(&path_text, t.path.display().to_string());
 
     let input_class = "w-full bg-white/5 border border-white/10 rounded px-3 py-2 text-white text-sm focus:outline-none focus:border-white/20";
@@ -126,7 +146,11 @@ pub fn MetadataModal(props: MetadataModalProps) -> Element {
     };
 
     let pick_cover = move |_| {
-        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]
+        #[cfg(all(
+            not(target_arch = "wasm32"),
+            not(target_os = "android"),
+            not(target_os = "ios")
+        ))]
         spawn(async move {
             let file = rfd::AsyncFileDialog::new()
                 .add_filter("Images", &["jpg", "jpeg", "png", "webp", "gif"])

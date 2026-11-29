@@ -50,11 +50,10 @@ fn audio_analysis_section(_config: Signal<AppConfig>) -> Element {
 ))]
 use components::settings_items::AudioAnalysisSetting;
 use components::settings_items::{
-    BackBehaviorSelector, ChannelModeSelector, DiscordPresencePausedSettings, GainSlider,
-    ReplayGainModeSelector,
-    DiscordPresenceSettings, DownloadFolderSetting, EqualizerPanel, LanguageSelector,
+    BackBehaviorSelector, ChannelModeSelector, DiscordPresencePausedSettings,
+    DiscordPresenceSettings, DownloadFolderSetting, EqualizerPanel, GainSlider, LanguageSelector,
     LastFmSettings, MultiDirectoryPicker, MusicBrainzSettings, RadioRegistryDropdown, RelaySetting,
-    ServerSettings, SettingItem, ThemeSelector, ToggleSetting,
+    ReplayGainModeSelector, ServerSettings, SettingItem, ThemeSelector, ToggleSetting,
 };
 use components::settings_popups::{AddRegistryPopup, AddServerPopup, LoginPopup, YtAuthMethod};
 use config::{AppConfig, ArtistPhotoSource, Browser, FetchStrategy, MusicService, OfflineQuality};

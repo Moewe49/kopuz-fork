@@ -424,7 +424,10 @@ mod quality_format_tests {
         t.khz = 96_000;
         t.bitrate = 2304;
         assert_eq!(t.quality(false), vec!["FLAC", "24-bit", "96 kHz"]);
-        assert_eq!(t.quality(true).last().map(String::as_str), Some("2304 kbps"));
+        assert_eq!(
+            t.quality(true).last().map(String::as_str),
+            Some("2304 kbps")
+        );
     }
 
     #[test]

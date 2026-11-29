@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use crate::constants::{shows_quality_column, track_columns, COLUMNS_NORMAL, COLUMNS_NORMAL_ALBUM};
+use crate::constants::{COLUMNS_NORMAL, COLUMNS_NORMAL_ALBUM, shows_quality_column, track_columns};
 use crate::header::Header;
 use crate::reorder_buttons::ReorderButtons;
 use crate::showcase::{self, ShowcaseProps};
