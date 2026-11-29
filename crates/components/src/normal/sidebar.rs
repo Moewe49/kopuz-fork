@@ -397,6 +397,15 @@ pub fn SidebarNormal(props: SidebarProps) -> Element {
                             },
                         }
                     }
+                    if !*is_collapsed.read() {
+                        crate::sidebar_playlists::SidebarPlaylists {
+                            modern: false,
+                            on_select: move |id: String| {
+                                props.on_select_playlist.call(id);
+                                if is_android { mobile_collapsed.set(true); }
+                            },
+                        }
+                    }
                     div { class: "h-px bg-white/5 my-4 mx-3" }
                     for item in BOTTOM_MENU {
                         SidebarLink {

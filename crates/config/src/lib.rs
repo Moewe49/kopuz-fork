@@ -716,6 +716,13 @@ pub struct AppConfig {
     /// Set once the first-run welcome has been shown, so it never reappears.
     #[serde(default)]
     pub onboarded: bool,
+    // port/sidebar
+    /// Optional playlist list under the sidebar navigation.
+    #[serde(default)]
+    pub show_sidebar_playlists: bool,
+    /// Show cover art in that list; playlists without art keep the icon.
+    #[serde(default)]
+    pub sidebar_playlist_covers: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1026,6 +1033,9 @@ impl Default for AppConfig {
             radio_registries: default_radio_registries(),
             prefer_local_lyrics: false,
             onboarded: false,
+            // port/sidebar
+            show_sidebar_playlists: false,
+            sidebar_playlist_covers: false,
         }
     }
 }

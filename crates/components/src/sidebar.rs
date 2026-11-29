@@ -5,6 +5,8 @@ use kopuz_route::Route;
 pub struct SidebarProps {
     pub current_route: Signal<Route>,
     pub on_navigate: EventHandler<Route>,
+    #[props(default)]
+    pub on_select_playlist: EventHandler<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -21,12 +23,14 @@ pub fn Sidebar(props: SidebarProps) -> Element {
             crate::modern::sidebar::SidebarModern {
                 current_route: props.current_route,
                 on_navigate: props.on_navigate,
+                on_select_playlist: props.on_select_playlist,
             }
         },
         config::UiStyle::Normal => rsx! {
             crate::normal::sidebar::SidebarNormal {
                 current_route: props.current_route,
                 on_navigate: props.on_navigate,
+                on_select_playlist: props.on_select_playlist,
             }
         },
     }

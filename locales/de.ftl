@@ -557,3 +557,5 @@ playlist_track_added = { $count } Titel zu { $playlist } hinzugefügt
 playlist_track_already_holds = { $playlist } enthält diesen Titel bereits
 playlist_already_holds = { $playlist } enthält alle diese Titel bereits
 playlist_tracks_skipped = ({ $count } bereits in der Playlist)
+show_sidebar_playlists = Playlists in der Seitenleiste anzeigen
+sidebar_playlist_covers = Playlist-Cover in der Seitenleiste anzeigen

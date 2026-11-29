@@ -790,6 +790,27 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                 }
                             }
                         }
+                        // port/sidebar
+                        SettingItem {
+                            title: i18n::t("show_sidebar_playlists").to_string(),
+                            control: rsx! {
+                                ToggleSetting {
+                                    enabled: config.read().show_sidebar_playlists,
+                                    on_change: move |val| config.write().show_sidebar_playlists = val,
+                                }
+                            }
+                        }
+                        if config.read().show_sidebar_playlists {
+                            SettingItem {
+                                title: i18n::t("sidebar_playlist_covers").to_string(),
+                                control: rsx! {
+                                    ToggleSetting {
+                                        enabled: config.read().sidebar_playlist_covers,
+                                        on_change: move |val| config.write().sidebar_playlist_covers = val,
+                                    }
+                                }
+                            }
+                        }
                         if cfg!(any(target_os = "linux", target_os = "windows")) {
                             SettingItem {
                                 title: i18n::t("titlebar_mode").to_string(),

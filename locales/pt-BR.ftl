@@ -554,3 +554,5 @@ playlist_track_added = Added { $count } track to { $playlist }
 playlist_track_already_holds = { $playlist } already contains this track
 playlist_already_holds = { $playlist } already contains all of these tracks
 playlist_tracks_skipped = ({ $count } already in the playlist)
+show_sidebar_playlists = Show playlists in sidebar
+sidebar_playlist_covers = Show playlist covers in sidebar
