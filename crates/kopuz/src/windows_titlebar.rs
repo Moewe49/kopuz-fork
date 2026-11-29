@@ -8,8 +8,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, DefWindowProcW, EnableMenuItem, GWL_STYLE, GWLP_WNDPROC, GetSystemMenu,
     GetWindowLongPtrW, GetWindowRect, HTCAPTION, HTCLIENT, HTMAXBUTTON, HTSYSMENU, MF_BYCOMMAND,
     MF_ENABLED, MF_GRAYED, SC_MAXIMIZE, SC_MOVE, SC_RESTORE, SC_SIZE, SetWindowLongPtrW,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_NCHITTEST, WM_NCLBUTTONDOWN,
-    WM_NCLBUTTONUP, WM_NCRBUTTONUP, WM_SYSCOMMAND, WNDPROC, WS_MAXIMIZE,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
+    WM_NCRBUTTONUP, WM_SYSCOMMAND, WNDPROC, WS_MAXIMIZE,
 };
 
 static CUSTOM_TITLEBAR_ENABLED: AtomicBool = AtomicBool::new(false);
@@ -103,7 +103,11 @@ unsafe extern "system" fn titlebar_wndproc(
         {
             let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) };
             let is_maximized = style & WS_MAXIMIZE.0 as isize != 0;
-            let cmd = if is_maximized { SC_RESTORE } else { SC_MAXIMIZE };
+            let cmd = if is_maximized {
+                SC_RESTORE
+            } else {
+                SC_MAXIMIZE
+            };
             unsafe {
                 let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
                     Some(hwnd),

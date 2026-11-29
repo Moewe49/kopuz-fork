@@ -86,7 +86,8 @@ pub fn pump<T: 'static>(event: &Event<'_, T>, target: &EventLoopWindowTarget<T>)
         ..
     } = event
     {
-        let ours = STATE.with(|s| s.borrow().as_ref().map(|sess| sess.window_id) == Some(*window_id));
+        let ours =
+            STATE.with(|s| s.borrow().as_ref().map(|sess| sess.window_id) == Some(*window_id));
         if ours {
             STATE.with(|s| *s.borrow_mut() = None);
             player::systemint::set_yt_login_result(String::new());

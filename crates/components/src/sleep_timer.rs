@@ -2,7 +2,7 @@
 //! (app-level context), so the countdown survives switching bottombar styles.
 
 use dioxus::prelude::*;
-use hooks::sleep_timer::{now_secs, remaining_minutes, SleepAfter, SleepTimerState};
+use hooks::sleep_timer::{SleepAfter, SleepTimerState, now_secs, remaining_minutes};
 
 const CHOICES_MIN: [u64; 5] = [15, 30, 45, 60, 90];
 
@@ -32,12 +32,24 @@ pub fn SleepTimerButton(#[props(default = false)] large: bool) -> Element {
     let active = current.is_some();
 
     let btn_class = match (large, active) {
-        (true, true) => "shrink-0 w-11 h-11 flex items-center justify-center text-indigo-300 active:scale-90 transition-transform",
-        (true, false) => "shrink-0 w-11 h-11 flex items-center justify-center text-white/50 active:scale-90 transition-transform",
-        (false, true) => "w-7 h-7 flex items-center justify-center text-indigo-300 hover:text-indigo-200 transition-colors",
-        (false, false) => "w-7 h-7 flex items-center justify-center text-slate-500 hover:text-white transition-colors",
+        (true, true) => {
+            "shrink-0 w-11 h-11 flex items-center justify-center text-indigo-300 active:scale-90 transition-transform"
+        }
+        (true, false) => {
+            "shrink-0 w-11 h-11 flex items-center justify-center text-white/50 active:scale-90 transition-transform"
+        }
+        (false, true) => {
+            "w-7 h-7 flex items-center justify-center text-indigo-300 hover:text-indigo-200 transition-colors"
+        }
+        (false, false) => {
+            "w-7 h-7 flex items-center justify-center text-slate-500 hover:text-white transition-colors"
+        }
     };
-    let icon_class = if large { "fa-solid fa-moon text-xl" } else { "fa-solid fa-moon text-[10px]" };
+    let icon_class = if large {
+        "fa-solid fa-moon text-xl"
+    } else {
+        "fa-solid fa-moon text-[10px]"
+    };
     let popover_pos = if large { "bottom-12" } else { "bottom-9" };
     let row = if large {
         "w-full text-left px-3 min-h-11 flex items-center rounded text-sm"

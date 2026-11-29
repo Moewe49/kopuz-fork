@@ -809,7 +809,11 @@ fn record_finished_play() {
         m.tracks.get(m.index).cloned()
     };
     if let Some(t) = track {
-        let dur = if dur_ms > 0 { (dur_ms / 1000) as u64 } else { t.duration };
+        let dur = if dur_ms > 0 {
+            (dur_ms / 1000) as u64
+        } else {
+            t.duration
+        };
         config::plays::record(&config::plays::event_now(
             &t.path.to_string_lossy(),
             &t.title,

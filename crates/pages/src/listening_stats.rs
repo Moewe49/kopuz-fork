@@ -83,8 +83,12 @@ pub fn ListeningStats() -> Element {
         .take(SHOWN_ARTISTS)
         .map(|(n, c)| (n.clone(), String::new(), *c))
         .collect();
-    let albums: Vec<(String, String, u32)> =
-        stats.top_albums.iter().take(SHOWN_ALBUMS).cloned().collect();
+    let albums: Vec<(String, String, u32)> = stats
+        .top_albums
+        .iter()
+        .take(SHOWN_ALBUMS)
+        .cloned()
+        .collect();
 
     rsx! {
         div { class: "absolute inset-0 overflow-y-auto px-4 md:px-8 pb-28 pt-2",

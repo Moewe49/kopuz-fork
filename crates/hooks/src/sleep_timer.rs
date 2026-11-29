@@ -175,7 +175,9 @@ mod tests {
         let s = SleepAfter::EndOfTrack { armed: None };
         assert_eq!(next_action(&s, None, 0), SleepAction::None);
         assert_eq!(next_action(&s, Some("a"), 0), SleepAction::Arm("a".into()));
-        let s = SleepAfter::EndOfTrack { armed: Some("a".into()) };
+        let s = SleepAfter::EndOfTrack {
+            armed: Some("a".into()),
+        };
         assert_eq!(next_action(&s, Some("a"), 0), SleepAction::None);
         assert_eq!(next_action(&s, Some("b"), 0), SleepAction::Fire);
     }
