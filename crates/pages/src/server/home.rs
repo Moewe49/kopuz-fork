@@ -1387,8 +1387,8 @@ fn render_continue_listening(
                                         i { class: "fa-solid fa-play text-white text-xs ml-0.5" }
                                     }
                                 }
-                                h3 { class: "text-white font-semibold truncate text-sm", "{title}" }
-                                p { class: "text-xs truncate mt-0.5 text-white/50", "{artist} — {album_title}" }
+                                h3 { class: "text-white font-semibold truncate text-sm", title: "{title}", "{title}" }
+                                p { class: "text-xs truncate mt-0.5 text-white/50", title: "{format!("{} — {}", artist, album_title)}", "{artist} — {album_title}" }
                             }
                         }
                     }
@@ -1446,8 +1446,8 @@ fn render_listen_now(
                                     i { class: "fa-solid fa-play text-white text-xs ml-0.5" }
                                 }
                             }
-                            h3 { class: "text-white font-semibold truncate text-sm", "{title}" }
-                            p { class: "text-xs truncate mt-0.5", style: "color: rgba(255,255,255,0.45);", "{artist}" }
+                            h3 { class: "text-white font-semibold truncate text-sm", title: "{title}", "{title}" }
+                            p { class: "text-xs truncate mt-0.5", style: "color: rgba(255,255,255,0.45);", title: "{artist}", "{artist}" }
                         }
                     }
                 }
@@ -1471,8 +1471,8 @@ fn render_listen_now(
                                 div { class: "absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors duration-300" }
                             }
                             div { class: "p-4 flex-1 min-w-0 flex flex-col justify-center",
-                                h3 { class: "text-white font-bold truncate text-sm md:text-base", "{title}" }
-                                p { class: "text-xs text-white/50 truncate font-semibold mt-1", "{artist}" }
+                                h3 { class: "text-white font-bold truncate text-sm md:text-base", title: "{title}", "{title}" }
+                                p { class: "text-xs text-white/50 truncate font-semibold mt-1", title: "{artist}", "{artist}" }
                             }
                             div { class: "opacity-0 group-hover:opacity-100 transition-all duration-300 translate-x-2 group-hover:translate-x-0",
                                 div {
@@ -1546,7 +1546,7 @@ fn render_top_artists(
                             }
                             div { class: "absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors duration-300 rounded-full" }
                         }
-                        h3 { class: "text-white font-bold truncate text-center px-2 text-sm md:text-base group-hover:text-indigo-400 transition-colors", "{artist}" }
+                        h3 { class: "text-white font-bold truncate text-center px-2 text-sm md:text-base group-hover:text-indigo-400 transition-colors", title: "{artist}", "{artist}" }
                     }
                 }
             }
@@ -1620,8 +1620,8 @@ fn render_albums_row(
                                 i { class: "fa-solid fa-play ml-0.5 text-sm" }
                             }
                         }
-                        h3 { class: "text-white font-bold truncate text-sm md:text-base px-1", "{title}" }
-                        p { class: "text-xs md:text-sm text-white/50 truncate px-1 font-semibold mt-1", "{artist}" }
+                        h3 { class: "text-white font-bold truncate text-sm md:text-base px-1", title: "{title}", "{title}" }
+                        p { class: "text-xs md:text-sm text-white/50 truncate px-1 font-semibold mt-1", title: "{artist}", "{artist}" }
                     }
                 }
             }
@@ -1713,13 +1713,13 @@ fn render_playlists(
                                     div { class: "absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors duration-300" }
                                 }
                                 div {
-                                    h3 { class: "text-white font-bold truncate text-sm md:text-base px-1 group-hover:text-indigo-400 transition-colors", "{name}" }
+                                    h3 { class: "text-white font-bold truncate text-sm md:text-base px-1 group-hover:text-indigo-400 transition-colors", title: "{name}", "{name}" }
                                     p { class: "text-xs md:text-sm text-white/40 truncate px-1 font-semibold mt-1",
                                         {
                                             let track_text = i18n::t_with("music_playlist_count", &[("count", track_count.to_string())]);
                                             rsx! { "{track_text}" }
                                         }
-                                    }
+                                    , title: "{i18n::t_with("music_playlist_count", &[("count", track_count.to_string())])}"}
                                 }
                             }
                         }

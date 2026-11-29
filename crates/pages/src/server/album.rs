@@ -185,8 +185,8 @@ pub fn JellyfinAlbum(
                                                 }
                                             }
                                         }
-                                        h3 { class: "text-white font-medium truncate", "{album_title}" }
-                                        p { class: "text-sm text-stone-400 truncate", "{artist}" }
+                                        h3 { class: "text-white font-medium truncate", title: "{album_title}", "{album_title}" }
+                                        p { class: "text-sm text-stone-400 truncate", title: "{artist}", "{artist}" }
                                     }
 
                                     div {

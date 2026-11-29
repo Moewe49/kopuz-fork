@@ -359,7 +359,7 @@ pub fn JellyfinArtist(
                                             }
                                         }
                                     }
-                                    h3 { class: "text-white font-medium truncate text-center w-full group-hover:text-indigo-400 transition-colors", "{artist}" }
+                                    h3 { class: "text-white font-medium truncate text-center w-full group-hover:text-indigo-400 transition-colors", title: "{artist}", "{artist}" }
                                 }
                             }
                         }
@@ -775,8 +775,8 @@ pub fn JellyfinArtist(
                                                                     }
                                                                 }
                                                             }
-                                                            h3 { class: "text-white font-medium truncate", "{album.title}" }
-                                                            p { class: "text-sm text-stone-400 truncate", "{album.artist}" }
+                                                            h3 { class: "text-white font-medium truncate", title: "{album.title}", "{album.title}" }
+                                                            p { class: "text-sm text-stone-400 truncate", title: "{album.artist}", "{album.artist}" }
                                                         }
 
                                                         div { class: "absolute bottom-3 right-3",

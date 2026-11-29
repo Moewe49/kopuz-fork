@@ -215,7 +215,7 @@ pub fn LocalPlaylists(
                                                 }
                                                 div { class: "flex items-start justify-between gap-2",
                                                     div { class: "min-w-0 flex-1",
-                                                        h3 { class: "text-xl font-bold text-white mb-1 truncate", "{playlist.name}" }
+                                                            h3 { class: "text-xl font-bold text-white mb-1 truncate", title: "{playlist.name}", "{playlist.name}" }
                                                         {
                                                             let count = playlist.tracks.len();
                                                             let track_text = i18n::t_with(
@@ -323,7 +323,7 @@ pub fn LocalPlaylists(
                                                     }
                                                     div { class: "flex items-start justify-between gap-2",
                                                         div { class: "min-w-0 flex-1",
-                                                            h3 { class: "text-xl font-bold text-white mb-1 truncate", "{fname}" }
+                                                            h3 { class: "text-xl font-bold text-white mb-1 truncate", title: "{fname}", "{fname}" }
                                                             p { class: "text-sm text-slate-400", "{count} playlists" }
                                                         }
                                                         div { onclick: move |evt| evt.stop_propagation(),
@@ -400,7 +400,7 @@ pub fn LocalPlaylists(
                                                     }
                                                     div { class: "flex items-start justify-between gap-2",
                                                         div { class: "min-w-0 flex-1",
-                                                            h3 { class: "text-xl font-bold text-white mb-1 truncate", "{playlist.name}" }
+                                                        h3 { class: "text-xl font-bold text-white mb-1 truncate", title: "{playlist.name}", "{playlist.name}" }
                                                             {
                                                                 let count = playlist.tracks.len();
                                                                 let track_text = i18n::t_with(
