@@ -68,8 +68,8 @@ def patch_manifest(path):
             1
         )
         changed = True
-    # Back up config.json (server + YouTube cookies), playlists and the library
-    # index so a reinstall or a new phone doesn't drop the user back into
+    # Back up playlists and the library index (NOT config.json: it holds server
+    # credentials and YouTube cookies, so it is excluded from cloud backup) so a reinstall or a new phone doesn't drop the user back into
     # onboarding. The updater installs in place and keeps data by itself; this
     # covers what it can't — a manual uninstall or a device swap. Caches are
     # excluded (re-downloadable, and huge).
@@ -108,6 +108,7 @@ BACKUP_RULES = """<?xml version="1.0" encoding="utf-8"?>
     <include domain="file" path="." />
     <exclude domain="file" path="kopuz-update.apk" />
     <exclude domain="file" path="kopuz-update.staged-version" />
+    <exclude domain="file" path="config.json" />
     <exclude domain="cache" path="." />
     <exclude domain="external_cache" path="." />
 </full-backup-content>
@@ -120,6 +121,7 @@ DATA_EXTRACTION_RULES = """<?xml version="1.0" encoding="utf-8"?>
         <include domain="file" path="." />
         <exclude domain="file" path="kopuz-update.apk" />
         <exclude domain="file" path="kopuz-update.staged-version" />
+        <exclude domain="file" path="config.json" />
         <exclude domain="cache" path="." />
         <exclude domain="external_cache" path="." />
     </cloud-backup>

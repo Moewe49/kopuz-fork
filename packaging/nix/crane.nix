@@ -75,6 +75,8 @@ let
             (s + /crates)
             (s + /data)
             (s + /locales)
+            # [patch.crates-io] rustls-platform-verifier shim (see root Cargo.toml)
+            (s + /vendor)
 
             (s + /Cargo.toml)
             (s + /Cargo.lock)
@@ -89,7 +91,21 @@ let
   };
 
   # Pre-build all external deps, this derivation is cached across source changes
-  cargoArtifacts = craneLib.buildDepsOnly commonArgs;
+  # mkDummySrc stubs out every local crate, including the [patch.crates-io]
+  # shim in vendor/; reqwest needs its real `Verifier`, so keep vendor/ intact.
+  cargoArtifacts = craneLib.buildDepsOnly (
+    commonArgs
+    // {
+      dummySrc = craneLib.mkDummySrc {
+        inherit (commonArgs) src;
+        extraDummyScript = ''
+          chmod -R u+w $out/vendor
+          rm -rf $out/vendor
+          cp -r ${commonArgs.src}/vendor $out/vendor
+        '';
+      };
+    }
+  );
 in
 craneLib.mkCargoDerivation (
   commonArgs

@@ -129,13 +129,33 @@ struct CrossfadeState {
     progress_frames: u64,
 }
 
+/// State the audio callback reads; kept so the stream can be rebuilt on a new device.
+#[cfg(not(target_arch = "wasm32"))]
+struct StreamShared {
+    active_state_handle: Arc<Mutex<Arc<Mutex<PlaybackState>>>>,
+    position_micros: Arc<AtomicU64>,
+    equalizer: Arc<Mutex<Equalizer>>,
+    channel_mode: Arc<Mutex<ChannelMode>>,
+    active_consumer: Arc<Mutex<Option<Arc<Mutex<rb::Consumer<f32>>>>>>,
+    fading_consumer: Arc<Mutex<Option<Arc<Mutex<rb::Consumer<f32>>>>>>,
+    crossfade_state: Arc<Mutex<Option<CrossfadeState>>>,
+    fading_session_state: Arc<Mutex<Option<Arc<Mutex<PlaybackState>>>>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn same_output_format(a: &cpal::StreamConfig, b: &cpal::StreamConfig) -> bool {
+    a.channels == b.channels && a.sample_rate == b.sample_rate
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub struct Player {
     state: Arc<Mutex<PlaybackState>>,
     active_state_handle: Arc<Mutex<Arc<Mutex<PlaybackState>>>>,
-    _device: cpal::Device,
     stream_config: cpal::StreamConfig,
     _stream: Option<cpal::Stream>,
+    stream_shared: StreamShared,
+    /// Set by the cpal error callback of the current stream (device lost or switched).
+    stream_broken: Arc<AtomicBool>,
     active_consumer: Arc<Mutex<Option<Arc<Mutex<rb::Consumer<f32>>>>>>,
     fading_consumer: Arc<Mutex<Option<Arc<Mutex<rb::Consumer<f32>>>>>>,
     crossfade_state: Arc<Mutex<Option<CrossfadeState>>>,
@@ -179,6 +199,15 @@ impl Player {
         stream_config
     }
 
+    /// Placeholder format used while no output device exists; replaced when a stream is built.
+    fn fallback_stream_config() -> cpal::StreamConfig {
+        cpal::StreamConfig {
+            channels: 2,
+            sample_rate: 44_100,
+            buffer_size: cpal::BufferSize::Default,
+        }
+    }
+
     fn play_output_stream(&self) {
         if let Some(stream) = &self._stream {
             let _ = stream.play();
@@ -191,51 +220,34 @@ impl Player {
         }
     }
 
-    pub fn new() -> Self {
-        // Android initialises the JNI media session + classloader cache here; the desktop
-        // platforms set up their system integration from the app entry point instead.
-        #[cfg(target_os = "android")]
-        systemint::init();
-
-        let host = cpal::default_host();
-        let device = host
+    /// Default output device plus its preferred stream config.
+    fn open_default_output() -> Result<(cpal::Device, cpal::StreamConfig), String> {
+        let device = cpal::default_host()
             .default_output_device()
-            .expect("no output device available");
-
+            .ok_or_else(|| "no output device available".to_string())?;
         let supported_config = device
             .default_output_config()
-            .expect("no default output config");
+            .map_err(|e| format!("no default output config: {e}"))?;
+        Ok((device, Self::preferred_stream_config(&supported_config)))
+    }
 
-        let stream_config = Self::preferred_stream_config(&supported_config);
-        let state = Arc::new(Mutex::new(PlaybackState {
-            paused: false,
-            stopped: false,
-            volume: 1.0,
-            seek_to: None,
-            finished: false,
-        }));
-        let active_state_handle = Arc::new(Mutex::new(state.clone()));
-        let position_micros = Arc::new(AtomicU64::new(0));
-        let equalizer = Arc::new(Mutex::new(Equalizer::new(
-            stream_config.sample_rate,
-            stream_config.channels as usize,
-        )));
-        let channel_mode = Arc::new(Mutex::new(ChannelMode::Stereo));
-        let active_consumer = Arc::new(Mutex::new(None::<Arc<Mutex<rb::Consumer<f32>>>>));
-        let fading_consumer = Arc::new(Mutex::new(None::<Arc<Mutex<rb::Consumer<f32>>>>));
-        let crossfade_state = Arc::new(Mutex::new(None::<CrossfadeState>));
-        let fading_session_state = Arc::new(Mutex::new(None::<Arc<Mutex<PlaybackState>>>));
-
+    fn build_stream(
+        device: &cpal::Device,
+        stream_config: &cpal::StreamConfig,
+        shared: &StreamShared,
+        stream_broken: Arc<AtomicBool>,
+    ) -> Result<cpal::Stream, String> {
         let channels = stream_config.channels as usize;
         let device_sample_rate = stream_config.sample_rate;
-        let stream_active_state_handle = active_state_handle.clone();
-        let stream_position = position_micros.clone();
-        let stream_equalizer = equalizer.clone();
-        let stream_channel_mode = channel_mode.clone();
-        let stream_active_consumer = active_consumer.clone();
-        let stream_fading_consumer = fading_consumer.clone();
-        let stream_crossfade_state = crossfade_state.clone();
-        let stream_fading_session_state = fading_session_state.clone();
+        let stream_active_state_handle = shared.active_state_handle.clone();
+        let stream_position = shared.position_micros.clone();
+        let stream_equalizer = shared.equalizer.clone();
+        let stream_channel_mode = shared.channel_mode.clone();
+        let stream_active_consumer = shared.active_consumer.clone();
+        let stream_fading_consumer = shared.fading_consumer.clone();
+        let stream_crossfade_state = shared.crossfade_state.clone();
+        let stream_fading_session_state = shared.fading_session_state.clone();
+        let error_flag = stream_broken;
 
         let stream = device
             .build_output_stream(
@@ -386,21 +398,105 @@ impl Player {
                 },
                 move |err| {
                     eprintln!("cpal stream error: {}", err);
+                    // Device unplugged/switched: flag it so the next play()/resume rebuilds.
+                    error_flag.store(true, Ordering::Release);
                 },
                 None,
             )
-            .unwrap_or_else(|e| panic!("failed to build output stream: {e}"));
+            .map_err(|e| format!("failed to build output stream: {e}"))?;
 
         stream
             .play()
-            .unwrap_or_else(|e| panic!("failed to start output stream: {e}"));
+            .map_err(|e| format!("failed to start output stream: {e}"))?;
+        Ok(stream)
+    }
+
+    /// (Re)builds the output stream when it is missing or was flagged broken by the cpal error
+    /// callback. Each stream gets its own flag so a dying old stream cannot poison the new one.
+    /// With `allow_format_change == false` (mid-track resume) a device whose channel count or
+    /// sample rate differs is refused, because the running decoder is bound to the old format.
+    fn ensure_output_stream(&mut self, allow_format_change: bool) -> Result<(), String> {
+        let broken = self.stream_broken.load(Ordering::Acquire);
+        if self._stream.is_some() && !broken {
+            return Ok(());
+        }
+        let (device, config) = Self::open_default_output()?;
+        if !allow_format_change
+            && self._stream.is_some()
+            && !same_output_format(&config, &self.stream_config)
+        {
+            return Err("new output device has a different format".to_string());
+        }
+        let new_broken = Arc::new(AtomicBool::new(false));
+        let stream = Self::build_stream(&device, &config, &self.stream_shared, new_broken.clone())?;
+        self.stream_config = config;
+        self.stream_broken = new_broken;
+        self._stream = Some(stream);
+        Ok(())
+    }
+
+    pub fn new() -> Self {
+        // Android initialises the JNI media session + classloader cache here; the desktop
+        // platforms set up their system integration from the app entry point instead.
+        #[cfg(target_os = "android")]
+        systemint::init();
+
+        // No output device must not be fatal: start without a stream and retry on play().
+        let (device, stream_config) = match Self::open_default_output() {
+            Ok((device, config)) => (Some(device), config),
+            Err(e) => {
+                eprintln!("audio output unavailable at startup: {e}");
+                (None, Self::fallback_stream_config())
+            }
+        };
+        let state = Arc::new(Mutex::new(PlaybackState {
+            paused: false,
+            stopped: false,
+            volume: 1.0,
+            seek_to: None,
+            finished: false,
+        }));
+        let active_state_handle = Arc::new(Mutex::new(state.clone()));
+        let position_micros = Arc::new(AtomicU64::new(0));
+        let equalizer = Arc::new(Mutex::new(Equalizer::new(
+            stream_config.sample_rate,
+            stream_config.channels as usize,
+        )));
+        let channel_mode = Arc::new(Mutex::new(ChannelMode::Stereo));
+        let active_consumer = Arc::new(Mutex::new(None::<Arc<Mutex<rb::Consumer<f32>>>>));
+        let fading_consumer = Arc::new(Mutex::new(None::<Arc<Mutex<rb::Consumer<f32>>>>));
+        let crossfade_state = Arc::new(Mutex::new(None::<CrossfadeState>));
+        let fading_session_state = Arc::new(Mutex::new(None::<Arc<Mutex<PlaybackState>>>));
+
+        let stream_shared = StreamShared {
+            active_state_handle: active_state_handle.clone(),
+            position_micros: position_micros.clone(),
+            equalizer: equalizer.clone(),
+            channel_mode: channel_mode.clone(),
+            active_consumer: active_consumer.clone(),
+            fading_consumer: fading_consumer.clone(),
+            crossfade_state: crossfade_state.clone(),
+            fading_session_state: fading_session_state.clone(),
+        };
+        let stream_broken = Arc::new(AtomicBool::new(false));
+        let stream = device.and_then(|device| {
+            Self::build_stream(
+                &device,
+                &stream_config,
+                &stream_shared,
+                stream_broken.clone(),
+            )
+            .map_err(|e| eprintln!("{e}"))
+            .ok()
+        });
 
         Self {
             state,
             active_state_handle,
-            _device: device,
             stream_config,
-            _stream: Some(stream),
+            _stream: stream,
+            stream_shared,
+            stream_broken,
             active_consumer,
             fading_consumer,
             crossfade_state,
@@ -445,6 +541,7 @@ impl Player {
     ) -> Result<(), String> {
         self.cleanup_finished_fading_session();
         self.stop_playback_session();
+        self.ensure_output_stream(true)?;
 
         {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -513,7 +610,12 @@ impl Player {
     ) -> Result<(), String> {
         self.cleanup_finished_fading_session();
 
-        if duration.is_zero() || self.ring_buf_consumer.is_none() || self.decoder_handle.is_none() {
+        if duration.is_zero()
+            || self.ring_buf_consumer.is_none()
+            || self.decoder_handle.is_none()
+            || self._stream.is_none()
+            || self.stream_broken.load(Ordering::Acquire)
+        {
             return self.play(source, meta, hint);
         }
 
@@ -766,8 +868,7 @@ impl Player {
                 .as_deref()
                 .and_then(parse_opushead_channels)
                 .unwrap_or(2);
-            audio_params.channels =
-                Some(symphonia::core::audio::Channels::Discrete(ch as u16));
+            audio_params.channels = Some(symphonia::core::audio::Channels::Discrete(ch as u16));
             if audio_params.sample_rate.is_none() {
                 audio_params.sample_rate = Some(48_000);
             }
@@ -800,8 +901,7 @@ impl Player {
                 }
 
                 if let Some(seek_time) = st.seek_to.take() {
-                    let time =
-                        Time::try_from_secs_f64(seek_time.as_secs_f64()).unwrap_or_default();
+                    let time = Time::try_from_secs_f64(seek_time.as_secs_f64()).unwrap_or_default();
                     let seek_to = SeekTo::Time {
                         time,
                         track_id: Some(track_id),
@@ -999,6 +1099,9 @@ impl Player {
         if st.paused {
             st.paused = false;
             drop(st);
+            if let Err(e) = self.ensure_output_stream(false) {
+                eprintln!("cannot recover audio output: {e}");
+            }
             self.play_output_stream();
 
             self.update_now_playing_system();

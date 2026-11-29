@@ -536,3 +536,11 @@ premium_downloads_hint = Accede per scaricare AAC a 256 kbps. Utile solo con acc
 remove_downloads = Rimuovi i download
 reset_to_default = Ripristina i valori predefiniti
 search_elsewhere = Niente su { $source }: altre fonti hanno:
+
+# Delete confirmations and add-to-playlist feedback.
+delete_album_confirm = Permanently delete “{ $name }” and its files from disk? This cannot be undone.
+delete_album_failed = Could not delete { $count } file(s); they were kept in your library.
+delete_saved_server = Delete Saved Server
+delete_saved_server_confirm = Remove “{ $name }” from your saved servers?
+playlist_tracks_added = Added { $count } track(s) to the playlist
+playlist_add_failed = Could not add to the playlist: { $error }

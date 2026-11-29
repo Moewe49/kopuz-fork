@@ -2,6 +2,78 @@ use components::dots_menu::{DotsMenu, MenuAction};
 use dioxus::prelude::*;
 use reader::{Library, PlaylistStore};
 
+/// Deletes the files of every track belonging to `album_id` and drops the
+/// matching library entries. Tracks whose file could not be removed stay in the
+/// library (a file that is already gone counts as removed). Returns the number
+/// of files that could not be deleted.
+pub fn delete_album_from_disk(library: &mut Library, album_id: &str) -> usize {
+    let mut removed = std::collections::HashSet::new();
+    let mut failed = 0;
+    for track in library.tracks.iter().filter(|t| t.album_id == album_id) {
+        match std::fs::remove_file(&track.path) {
+            Ok(()) => {
+                removed.insert(track.path.clone());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                removed.insert(track.path.clone());
+            }
+            Err(_) => failed += 1,
+        }
+    }
+    library
+        .tracks
+        .retain(|t| !(t.album_id == album_id && removed.contains(&t.path)));
+    if !library.tracks.iter().any(|t| t.album_id == album_id) {
+        library.albums.retain(|a| a.id != album_id);
+    }
+    failed
+}
+
+/// Runs the delete and shows a toast if any file survived.
+pub fn confirm_delete_album(mut library: Signal<Library>, album_id: &str) {
+    let failed = delete_album_from_disk(&mut library.write(), album_id);
+    if failed > 0 {
+        components::toast::show_toast(i18n::t_with(
+            "delete_album_failed",
+            &[("count", failed.to_string())],
+        ));
+    }
+}
+
+/// Modal asking the user to confirm a destructive action.
+#[component]
+pub fn ConfirmDialog(
+    title: String,
+    message: String,
+    on_confirm: EventHandler<()>,
+    on_cancel: EventHandler<()>,
+) -> Element {
+    rsx! {
+        div {
+            class: "overlay",
+            onclick: move |_| on_cancel.call(()),
+            div {
+                class: "bg-neutral-900 border border-white/10 rounded-xl p-5 max-w-sm w-full mx-4 shadow-2xl",
+                onclick: move |e| e.stop_propagation(),
+                h3 { class: "text-lg font-semibold text-white mb-1", "{title}" }
+                p { class: "text-sm text-white/60 mb-4 break-words", "{message}" }
+                div { class: "flex justify-end gap-2",
+                    button {
+                        class: "px-4 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white text-sm transition-colors",
+                        onclick: move |_| on_cancel.call(()),
+                        "{i18n::t(\"cancel\")}"
+                    }
+                    button {
+                        class: "px-4 py-2 rounded-lg bg-red-500/90 hover:bg-red-500 text-white text-sm font-medium transition-colors",
+                        onclick: move |_| on_confirm.call(()),
+                        "{i18n::t(\"delete\")}"
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[component]
 pub fn LocalAlbum(
     library: Signal<Library>,
@@ -33,6 +105,8 @@ pub fn LocalAlbum(
     });
 
     let mut ctrl = use_context::<hooks::use_player_controller::PlayerController>();
+    // (album id, title) awaiting delete confirmation.
+    let mut pending_delete = use_signal(|| None::<(String, String)>);
 
     let add_all_to_queue_text = i18n::t("add_all_to_queue").to_string();
     let add_all_to_playlist_text = i18n::t("add_all_to_playlist").to_string();
@@ -46,6 +120,17 @@ pub fn LocalAlbum(
 
     rsx! {
         div {
+            if let Some((del_id, del_title)) = pending_delete() {
+                ConfirmDialog {
+                    title: i18n::t("delete_album").to_string(),
+                    message: i18n::t_with("delete_album_confirm", &[("name", del_title)]),
+                    on_cancel: move |_| pending_delete.set(None),
+                    on_confirm: move |_| {
+                        confirm_delete_album(library, &del_id);
+                        pending_delete.set(None);
+                    },
+                }
+            }
             if local_albums().is_empty() {
                 p { class: "text-slate-500", "{i18n::t(\"no_albums_found\")}" }
             } else {
@@ -137,21 +222,7 @@ pub fn LocalAlbum(
                                                             pending_album_id_for_playlist.set(Some(id.clone()));
                                                             show_album_playlist_modal.set(true);
                                                         }
-                                                        2 => {
-                                                            let tracks_to_delete: Vec<_> = library
-                                                                .read()
-                                                                .tracks
-                                                                .iter()
-                                                                .filter(|t| t.album == title)
-                                                                .map(|t| t.path.clone())
-                                                                .collect();
-                                                            for path in &tracks_to_delete {
-                                                                let _ = std::fs::remove_file(path);
-                                                            }
-                                                            let mut lib = library.write();
-                                                            lib.albums.retain(|a| a.title != title);
-                                                            lib.tracks.retain(|t| t.album != title);
-                                                        }
+                                                        2 => pending_delete.set(Some((id.clone(), title.clone()))),
                                                         _ => {}
                                                     }
                                                 }
@@ -165,5 +236,85 @@ pub fn LocalAlbum(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::delete_album_from_disk;
+    use reader::Library;
+    use reader::models::{Album, Track};
+    use std::path::PathBuf;
+
+    fn track(path: PathBuf, album_id: &str) -> Track {
+        Track {
+            path,
+            album_id: album_id.to_string(),
+            title: "t".into(),
+            artist: "a".into(),
+            album: "Greatest Hits".into(),
+            duration: 0,
+            khz: 0,
+            bitrate: 0,
+            track_number: None,
+            disc_number: None,
+            musicbrainz_release_id: None,
+            musicbrainz_recording_id: None,
+            musicbrainz_track_id: None,
+            playlist_item_id: None,
+            artists: vec![],
+        }
+    }
+
+    fn album(id: &str) -> Album {
+        Album {
+            id: id.into(),
+            title: "Greatest Hits".into(),
+            artist: "a".into(),
+            genre: String::new(),
+            year: 0,
+            cover_path: None,
+            manual_cover: false,
+        }
+    }
+
+    #[test]
+    fn only_deletes_tracks_of_the_given_album_id() {
+        let dir = std::env::temp_dir().join(format!("kopuz-del-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mine = dir.join("mine.mp3");
+        let other = dir.join("other.mp3");
+        std::fs::write(&mine, b"x").unwrap();
+        std::fs::write(&other, b"x").unwrap();
+        let mut lib = Library::default();
+        lib.tracks = vec![track(mine.clone(), "a1"), track(other.clone(), "a2")];
+        lib.albums = vec![album("a1"), album("a2")];
+
+        let failed = delete_album_from_disk(&mut lib, "a1");
+
+        assert_eq!(failed, 0);
+        assert!(!mine.exists());
+        assert!(other.exists());
+        assert_eq!(lib.tracks.len(), 1);
+        assert_eq!(lib.albums.len(), 1);
+        assert_eq!(lib.albums[0].id, "a2");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keeps_entries_whose_file_could_not_be_removed() {
+        // remove_file on a directory fails with something other than NotFound.
+        let dir = std::env::temp_dir().join(format!("kopuz-del-fail-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut lib = Library::default();
+        lib.tracks = vec![track(dir.clone(), "a1")];
+        lib.albums = vec![album("a1")];
+
+        let failed = delete_album_from_disk(&mut lib, "a1");
+
+        assert_eq!(failed, 1);
+        assert_eq!(lib.tracks.len(), 1);
+        assert_eq!(lib.albums.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -8,6 +8,8 @@ use reader::{Library, PlaylistStore};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
+use super::album::{ConfirmDialog, confirm_delete_album};
+
 fn normalize_artist_key(value: &str) -> String {
     value.trim().to_lowercase()
 }
@@ -33,6 +35,8 @@ pub fn LocalArtist(
     let mut ctrl = use_context::<hooks::use_player_controller::PlayerController>();
 
     let mut show_playlist_modal = use_signal(|| false);
+    // (album id, title) awaiting delete confirmation.
+    let mut pending_delete = use_signal(|| None::<(String, String)>);
     let mut active_menu_track = use_signal(|| None::<PathBuf>);
     let mut selected_track_for_playlist = use_signal(|| None::<PathBuf>);
     let mut metadata_track = use_signal(|| None::<reader::models::Track>);
@@ -216,6 +220,17 @@ pub fn LocalArtist(
 
     rsx! {
         div {
+            if let Some((del_id, del_title)) = pending_delete() {
+                ConfirmDialog {
+                    title: i18n::t("delete_album").to_string(),
+                    message: i18n::t_with("delete_album_confirm", &[("name", del_title)]),
+                    on_cancel: move |_| pending_delete.set(None),
+                    on_confirm: move |_| {
+                        confirm_delete_album(library, &del_id);
+                        pending_delete.set(None);
+                    },
+                }
+            }
             if name.is_empty() {
                 div { class: "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-8",
                     for (artist , cover_path) in local_artists() {
@@ -490,24 +505,7 @@ pub fn LocalArtist(
                                                                                 pending_album_id_for_playlist.set(Some(id.clone()));
                                                                                 show_album_playlist_modal.set(true);
                                                                             }
-                                                                            2 => {
-                                                                                let tracks_to_delete: Vec<_> = library
-                                                                                    .read()
-                                                                                    .tracks
-                                                                                    .iter()
-                                                                                    .filter(|t| t.album == title)
-                                                                                    .map(|t| t.path.clone())
-                                                                                    .collect();
-
-                                                                                for path in &tracks_to_delete {
-                                                                                    let _ = std::fs::remove_file(path);
-                                                                                }
-
-                                                                                let mut lib = library.write();
-
-                                                                                lib.albums.retain(|a| a.title != title);
-                                                                                lib.tracks.retain(|t| t.album != title);
-                                                                            }
+                                                                            2 => pending_delete.set(Some((id.clone(), title.clone()))),
 
                                                                             _ => {}
                                                                         }

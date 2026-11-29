@@ -96,6 +96,9 @@ class PlaybackService : MediaSessionService() {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 safeNative { nativeOnState(isPlaying, player.currentPosition, knownDuration(player)) }
+                // Tick only while playing; this final push above carries the paused position.
+                positionTicker.removeCallbacks(positionTick)
+                if (isPlaying) positionTicker.postDelayed(positionTick, POSITION_TICK_MS)
                 refreshNotification()
             }
 
@@ -115,9 +118,7 @@ class PlaybackService : MediaSessionService() {
         pending?.let { it(player) }
         pending = null
 
-        // Report the live position ~2×/s from the main thread (ExoPlayer.position
-        // is main-thread-only) so Rust can cache it for the progress bar.
-        positionTicker.post(positionTick)
+        // The position ticker (see positionTick) is started from onIsPlayingChanged(true).
     }
 
     // The Rust JNI callbacks (nativeOn*) only exist when the app process loaded
@@ -145,7 +146,8 @@ class PlaybackService : MediaSessionService() {
             mediaSession?.player?.let {
                 safeNative { nativeOnState(it.isPlaying, it.currentPosition, knownDuration(it)) }
             }
-            positionTicker.postDelayed(this, 500)
+            // Reschedule only while playing so a paused player doesn't wake Rust over JNI.
+            if (mediaSession?.player?.isPlaying == true) positionTicker.postDelayed(this, POSITION_TICK_MS)
         }
     }
 
@@ -246,6 +248,7 @@ class PlaybackService : MediaSessionService() {
         // A command that arrived before onCreate finished; replayed once the player exists.
         @Volatile private var pending: ((Player) -> Unit)? = null
         private val main = Handler(Looper.getMainLooper())
+        private const val POSITION_TICK_MS = 500L
         private const val NOTIF_ID = 1001
         private const val CHANNEL_ID = "kopuz_playback"
 

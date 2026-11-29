@@ -548,3 +548,11 @@ premium_downloads_hint = サインインして 256 kbps の AAC を取得しま�
 remove_downloads = ダウンロードを削除
 reset_to_default = 既定値に戻す
 search_elsewhere = { $source } には無し — 他のソースにはあります:
+
+# Delete confirmations and add-to-playlist feedback.
+delete_album_confirm = Permanently delete “{ $name }” and its files from disk? This cannot be undone.
+delete_album_failed = Could not delete { $count } file(s); they were kept in your library.
+delete_saved_server = Delete Saved Server
+delete_saved_server_confirm = Remove “{ $name }” from your saved servers?
+playlist_tracks_added = Added { $count } track(s) to the playlist
+playlist_add_failed = Could not add to the playlist: { $error }

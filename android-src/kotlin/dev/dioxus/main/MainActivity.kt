@@ -27,7 +27,7 @@ class MainActivity : WryActivity() {
         // second active MediaSession competes for the media notification).
         // MediaSessionHelper.init(this)
         requestNotificationPermission()
-        requestBatteryOptimizationExemption()
+        requestBatteryOptimizationExemption(savedInstanceState)
     }
 
     // Draw under the status/navigation bars and make them transparent so the app's
@@ -69,6 +69,8 @@ class MainActivity : WryActivity() {
     }
 
     companion object {
+        private const val PREF_BATTERY_ASKED = "battery_opt_asked"
+
         @Volatile
         private var instance: MainActivity? = null
 
@@ -96,17 +98,21 @@ class MainActivity : WryActivity() {
         }
     }
 
-    private fun requestBatteryOptimizationExemption() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val pm = getSystemService(POWER_SERVICE) as PowerManager
-            if (!pm.isIgnoringBatteryOptimizations(packageName)) {
-                try {
-                    val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                        data = Uri.parse("package:$packageName")
-                    }
-                    startActivity(intent)
-                } catch (_: Exception) {}
+    // Ask at most once: a recreated activity (savedInstanceState != null), an app that
+    // is already exempt, or a user who has already seen the prompt all skip it.
+    private fun requestBatteryOptimizationExemption(savedInstanceState: Bundle?) {
+        if (savedInstanceState != null) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        val prefs = getSharedPreferences("kopuz_prefs", MODE_PRIVATE)
+        if (prefs.getBoolean(PREF_BATTERY_ASKED, false)) return
+        val pm = getSystemService(POWER_SERVICE) as PowerManager
+        if (pm.isIgnoringBatteryOptimizations(packageName)) return
+        prefs.edit().putBoolean(PREF_BATTERY_ASKED, true).apply()
+        try {
+            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                data = Uri.parse("package:$packageName")
             }
-        }
+            startActivity(intent)
+        } catch (_: Exception) {}
     }
 }

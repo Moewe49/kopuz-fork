@@ -3,6 +3,7 @@
 //! needs: a playlist's items and an album's tracks, fully paginated.
 
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -13,7 +14,13 @@ const API: &str = "https://api.spotify.com/v1";
 /// Shared client for everything Spotify (embed scrape, OAuth, API).
 pub fn http_client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| reqwest::Client::builder().build().expect("reqwest client"))
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(30))
+            .build()
+            .unwrap_or_default()
+    })
 }
 
 /// Spotify answers every error with a JSON body explaining it. Swallowing that

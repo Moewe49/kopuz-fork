@@ -409,6 +409,11 @@ pub fn set_playing_heartbeat(playing: bool) {
     }
 }
 
+/// The legacy MediaSessionHelper/MusicService pair (second MediaSession, its own
+/// notification, foreground service, wake lock and audio-focus request) duplicates
+/// what the Media3 PlaybackService already provides. Flip to true only to debug it.
+const LEGACY_MEDIA_SESSION: bool = false;
+
 pub fn update_now_playing(
     title: &str,
     artist: &str,
@@ -421,6 +426,9 @@ pub fn update_now_playing(
     init();
     // Keep the background driver loop alive while playing (see heartbeat above).
     set_playing_heartbeat(playing);
+    if !LEGACY_MEDIA_SESSION {
+        return;
+    }
     let vm = match JVM.get() {
         Some(v) => v,
         None => return,

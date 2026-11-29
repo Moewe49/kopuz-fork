@@ -428,13 +428,26 @@ async fn fetch_local_lrc(_audio_path: &str) -> Option<Lyrics> {
     None
 }
 
+/// Shared client with a total timeout so a stalled lyrics server cannot hang playback UI.
+fn http_client() -> reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(10))
+                .build()
+                .unwrap_or_default()
+        })
+        .clone()
+}
+
 async fn fetch_jellyfin_lyrics(item_id: &str, server_url: &str, token: &str) -> Option<Lyrics> {
     let url = format!(
         "{}/Items/{}/Lyrics",
         server_url.trim_end_matches('/'),
         item_id
     );
-    let client = reqwest::Client::new();
+    let client = http_client();
     let resp = client
         .get(&url)
         .header("X-Emby-Token", token)
@@ -497,7 +510,7 @@ async fn fetch_subsonic_lyrics(
     title: &str,
 ) -> Option<Lyrics> {
     let base_url = server_url.trim_end_matches('/');
-    let client = reqwest::Client::new();
+    let client = http_client();
 
     // Subsonic uses MD5(password+salt) for auth
     let salt = "kopuzlyrics";
@@ -652,7 +665,7 @@ async fn fetch_from_lrclib(
         url.push_str(&format!("&duration={}", duration));
     }
 
-    let client = reqwest::Client::new();
+    let client = http_client();
     let res = client
         .get(&url)
         .header("User-Agent", concat!("Kopuz/", env!("CARGO_PKG_VERSION")))

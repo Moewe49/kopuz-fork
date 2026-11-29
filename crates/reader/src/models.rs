@@ -141,7 +141,7 @@ impl Library {
         }
         let data = serde_json::to_string(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
-        fs::write(path, data)
+        config::atomic::write_atomic(path, data)
     }
 
     pub fn add_track(&mut self, track: Track) {
@@ -257,7 +257,7 @@ impl PlaylistStore {
         }
         let data = serde_json::to_string(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
-        fs::write(path, data)
+        config::atomic::write_atomic(path, data)
     }
 }
 
@@ -286,7 +286,7 @@ impl FavoritesStore {
         }
         let data = serde_json::to_string_pretty(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
-        fs::write(path, data)
+        config::atomic::write_atomic(path, data)
     }
 
     pub fn is_local_favorite(&self, path: &Path) -> bool {

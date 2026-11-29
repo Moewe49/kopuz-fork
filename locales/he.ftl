@@ -542,3 +542,11 @@ premium_downloads_hint = מתחבר כדי להוריד AAC ב-256 kbps. עוז�
 remove_downloads = הסרת ההורדות
 reset_to_default = איפוס לברירת המחדל
 search_elsewhere = אין כלום ב-{ $source } — במקורות אחרים יש:
+
+# Delete confirmations and add-to-playlist feedback.
+delete_album_confirm = Permanently delete “{ $name }” and its files from disk? This cannot be undone.
+delete_album_failed = Could not delete { $count } file(s); they were kept in your library.
+delete_saved_server = Delete Saved Server
+delete_saved_server_confirm = Remove “{ $name }” from your saved servers?
+playlist_tracks_added = Added { $count } track(s) to the playlist
+playlist_add_failed = Could not add to the playlist: { $error }

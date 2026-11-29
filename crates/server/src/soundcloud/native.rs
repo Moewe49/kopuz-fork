@@ -31,6 +31,7 @@ fn http() -> reqwest::Client {
         .get_or_init(|| {
             reqwest::Client::builder()
                 .connect_timeout(std::time::Duration::from_secs(15))
+                .timeout(std::time::Duration::from_secs(30))
                 .build()
                 .unwrap_or_default()
         })

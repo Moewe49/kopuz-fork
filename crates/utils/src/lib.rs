@@ -7,6 +7,8 @@ pub mod range_source;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod stream_buffer;
 pub mod subsonic_image;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod temp_cover;
 pub mod themes;
 use std::path::Path;
 use std::sync::Arc;

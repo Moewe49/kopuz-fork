@@ -210,6 +210,8 @@ jobs:
         run: |
           npm install
           npx @tailwindcss/cli -i ./tailwind.css -o ./crates/kopuz/assets/tailwind.css
+      - name: Install Pillow (launcher icon generation)
+        run: python3 -m pip install --user Pillow
       - name: Build + patch APK
         run: just android-patch
       - name: Stage APK
