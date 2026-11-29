@@ -1364,6 +1364,7 @@ fn render_continue_listening(
                         // the tile do nothing (it required an album id).
                         let track_click = track.clone();
                         let track_play = track.clone();
+                        let subtitle_tooltip = format!("{} — {}", artist, album_title);
                         rsx! {
                             div {
                                 key: "{key}",
@@ -1388,7 +1389,7 @@ fn render_continue_listening(
                                     }
                                 }
                                 h3 { class: "text-white font-semibold truncate text-sm", title: "{title}", "{title}" }
-                                p { class: "text-xs truncate mt-0.5 text-white/50", title: "{format!("{} — {}", artist, album_title)}", "{artist} — {album_title}" }
+                                p { class: "text-xs truncate mt-0.5 text-white/50", title: "{subtitle_tooltip}", "{artist} — {album_title}" }
                             }
                         }
                     }
@@ -1694,6 +1695,7 @@ fn render_playlists(
                         } else {
                             None
                         };
+                        let track_text = i18n::t_with("music_playlist_count", &[("count", track_count.to_string())]);
                         rsx! {
                             div {
                                 key: "{id}",
@@ -1715,11 +1717,9 @@ fn render_playlists(
                                 div {
                                     h3 { class: "text-white font-bold truncate text-sm md:text-base px-1 group-hover:text-indigo-400 transition-colors", title: "{name}", "{name}" }
                                     p { class: "text-xs md:text-sm text-white/40 truncate px-1 font-semibold mt-1",
-                                        {
-                                            let track_text = i18n::t_with("music_playlist_count", &[("count", track_count.to_string())]);
-                                            rsx! { "{track_text}" }
-                                        }
-                                    , title: "{i18n::t_with("music_playlist_count", &[("count", track_count.to_string())])}"}
+                                        title: "{track_text}",
+                                        "{track_text}"
+                                    }
                                 }
                             }
                         }

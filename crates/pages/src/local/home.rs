@@ -776,6 +776,7 @@ fn render_continue_listening(
                         let key = track.path.to_string_lossy().to_string();
                         let album_id_click = album_id_opt.clone();
                         let album_id_play = album_id_opt.clone();
+                        let subtitle_tooltip = format!("{} — {}", artist, album_title);
                         rsx! {
                             div {
                                 key: "{key}",
@@ -816,7 +817,7 @@ fn render_continue_listening(
                                     }
                                 }
                                 h3 { class: "text-white font-semibold truncate text-sm", title: "{title}", "{title}" }
-                                p { class: "text-xs truncate mt-0.5 text-white/50", title: "{format!("{} — {}", artist, album_title)}", "{artist} — {album_title}" }
+                                p { class: "text-xs truncate mt-0.5 text-white/50", title: "{subtitle_tooltip}", "{artist} — {album_title}" }
                             }
                         }
                     }
