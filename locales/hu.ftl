@@ -554,3 +554,15 @@ playlist_add_failed = Could not add to the playlist: { $error }
 # --- port/player ---
 sleep_timer_end_of_track = End of track
 sleep_timer_left = Sleeping in { $minutes } min
+listening_week = 7 nap
+listening_month = 30 nap
+listening_year = Év
+listening_all_time = Mindig
+listening_plays = { $count } lejátszás
+listening_hours = { $hours } óra
+listening_top_artists = Legtöbbet hallgatott előadók
+listening_top_albums = Legtöbbet hallgatott albumok
+listening_top_tracks = Top tracks
+listening_stats_empty = No plays recorded yet. Stats start filling from your next listen and stay on this device.
+listening_tab_stats = Stats
+listening_tab_most_played = Most played

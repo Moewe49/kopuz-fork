@@ -551,3 +551,15 @@ playlist_add_failed = Could not add to the playlist: { $error }
 # --- port/player ---
 sleep_timer_end_of_track = End of track
 sleep_timer_left = Sleeping in { $minutes } min
+listening_week = 7 days
+listening_month = 30 days
+listening_year = Year
+listening_all_time = All time
+listening_plays = { $count } plays
+listening_hours = { $hours } hours
+listening_top_artists = Top artists
+listening_top_albums = Top albums
+listening_top_tracks = Top tracks
+listening_stats_empty = No plays recorded yet. Stats start filling from your next listen and stay on this device.
+listening_tab_stats = Stats
+listening_tab_most_played = Most played

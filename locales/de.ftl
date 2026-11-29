@@ -556,3 +556,15 @@ playlist_add_failed = Hinzufügen zur Playlist fehlgeschlagen: { $error }
 # --- port/player ---
 sleep_timer_end_of_track = Ende des Titels
 sleep_timer_left = Stoppt in { $minutes } Min.
+listening_week = 7 Tage
+listening_month = 30 Tage
+listening_year = Jahr
+listening_all_time = Insgesamt
+listening_plays = { $count } Wiedergaben
+listening_hours = { $hours } Stunden
+listening_top_artists = Top-Künstler
+listening_top_albums = Top-Alben
+listening_top_tracks = Top-Titel
+listening_stats_empty = Noch keine Wiedergaben aufgezeichnet. Die Statistik füllt sich ab dem nächsten Hören und bleibt auf diesem Gerät.
+listening_tab_stats = Statistik
+listening_tab_most_played = Meistgespielt

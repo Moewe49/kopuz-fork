@@ -788,9 +788,44 @@ fn maybe_prefetch_autoradio(position_ms: i64, duration_ms: i64) {
     });
 }
 
+/// Log the track that just stopped being current as a play if it was heard
+/// for at least half its length (or 30s when the length is unknown). ExoPlayer
+/// auto-advance and a manual skip look the same here, so a threshold stands in
+/// for the desktop's "finished naturally" rule. Runs on the engine thread, so
+/// it also counts plays that finish while the app is backgrounded.
+fn record_finished_play() {
+    let pos_ms = POSITION_MS.load(Ordering::Acquire);
+    let dur_ms = DURATION_MS.load(Ordering::Acquire);
+    let heard = if dur_ms > 0 {
+        pos_ms * 2 >= dur_ms
+    } else {
+        pos_ms >= 30_000
+    };
+    if !heard {
+        return;
+    }
+    let track = {
+        let m = mirror().lock().unwrap_or_else(|e| e.into_inner());
+        m.tracks.get(m.index).cloned()
+    };
+    if let Some(t) = track {
+        let dur = if dur_ms > 0 { (dur_ms / 1000) as u64 } else { t.duration };
+        config::plays::record(&config::plays::event_now(
+            &t.path.to_string_lossy(),
+            &t.title,
+            &t.artist,
+            &t.album,
+            dur,
+        ));
+        // Consume so a Transition followed by Ended doesn't count twice.
+        POSITION_MS.store(0, Ordering::Release);
+    }
+}
+
 async fn handle_event(ev: ExoEvent) {
     match ev {
         ExoEvent::Transition { media_id, .. } => {
+            record_finished_play();
             if SLEEP_EOT.swap(false, Ordering::AcqRel) {
                 pause();
             }
@@ -860,6 +895,7 @@ async fn handle_event(ev: ExoEvent) {
             maybe_prefetch_autoradio(position_ms, duration_ms);
         }
         ExoEvent::Ended => {
+            record_finished_play();
             // ExoPlayer ran out of items. If the mirror still has tracks ahead,
             // the look-ahead window under-filled (a resolve failed / a refill
             // lagged) — recover by resolving+playing from the next track instead

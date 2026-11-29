@@ -554,3 +554,15 @@ playlist_add_failed = Could not add to the playlist: { $error }
 # --- port/player ---
 sleep_timer_end_of_track = End of track
 sleep_timer_left = Sleeping in { $minutes } min
+listening_week = 7 ימים
+listening_month = 30 ימים
+listening_year = שנה
+listening_all_time = מאז ומעולם
+listening_plays = { $count } השמעות
+listening_hours = { $hours } שעות
+listening_top_artists = האמנים המובילים
+listening_top_albums = האלבומים המובילים
+listening_top_tracks = Top tracks
+listening_stats_empty = No plays recorded yet. Stats start filling from your next listen and stay on this device.
+listening_tab_stats = Stats
+listening_tab_most_played = Most played

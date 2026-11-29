@@ -560,3 +560,15 @@ playlist_add_failed = Could not add to the playlist: { $error }
 # --- port/player ---
 sleep_timer_end_of_track = End of track
 sleep_timer_left = Sleeping in { $minutes } min
+listening_week = 7日間
+listening_month = 30日間
+listening_year = 1年
+listening_all_time = 全期間
+listening_plays = { $count } 回再生
+listening_hours = { $hours } 時間
+listening_top_artists = よく聴くアーティスト
+listening_top_albums = よく聴くアルバム
+listening_top_tracks = Top tracks
+listening_stats_empty = No plays recorded yet. Stats start filling from your next listen and stay on this device.
+listening_tab_stats = Stats
+listening_tab_most_played = Most played

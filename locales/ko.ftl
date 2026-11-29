@@ -554,3 +554,15 @@ playlist_add_failed = Could not add to the playlist: { $error }
 # --- port/player ---
 sleep_timer_end_of_track = End of track
 sleep_timer_left = Sleeping in { $minutes } min
+listening_week = 7일
+listening_month = 30일
+listening_year = 1년
+listening_all_time = 전체
+listening_plays = { $count }회 재생
+listening_hours = { $hours }시간
+listening_top_artists = 많이 들은 아티스트
+listening_top_albums = 많이 들은 앨범
+listening_top_tracks = Top tracks
+listening_stats_empty = No plays recorded yet. Stats start filling from your next listen and stay on this device.
+listening_tab_stats = Stats
+listening_tab_most_played = Most played

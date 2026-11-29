@@ -124,7 +124,14 @@ fn record_play(config: &mut AppConfig, track_id: &str, track: &reader::models::T
     entry.artist = track.artist.clone();
     entry.plays += 1;
     entry.last_played = now;
-
+    // Timestamped log for the listening-stats view. One short line append.
+    config::plays::record(&config::plays::event_now(
+        track_id,
+        &track.title,
+        &track.artist,
+        &track.album,
+        track.duration,
+    ));
 }
 
 pub fn use_player_task(ctrl: PlayerController) {

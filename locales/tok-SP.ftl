@@ -555,3 +555,15 @@ playlist_add_failed = Could not add to the playlist: { $error }
 # --- port/player ---
 sleep_timer_end_of_track = End of track
 sleep_timer_left = Sleeping in { $minutes } min
+listening_week = tenpo suno 7
+listening_month = tenpo suno 30
+listening_year = tenpo sike
+listening_all_time = tenpo ale
+listening_plays = kute { $count }
+listening_hours = tenpo suli { $hours }
+listening_top_artists = jan kalama pi kute mute
+listening_top_albums = kulupu kalama pi kute mute
+listening_top_tracks = Top tracks
+listening_stats_empty = No plays recorded yet. Stats start filling from your next listen and stay on this device.
+listening_tab_stats = Stats
+listening_tab_most_played = Most played

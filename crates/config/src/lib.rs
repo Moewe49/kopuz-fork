@@ -1,4 +1,5 @@
 pub mod atomic;
+pub mod plays;
 
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;

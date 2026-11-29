@@ -4,6 +4,7 @@ pub mod artist;
 pub mod favorites;
 pub mod home;
 pub mod library;
+pub mod listening_stats;
 pub mod local;
 pub mod playlists;
 pub mod radio;

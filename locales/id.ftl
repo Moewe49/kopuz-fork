@@ -553,3 +553,15 @@ playlist_add_failed = Could not add to the playlist: { $error }
 # --- port/player ---
 sleep_timer_end_of_track = End of track
 sleep_timer_left = Sleeping in { $minutes } min
+listening_week = 7 hari
+listening_month = 30 hari
+listening_year = Tahun
+listening_all_time = Sepanjang waktu
+listening_plays = { $count } putaran
+listening_hours = { $hours } jam
+listening_top_artists = Artis teratas
+listening_top_albums = Album teratas
+listening_top_tracks = Top tracks
+listening_stats_empty = No plays recorded yet. Stats start filling from your next listen and stay on this device.
+listening_tab_stats = Stats
+listening_tab_most_played = Most played
