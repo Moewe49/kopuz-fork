@@ -549,3 +549,7 @@ delete_saved_server = Delete Saved Server
 delete_saved_server_confirm = Remove “{ $name }” from your saved servers?
 playlist_tracks_added = Added { $count } track(s) to the playlist
 playlist_add_failed = Could not add to the playlist: { $error }
+
+# --- port/libui ---
+library_read_failed = { $entity } could not be loaded
+retry = Retry

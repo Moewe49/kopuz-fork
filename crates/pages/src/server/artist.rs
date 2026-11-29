@@ -1,5 +1,7 @@
 use crate::server::download_manager::{DownloadQueue, queue_downloads};
+use crate::server::subsonic_sync::retry_library_sync;
 use components::dots_menu::{DotsMenu, MenuAction};
+use components::load_failed::LoadFailed;
 use components::playlist_modal::PlaylistModal;
 use components::selection_bar::SelectionBar;
 use config::{AppConfig, ArtistPhotoSource, ArtistViewOrder, MusicService};
@@ -301,6 +303,15 @@ pub fn JellyfinArtist(
     });
 
     let name = artist_name.read().clone();
+    let (sync_error, syncing) = {
+        let lib = library.read();
+        (lib.sync_error.clone(), lib.sync_in_progress)
+    };
+    let retry = move |_| {
+        spawn(async move {
+            let _ = retry_library_sync(library, config).await;
+        });
+    };
 
     let tracks_for_album = |library: &Library, album_id: &str| -> Vec<PathBuf> {
         library
@@ -313,7 +324,14 @@ pub fn JellyfinArtist(
 
     rsx! {
         div {
-            if name.is_empty() {
+            if name.is_empty() && jellyfin_artists().is_empty() && sync_error.is_some() {
+                LoadFailed {
+                    entity: i18n::t("artists"),
+                    message: sync_error.clone().unwrap_or_default(),
+                    busy: syncing,
+                    on_retry: retry,
+                }
+            } else if name.is_empty() {
                 div { class: "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-8",
                     for (artist, cover_path) in jellyfin_artists() {
                         {
@@ -692,7 +710,14 @@ pub fn JellyfinArtist(
 
                         SortOrderToggle { sort_order }
 
-                        if artist_albums().is_empty() {
+                        if artist_albums().is_empty() && sync_error.is_some() {
+                            LoadFailed {
+                                entity: i18n::t("albums"),
+                                message: sync_error.clone().unwrap_or_default(),
+                                busy: syncing,
+                                on_retry: retry,
+                            }
+                        } else if artist_albums().is_empty() {
                             p { class: "text-slate-500", "{i18n::t(\"no_albums_found\")}" }
                         } else {
                             {
@@ -841,7 +866,14 @@ pub fn JellyfinArtist(
                             }
                         }
                     } else {
-                        if artist_tracks().is_empty() {
+                        if artist_tracks().is_empty() && sync_error.is_some() {
+                            LoadFailed {
+                                entity: i18n::t("tracks"),
+                                message: sync_error.clone().unwrap_or_default(),
+                                busy: syncing,
+                                on_retry: retry,
+                            }
+                        } else if artist_tracks().is_empty() {
                             div {
                                 class: "flex flex-col items-center justify-center h-64 text-slate-500",
                                 i { class: "fa-regular fa-music text-4xl mb-4 opacity-30" }

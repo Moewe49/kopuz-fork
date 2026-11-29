@@ -99,6 +99,13 @@ pub struct Library {
     /// Overrides both local_artist_images and server_artist_images when present.
     #[serde(default)]
     pub custom_artist_images: std::collections::HashMap<String, PathBuf>,
+    /// Reason the last server library sync failed. Runtime-only: never
+    /// persisted, so a stale error cannot survive a restart.
+    #[serde(skip)]
+    pub sync_error: Option<String>,
+    /// True while a server library sync is running (runtime-only).
+    #[serde(skip)]
+    pub sync_in_progress: bool,
 }
 
 fn deserialize_root_paths<'de, D>(deserializer: D) -> Result<Vec<PathBuf>, D::Error>

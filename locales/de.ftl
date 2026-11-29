@@ -552,3 +552,7 @@ delete_saved_server = Gespeicherten Server löschen
 delete_saved_server_confirm = „{ $name }“ aus den gespeicherten Servern entfernen?
 playlist_tracks_added = { $count } Titel zur Playlist hinzugefügt
 playlist_add_failed = Hinzufügen zur Playlist fehlgeschlagen: { $error }
+
+# --- port/libui ---
+library_read_failed = { $entity } konnten nicht geladen werden
+retry = Erneut versuchen
