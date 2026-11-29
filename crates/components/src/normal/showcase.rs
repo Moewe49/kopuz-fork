@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use crate::constants::{COLUMNS_NORMAL, COLUMNS_NORMAL_ALBUM};
+use crate::constants::{shows_quality_column, track_columns, COLUMNS_NORMAL, COLUMNS_NORMAL_ALBUM};
 use crate::header::Header;
 use crate::reorder_buttons::ReorderButtons;
 use crate::showcase::{self, ShowcaseProps};
@@ -71,11 +71,14 @@ pub fn ShowcaseNormal(props: ShowcaseProps) -> Element {
             }
         });
 
-    let columns = if props.is_album {
-        COLUMNS_NORMAL_ALBUM
-    } else {
-        COLUMNS_NORMAL
-    };
+    let columns = track_columns(
+        if props.is_album {
+            COLUMNS_NORMAL_ALBUM
+        } else {
+            COLUMNS_NORMAL
+        },
+        shows_quality_column(config.read().show_quality_column),
+    );
     let column_gap = if cfg!(target_os = "android") {
         "0.5rem"
     } else {

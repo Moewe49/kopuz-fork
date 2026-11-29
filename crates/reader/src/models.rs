@@ -25,6 +25,9 @@ pub struct Track {
     pub khz: u32,
     #[serde(default)]
     pub bitrate: u16,
+    /// Bits per sample for lossless sources; 0 = lossy or unknown.
+    #[serde(default)]
+    pub bit_depth: u8,
     pub track_number: Option<u32>,
     pub disc_number: Option<u32>,
     #[serde(default)]
@@ -315,5 +318,55 @@ impl FavoritesStore {
         } else {
             self.jellyfin_favorites.retain(|i| i != &id);
         }
+    }
+}
+
+/// "44.1 kHz" / "96 kHz": one decimal only when the rate is not a whole kHz.
+/// Returns an empty string for an unknown (0) rate.
+pub fn format_sample_rate(hz: u32) -> String {
+    if hz == 0 {
+        return String::new();
+    }
+    let tenths = (u64::from(hz) + 50) / 100;
+    if tenths % 10 == 0 {
+        format!("{} kHz", tenths / 10)
+    } else {
+        format!("{}.{} kHz", tenths / 10, tenths % 10)
+    }
+}
+
+/// "24-bit", or an empty string when the depth is unknown / lossy.
+pub fn format_bit_depth(bits: u8) -> String {
+    if bits == 0 {
+        String::new()
+    } else {
+        format!("{bits}-bit")
+    }
+}
+
+#[cfg(test)]
+mod quality_format_tests {
+    use super::*;
+
+    #[test]
+    fn sample_rate_formatting() {
+        assert_eq!(format_sample_rate(0), "");
+        assert_eq!(format_sample_rate(44_100), "44.1 kHz");
+        assert_eq!(format_sample_rate(48_000), "48 kHz");
+        assert_eq!(format_sample_rate(96_000), "96 kHz");
+        assert_eq!(format_sample_rate(88_200), "88.2 kHz");
+    }
+
+    #[test]
+    fn bit_depth_formatting() {
+        assert_eq!(format_bit_depth(0), "");
+        assert_eq!(format_bit_depth(24), "24-bit");
+    }
+
+    #[test]
+    fn old_library_json_without_bit_depth_loads() {
+        let json = r#"{"path":"a.flac","album_id":"x","title":"t","artist":"a","album":"b","duration":1,"khz":44100,"track_number":null,"disc_number":null}"#;
+        let t: Track = serde_json::from_str(json).expect("old track json");
+        assert_eq!(t.bit_depth, 0);
     }
 }

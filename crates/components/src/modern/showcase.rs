@@ -3,7 +3,7 @@ use dioxus::prelude::*;
 use hooks::use_player_controller::PlayerController;
 
 use crate::NavigationController;
-use crate::constants::{COLUMNS_MODERN, COLUMNS_MODERN_ALBUM};
+use crate::constants::{shows_quality_column, track_columns, COLUMNS_MODERN, COLUMNS_MODERN_ALBUM};
 use crate::header::Header;
 use crate::showcase::{self, ShowcaseProps};
 use crate::track_row::TrackRow;
@@ -334,7 +334,10 @@ pub fn ShowcaseModern(props: ShowcaseProps) -> Element {
                                     is_new_disc = true;
                                     last_disc_size = display_idx;
                                 }
-                                let columns = if props.is_album { COLUMNS_MODERN_ALBUM } else { COLUMNS_MODERN };
+                                let columns = track_columns(
+                                    if props.is_album { COLUMNS_MODERN_ALBUM } else { COLUMNS_MODERN },
+                                    shows_quality_column(config.read().show_quality_column),
+                                );
                                 rsx! {
                                     div { key: "{track.path.display()}", class: "contents",
                                     div { class: "flex items-center group",

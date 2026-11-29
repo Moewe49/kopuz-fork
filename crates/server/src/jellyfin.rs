@@ -124,6 +124,63 @@ pub struct Item {
     pub container: Option<String>,
     pub bitrate: Option<u32>,
     pub sample_rate: Option<u32>,
+    #[serde(default)]
+    pub media_sources: Option<Vec<MediaSource>>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+#[serde(rename_all = "PascalCase")]
+pub struct MediaSource {
+    pub bitrate: Option<u32>,
+    #[serde(default)]
+    pub media_streams: Option<Vec<MediaStream>>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+#[serde(rename_all = "PascalCase")]
+pub struct MediaStream {
+    #[serde(rename = "Type")]
+    pub stream_type: Option<String>,
+    pub sample_rate: Option<u32>,
+    pub bit_depth: Option<u32>,
+}
+
+impl Item {
+    fn audio_stream(&self) -> Option<&MediaStream> {
+        self.media_sources
+            .as_ref()?
+            .first()?
+            .media_streams
+            .as_ref()?
+            .iter()
+            .find(|s| s.stream_type.as_deref() == Some("Audio"))
+    }
+
+    /// Sample rate in Hz, preferring the audio stream over the item field.
+    pub fn audio_sample_rate(&self) -> u32 {
+        self.audio_stream()
+            .and_then(|s| s.sample_rate)
+            .or(self.sample_rate)
+            .unwrap_or(0)
+    }
+
+    /// Bits per sample; 0 when the server does not report it (lossy).
+    pub fn audio_bit_depth(&self) -> u8 {
+        self.audio_stream()
+            .and_then(|s| s.bit_depth)
+            .and_then(|b| u8::try_from(b).ok())
+            .unwrap_or(0)
+    }
+
+    /// Bitrate in bps, preferring the media source over the item field.
+    pub fn audio_bitrate(&self) -> u32 {
+        self.media_sources
+            .as_ref()
+            .and_then(|m| m.first())
+            .and_then(|m| m.bitrate)
+            .or(self.bitrate)
+            .unwrap_or(0)
+    }
 }
 
 #[derive(Deserialize, Debug, Clone)]

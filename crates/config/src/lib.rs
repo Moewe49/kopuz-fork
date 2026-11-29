@@ -716,6 +716,11 @@ pub struct AppConfig {
     /// Set once the first-run welcome has been shown, so it never reappears.
     #[serde(default)]
     pub onboarded: bool,
+    // port/audio
+    /// Show a "Quality" (bit depth / sample rate) column in track lists.
+    /// Desktop only; never rendered on Android.
+    #[serde(default)]
+    pub show_quality_column: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1026,6 +1031,8 @@ impl Default for AppConfig {
             radio_registries: default_radio_registries(),
             prefer_local_lyrics: false,
             onboarded: false,
+            // port/audio
+            show_quality_column: false,
         }
     }
 }

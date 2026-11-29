@@ -556,3 +556,8 @@ delete_saved_server = Delete Saved Server
 delete_saved_server_confirm = Remove “{ $name }” from your saved servers?
 playlist_tracks_added = Added { $count } track(s) to the playlist
 playlist_add_failed = Could not add to the playlist: { $error }
+
+# --- port/audio ---
+show_quality_column = Show quality column
+library_column_quality = Quality
+bit_depth = Bit depth

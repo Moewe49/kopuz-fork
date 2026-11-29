@@ -136,7 +136,9 @@ pub async fn sync_server_library(
                             }
                         }
 
-                        let bitrate_kbps = item.bitrate.unwrap_or(0) / 1000;
+                        let bitrate_kbps = item.audio_bitrate() / 1000;
+                        let bit_depth = item.audio_bit_depth();
+                        let sample_rate = item.audio_sample_rate();
                         let bitrate_u16 = bitrate_kbps.min(u16::MAX as u32) as u16;
 
                         out_tracks.push(Track {
@@ -153,8 +155,9 @@ pub async fn sync_server_library(
                                 .unwrap_or_default(),
                             album: item.album.unwrap_or_default(),
                             duration: item.run_time_ticks.unwrap_or(0) / 10_000_000,
-                            khz: item.sample_rate.unwrap_or(0),
+                            khz: sample_rate,
                             bitrate: bitrate_u16,
+                            bit_depth,
                             track_number: item.index_number,
                             disc_number: item.parent_index_number,
                             musicbrainz_release_id: None,
@@ -547,6 +550,10 @@ pub async fn fetch_subsonic_library(
                     duration: song.duration.unwrap_or(0),
                     khz: song.sampling_rate.unwrap_or(0),
                     bitrate: bitrate_u16,
+                    bit_depth: song
+                        .bit_depth
+                        .and_then(|b| u8::try_from(b).ok())
+                        .unwrap_or(0),
                     track_number: song.track,
                     disc_number: song.disc_number,
                     musicbrainz_release_id: None,

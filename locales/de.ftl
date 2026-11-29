@@ -552,3 +552,8 @@ delete_saved_server = Gespeicherten Server löschen
 delete_saved_server_confirm = „{ $name }“ aus den gespeicherten Servern entfernen?
 playlist_tracks_added = { $count } Titel zur Playlist hinzugefügt
 playlist_add_failed = Hinzufügen zur Playlist fehlgeschlagen: { $error }
+
+# --- port/audio ---
+show_quality_column = Qualitätsspalte anzeigen
+library_column_quality = Qualität
+bit_depth = Bittiefe

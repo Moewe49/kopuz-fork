@@ -193,7 +193,9 @@ pub fn PlaylistDetail(
                                                 path_str.push_str(&format!(":{}", tag));
                                             }
                                         }
-                                        let bitrate_kbps = item.bitrate.unwrap_or(0) / 1000;
+                                        let bitrate_kbps = item.audio_bitrate() / 1000;
+                                        let bit_depth = item.audio_bit_depth();
+                                        let sample_rate = item.audio_sample_rate();
                                         let bitrate_u16 = bitrate_kbps.min(u16::MAX as u32) as u16;
                                         let artist_str = item
                                             .album_artist
@@ -210,8 +212,9 @@ pub fn PlaylistDetail(
                                             artist: artist_str,
                                             album: item.album.unwrap_or_default(),
                                             duration: duration_secs,
-                                            khz: item.sample_rate.unwrap_or(0),
+                                            khz: sample_rate,
                                             bitrate: bitrate_u16,
+                                            bit_depth,
                                             track_number: item.index_number,
                                             disc_number: item.parent_index_number,
                                             musicbrainz_release_id: None,
@@ -270,6 +273,10 @@ pub fn PlaylistDetail(
                                             khz: item.sampling_rate.unwrap_or(0),
                                             bitrate: item.bit_rate.unwrap_or(0).min(u16::MAX as u32)
                                                 as u16,
+                                            bit_depth: item
+                                                .bit_depth
+                                                .and_then(|b| u8::try_from(b).ok())
+                                                .unwrap_or(0),
                                             track_number: item.track,
                                             disc_number: item.disc_number,
                                             musicbrainz_release_id: None,

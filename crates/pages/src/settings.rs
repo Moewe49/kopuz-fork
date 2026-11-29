@@ -753,6 +753,18 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                 }
                             }
                         }
+                        // port/audio
+                        if !cfg!(target_os = "android") {
+                            SettingItem {
+                                title: i18n::t("show_quality_column").to_string(),
+                                control: rsx! {
+                                    ToggleSetting {
+                                        enabled: config.read().show_quality_column,
+                                        on_change: move |val| config.write().show_quality_column = val,
+                                    }
+                                }
+                            }
+                        }
                         SettingItem {
                             title: i18n::t("autoradio_setting").to_string(),
                             control: rsx! {

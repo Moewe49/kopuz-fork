@@ -135,7 +135,7 @@ pub fn extract_metadata(
         .ok()
         .map(|m| m.len())
         .unwrap_or(0);
-    let _bitdepth = properties.bit_depth().unwrap_or(0);
+    let bit_depth = properties.bit_depth().unwrap_or(0);
     let duration_secs = properties.duration().as_secs().max(1);
     let bitrate_kbps = ((file_size * 8) / duration_secs / 1000).min(u16::MAX as u64) as u16;
 
@@ -148,6 +148,7 @@ pub fn extract_metadata(
         album: album_title.unwrap_or_else(|| "Unknown Album".to_string()),
         khz: sample_rate,
         bitrate: bitrate_kbps,
+        bit_depth,
         duration: properties.duration().as_secs()
             + u64::from(properties.duration().subsec_nanos() > 0),
         track_number: tag.and_then(|t| t.track()),
@@ -416,6 +417,7 @@ fn read_with_symphonia(
 
     let mut tags = Vec::new();
     let mut sample_rate = 0;
+    let mut bit_depth = 0u8;
     let mut duration = 0;
 
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
@@ -440,6 +442,10 @@ fn read_with_symphonia(
         {
             if let Some(audio) = track_info.codec_params.as_ref().and_then(|p| p.audio()) {
                 sample_rate = audio.sample_rate.unwrap_or(0);
+                bit_depth = audio
+                    .bits_per_sample
+                    .and_then(|b| u8::try_from(b).ok())
+                    .unwrap_or(0);
             }
             duration = track_info
                 .time_base
@@ -502,6 +508,7 @@ fn read_with_symphonia(
         album: album_title.unwrap_or_else(|| "Unknown Album".to_string()),
         khz: sample_rate,
         bitrate: bitrate_kbps,
+        bit_depth,
         duration,
         track_number: find_symphonia_tag(
             &tags,
