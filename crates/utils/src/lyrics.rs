@@ -24,6 +24,86 @@ pub enum Lyrics {
     Plain(String),
 }
 
+/// Why a lyrics lookup did not reach a conclusion. A failure is never cached, so the next
+/// open of the track retries. Carries no URL or message: Subsonic request URLs hold the
+/// credential token, and reqwest's Display would print them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LyricsFailure {
+    Network,
+    Timeout,
+    Auth,
+    Http(u16),
+    Parse,
+}
+
+/// Outcome of asking one provider.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ProviderResult {
+    Found(Lyrics),
+    /// The provider answered conclusively that it has nothing.
+    NotFound,
+    Failed(LyricsFailure),
+}
+
+/// What an HTTP status code means for a lyrics lookup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StatusClass {
+    Ok,
+    NotFound,
+    Failed(LyricsFailure),
+}
+
+fn classify_status(status: u16) -> StatusClass {
+    match status {
+        200..=299 => StatusClass::Ok,
+        404 => StatusClass::NotFound,
+        401 | 403 => StatusClass::Failed(LyricsFailure::Auth),
+        other => StatusClass::Failed(LyricsFailure::Http(other)),
+    }
+}
+
+fn classify_send_error(err: &reqwest::Error) -> LyricsFailure {
+    if err.is_timeout() {
+        LyricsFailure::Timeout
+    } else {
+        LyricsFailure::Network
+    }
+}
+
+/// Sends a request and returns the response only for a 2xx answer.
+async fn send_checked(req: reqwest::RequestBuilder) -> Result<reqwest::Response, ProviderResult> {
+    let resp = req.send().await.map_err(|e| {
+        let failure = classify_send_error(&e);
+        // without_url: the request URL can contain credentials
+        tracing::debug!(error = %e.without_url(), "lyrics request failed");
+        ProviderResult::Failed(failure)
+    })?;
+    match classify_status(resp.status().as_u16()) {
+        StatusClass::Ok => Ok(resp),
+        StatusClass::NotFound => Err(ProviderResult::NotFound),
+        StatusClass::Failed(f) => Err(ProviderResult::Failed(f)),
+    }
+}
+
+fn option_to_result(found: Option<Lyrics>) -> ProviderResult {
+    found.map_or(ProviderResult::NotFound, ProviderResult::Found)
+}
+
+/// Everything a lyrics lookup needs. Server fields: Jellyfin token / Subsonic password in
+/// `server_token`, Subsonic username in `server_user_id`.
+#[derive(Debug, Clone, Copy)]
+pub struct LyricsRequest<'a> {
+    pub artist: &'a str,
+    pub title: &'a str,
+    pub album: &'a str,
+    pub duration: u64,
+    pub track_path: &'a str,
+    pub server_url: Option<&'a str>,
+    pub server_token: Option<&'a str>,
+    pub server_user_id: Option<&'a str>,
+    pub prefer_local: bool,
+}
+
 const LYRICS_CACHE_CAPACITY: usize = 256;
 
 static LYRICS_CACHE: OnceLock<Mutex<LyricsCache>> = OnceLock::new();
@@ -119,6 +199,8 @@ struct SubsonicSongLyricsResponse {
     status: String,
     #[serde(default)]
     lyrics_list: Option<SubsonicLyricsList>,
+    #[serde(default)]
+    error: Option<SubsonicError>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -156,6 +238,8 @@ struct SubsonicPlainLyricsResponse {
     status: String,
     #[serde(default)]
     lyrics: Option<SubsonicPlainLyricsData>,
+    #[serde(default)]
+    error: Option<SubsonicError>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -171,57 +255,49 @@ struct SubsonicPlainLyricsData {
 /// 2. Jellyfin or Subsonic server lyrics API (server tracks)
 /// 3. lrclib.net (fallback for all tracks)
 ///
-/// For Jellyfin: `server_token` = access token, `server_user_id` = user_id (unused for lyrics)
-/// For Subsonic: `server_token` = password, `server_user_id` = username
-pub async fn fetch_lyrics(
-    artist: &str,
-    title: &str,
-    album: &str,
-    duration: u64,
-    track_path: &str,
-    server_url: Option<&str>,
-    server_token: Option<&str>,
-    server_user_id: Option<&str>,
-    prefer_local: bool,
-) -> Option<Lyrics> {
+/// `Ok(None)` means every source answered and none has lyrics (cached). `Err` means no lyrics
+/// were found and at least one source could not be reached (not cached, so it is retried).
+pub async fn fetch_lyrics(req: &LyricsRequest<'_>) -> Result<Option<Lyrics>, LyricsFailure> {
+    let LyricsRequest {
+        artist,
+        title,
+        album,
+        duration,
+        track_path,
+        server_url,
+        server_token,
+        server_user_id,
+        prefer_local,
+    } = *req;
     let cache_key = lyrics_cache_key(artist, title, album, duration, track_path);
-    if let Some(cached) = lyrics_cache()
-        .lock()
-        .ok()
-        .and_then(|mut cache| cache.get_cloned(&cache_key))
-    {
-        return cached;
+    if let Some(cached) = cache_get(&cache_key) {
+        return Ok(cached);
     }
 
     let _inflight_guard = if try_begin_lyrics_fetch(&cache_key) {
-        Some(LyricsInflightGuard {
+        LyricsInflightGuard {
             key: cache_key.clone(),
-        })
+        }
     } else {
+        // Another task is fetching the same track: wait for its answer. If it ends without
+        // caching (a failure), fall through and try ourselves.
         for _ in 0..100 {
             crate::sleep(Duration::from_millis(50)).await;
-            if let Some(cached) = lyrics_cache()
-                .lock()
-                .ok()
-                .and_then(|mut cache| cache.get_cloned(&cache_key))
-            {
-                return cached;
+            if let Some(cached) = cache_get(&cache_key) {
+                return Ok(cached);
+            }
+            if !is_lyrics_fetch_inflight(&cache_key) {
+                break;
             }
         }
-
-        if try_begin_lyrics_fetch(&cache_key) {
-            Some(LyricsInflightGuard {
-                key: cache_key.clone(),
-            })
-        } else {
-            if let Some(cached) = lyrics_cache()
-                .lock()
-                .ok()
-                .and_then(|mut cache| cache.get_cloned(&cache_key))
-            {
-                return cached;
-            }
-            return None;
+        if let Some(cached) = cache_get(&cache_key) {
+            return Ok(cached);
+        }
+        if !try_begin_lyrics_fetch(&cache_key) {
+            return Err(LyricsFailure::Timeout);
+        }
+        LyricsInflightGuard {
+            key: cache_key.clone(),
         }
     };
 
@@ -231,30 +307,24 @@ pub async fn fetch_lyrics(
 
     // 1. Local .lrc file (only for local tracks)
     if !is_server && let Some(lyrics) = fetch_local_lrc(track_path).await {
-        if let Ok(mut cache) = lyrics_cache().lock() {
-            cache.put(cache_key, Some(lyrics.clone()));
-        }
-        return Some(lyrics);
+        cache_put(cache_key, Some(lyrics.clone()));
+        return Ok(Some(lyrics));
     }
 
     if prefer_local && !is_server {
-        if let Ok(mut cache) = lyrics_cache().lock() {
-            cache.put(cache_key, None);
-        }
-        return None;
+        cache_put(cache_key, None);
+        return Ok(None);
     }
 
     // 2. Server lyrics
+    let mut first_failure: Option<LyricsFailure> = None;
     if let Some(server_url) = server_url {
-        if track_path.starts_with("jellyfin:") {
-            if let (Some(item_id), Some(token)) =
-                (extract_server_id(track_path, "jellyfin:"), server_token)
-                && let Some(lyrics) = fetch_jellyfin_lyrics(&item_id, server_url, token).await
-            {
-                if let Ok(mut cache) = lyrics_cache().lock() {
-                    cache.put(cache_key, Some(lyrics.clone()));
+        let server_result = if track_path.starts_with("jellyfin:") {
+            match (extract_server_id(track_path, "jellyfin:"), server_token) {
+                (Some(item_id), Some(token)) => {
+                    Some(fetch_jellyfin_lyrics(&item_id, server_url, token).await)
                 }
-                return Some(lyrics);
+                _ => None,
             }
         } else if track_path.starts_with("subsonic:") || track_path.starts_with("custom:") {
             let prefix = if track_path.starts_with("subsonic:") {
@@ -262,27 +332,76 @@ pub async fn fetch_lyrics(
             } else {
                 "custom:"
             };
-            if let (Some(song_id), Some(username), Some(password)) = (
+            match (
                 extract_server_id(track_path, prefix),
                 server_user_id,
                 server_token,
-            ) && let Some(lyrics) =
-                fetch_subsonic_lyrics(&song_id, server_url, username, password, artist, title).await
-            {
-                if let Ok(mut cache) = lyrics_cache().lock() {
-                    cache.put(cache_key, Some(lyrics.clone()));
-                }
-                return Some(lyrics);
+            ) {
+                (Some(song_id), Some(username), Some(password)) => Some(
+                    fetch_subsonic_lyrics(&song_id, server_url, username, password, artist, title)
+                        .await,
+                ),
+                _ => None,
             }
+        } else {
+            None
+        };
+        match server_result {
+            Some(ProviderResult::Found(lyrics)) => {
+                cache_put(cache_key, Some(lyrics.clone()));
+                return Ok(Some(lyrics));
+            }
+            Some(ProviderResult::Failed(f)) => first_failure = Some(f),
+            Some(ProviderResult::NotFound) | None => {}
         }
     }
 
     // 3. lrclib fallback
-    let fetched = fetch_from_lrclib(artist, title, album, duration).await;
-    if let Ok(mut cache) = lyrics_cache().lock() {
-        cache.put(cache_key, fetched.clone());
+    let lrclib = fetch_from_lrclib(artist, title, album, duration).await;
+    settle_lookup(cache_key, combine_with_lrclib(first_failure, lrclib))
+}
+
+/// A miss is only conclusive when no earlier provider failed.
+fn combine_with_lrclib(
+    first_failure: Option<LyricsFailure>,
+    lrclib: ProviderResult,
+) -> Result<Option<Lyrics>, LyricsFailure> {
+    match lrclib {
+        ProviderResult::Found(lyrics) => Ok(Some(lyrics)),
+        ProviderResult::NotFound => first_failure.map_or(Ok(None), Err),
+        ProviderResult::Failed(f) => Err(first_failure.unwrap_or(f)),
     }
-    fetched
+}
+
+/// Caches conclusive outcomes only; a failure must be retried on the next open.
+fn settle_lookup(
+    key: String,
+    result: Result<Option<Lyrics>, LyricsFailure>,
+) -> Result<Option<Lyrics>, LyricsFailure> {
+    if let Ok(found) = &result {
+        cache_put(key, found.clone());
+    }
+    result
+}
+
+fn cache_get(key: &str) -> Option<Option<Lyrics>> {
+    lyrics_cache()
+        .lock()
+        .ok()
+        .and_then(|mut cache| cache.get_cloned(key))
+}
+
+fn cache_put(key: String, value: Option<Lyrics>) {
+    if let Ok(mut cache) = lyrics_cache().lock() {
+        cache.put(key, value);
+    }
+}
+
+fn is_lyrics_fetch_inflight(key: &str) -> bool {
+    lyrics_inflight()
+        .lock()
+        .map(|inflight| inflight.contains(key))
+        .unwrap_or(false)
 }
 
 pub fn cached_lyrics(
@@ -441,25 +560,25 @@ fn http_client() -> reqwest::Client {
         .clone()
 }
 
-async fn fetch_jellyfin_lyrics(item_id: &str, server_url: &str, token: &str) -> Option<Lyrics> {
+async fn fetch_jellyfin_lyrics(item_id: &str, server_url: &str, token: &str) -> ProviderResult {
     let url = format!(
         "{}/Items/{}/Lyrics",
         server_url.trim_end_matches('/'),
         item_id
     );
     let client = http_client();
-    let resp = client
-        .get(&url)
-        .header("X-Emby-Token", token)
-        .send()
-        .await
-        .ok()?;
+    let resp = match send_checked(client.get(&url).header("X-Emby-Token", token)).await {
+        Ok(resp) => resp,
+        Err(result) => return result,
+    };
 
-    if !resp.status().is_success() {
-        return None;
-    }
+    let Ok(data) = resp.json::<JellyfinLyricsResponse>().await else {
+        return ProviderResult::Failed(LyricsFailure::Parse);
+    };
+    option_to_result(jellyfin_to_lyrics(data))
+}
 
-    let data: JellyfinLyricsResponse = resp.json().await.ok()?;
+fn jellyfin_to_lyrics(data: JellyfinLyricsResponse) -> Option<Lyrics> {
     if data.lyrics.is_empty() {
         return None;
     }
@@ -508,7 +627,7 @@ async fn fetch_subsonic_lyrics(
     password: &str,
     artist: &str,
     title: &str,
-) -> Option<Lyrics> {
+) -> ProviderResult {
     let base_url = server_url.trim_end_matches('/');
     let client = http_client();
 
@@ -517,14 +636,37 @@ async fn fetch_subsonic_lyrics(
     let token = format!("{:x}", md5::compute(format!("{}{}", password, salt)));
 
     // Try getLyricsBySongId first (OpenSubsonic extension, synced lyrics)
-    if let Some(lyrics) =
-        subsonic_get_by_id(&client, base_url, username, &token, salt, song_id).await
-    {
-        return Some(lyrics);
+    let by_id = subsonic_get_by_id(&client, base_url, username, &token, salt, song_id).await;
+    if let ProviderResult::Found(_) = by_id {
+        return by_id;
     }
 
     // Fall back to getLyrics (title+artist, plain text or LRC)
-    subsonic_get_by_title(&client, base_url, username, &token, salt, artist, title).await
+    let by_title =
+        subsonic_get_by_title(&client, base_url, username, &token, salt, artist, title).await;
+    match (&by_title, &by_id) {
+        // Servers without the OpenSubsonic extension answer by_id with an odd error, so only a
+        // connectivity or credential problem there makes the overall answer inconclusive.
+        (
+            ProviderResult::NotFound,
+            ProviderResult::Failed(
+                f @ (LyricsFailure::Network | LyricsFailure::Timeout | LyricsFailure::Auth),
+            ),
+        ) => ProviderResult::Failed(*f),
+        _ => by_title,
+    }
+}
+
+/// Subsonic reports errors inside an HTTP 200 body. Codes 40-44 are credential problems;
+/// any other error (including "not found" and "unknown method") means no lyrics.
+fn subsonic_status_result(status: &str, error: Option<&SubsonicError>) -> Option<ProviderResult> {
+    if status.eq_ignore_ascii_case("ok") {
+        return None;
+    }
+    Some(match error.map(|e| e.code) {
+        Some(40..=44) => ProviderResult::Failed(LyricsFailure::Auth),
+        _ => ProviderResult::NotFound,
+    })
 }
 
 async fn subsonic_get_by_id(
@@ -534,7 +676,7 @@ async fn subsonic_get_by_id(
     token: &str,
     salt: &str,
     song_id: &str,
-) -> Option<Lyrics> {
+) -> ProviderResult {
     let url = format!("{}/rest/getLyricsBySongId.view", base_url);
     let params = [
         ("u", username),
@@ -546,22 +688,27 @@ async fn subsonic_get_by_id(
         ("id", song_id),
     ];
 
-    let resp = client.get(&url).query(&params).send().await.ok()?;
-    if !resp.status().is_success() {
-        return None;
+    let resp = match send_checked(client.get(&url).query(&params)).await {
+        Ok(resp) => resp,
+        Err(result) => return result,
+    };
+
+    let Ok(data) = resp.json::<SubsonicSongLyricsEnvelope>().await else {
+        return ProviderResult::Failed(LyricsFailure::Parse);
+    };
+    if let Some(result) =
+        subsonic_status_result(&data.response.status, data.response.error.as_ref())
+    {
+        return result;
     }
 
-    let data: SubsonicSongLyricsEnvelope = resp.json().await.ok()?;
-    if !data.response.status.eq_ignore_ascii_case("ok") {
-        return None;
-    }
-
-    let structured = data
+    let Some(structured) = data
         .response
-        .lyrics_list?
-        .structured_lyrics
-        .into_iter()
-        .next()?;
+        .lyrics_list
+        .and_then(|list| list.structured_lyrics.into_iter().next())
+    else {
+        return ProviderResult::NotFound;
+    };
 
     if structured.synced {
         let mut lines: Vec<LyricLine> = structured
@@ -581,7 +728,7 @@ async fn subsonic_get_by_id(
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
         if !lines.is_empty() {
-            return Some(Lyrics::Synced(lines));
+            return ProviderResult::Found(Lyrics::Synced(lines));
         }
     }
 
@@ -592,9 +739,9 @@ async fn subsonic_get_by_id(
         .collect::<Vec<_>>()
         .join("\n");
     if !text.trim().is_empty() {
-        Some(Lyrics::Plain(text))
+        ProviderResult::Found(Lyrics::Plain(text))
     } else {
-        None
+        ProviderResult::NotFound
     }
 }
 
@@ -606,7 +753,7 @@ async fn subsonic_get_by_title(
     salt: &str,
     artist: &str,
     title: &str,
-) -> Option<Lyrics> {
+) -> ProviderResult {
     let url = format!("{}/rest/getLyrics.view", base_url);
     let params = [
         ("u", username),
@@ -619,27 +766,31 @@ async fn subsonic_get_by_title(
         ("title", title),
     ];
 
-    let resp = client.get(&url).query(&params).send().await.ok()?;
-    if !resp.status().is_success() {
-        return None;
+    let resp = match send_checked(client.get(&url).query(&params)).await {
+        Ok(resp) => resp,
+        Err(result) => return result,
+    };
+
+    let Ok(data) = resp.json::<SubsonicPlainLyricsEnvelope>().await else {
+        return ProviderResult::Failed(LyricsFailure::Parse);
+    };
+    if let Some(result) =
+        subsonic_status_result(&data.response.status, data.response.error.as_ref())
+    {
+        return result;
     }
 
-    let data: SubsonicPlainLyricsEnvelope = resp.json().await.ok()?;
-    if !data.response.status.eq_ignore_ascii_case("ok") {
-        return None;
-    }
-
-    let value = data.response.lyrics?.value;
+    let value = data.response.lyrics.map(|l| l.value).unwrap_or_default();
     if value.trim().is_empty() {
-        return None;
+        return ProviderResult::NotFound;
     }
 
     // getLyrics may return LRC-formatted text
     let parsed = parse_lrc(&value);
     if !parsed.is_empty() {
-        Some(Lyrics::Synced(parsed))
+        ProviderResult::Found(Lyrics::Synced(parsed))
     } else {
-        Some(Lyrics::Plain(value))
+        ProviderResult::Found(Lyrics::Plain(value))
     }
 }
 
@@ -648,7 +799,7 @@ async fn fetch_from_lrclib(
     title: &str,
     album: &str,
     duration: u64,
-) -> Option<Lyrics> {
+) -> ProviderResult {
     let mut url = format!(
         "https://lrclib.net/api/get?artist_name={}&track_name={}",
         percent_encoding::utf8_percent_encode(artist, NON_ALPHANUMERIC),
@@ -666,43 +817,53 @@ async fn fetch_from_lrclib(
     }
 
     let client = http_client();
-    let res = client
-        .get(&url)
-        .header("User-Agent", concat!("Kopuz/", env!("CARGO_PKG_VERSION")))
-        .send()
-        .await
-        .ok()?;
+    let user_agent = concat!("Kopuz/", env!("CARGO_PKG_VERSION"));
 
-    if res.status().is_success()
-        && let Ok(data) = res.json::<LrcLibResponse>().await
-        && let Some(lyrics) = extract_from_lrclib_response(&data)
-    {
-        return Some(lyrics);
-    }
+    // The exact lookup answers 404 on a miss; any other failure is remembered but the
+    // fuzzy search below may still succeed.
+    let get_failure = match send_checked(client.get(&url).header("User-Agent", user_agent)).await {
+        Ok(res) => match res.json::<LrcLibResponse>().await {
+            Ok(data) => {
+                if let Some(lyrics) = extract_from_lrclib_response(&data) {
+                    return ProviderResult::Found(lyrics);
+                }
+                None
+            }
+            Err(_) => Some(LyricsFailure::Parse),
+        },
+        Err(ProviderResult::Failed(f)) => Some(f),
+        Err(_) => None,
+    };
 
     let search_url = format!(
         "https://lrclib.net/api/search?track_name={}&artist_name={}",
         percent_encoding::utf8_percent_encode(title, NON_ALPHANUMERIC),
         percent_encoding::utf8_percent_encode(artist, NON_ALPHANUMERIC)
     );
-    let search_res = client
-        .get(&search_url)
-        .header("User-Agent", concat!("Kopuz/", env!("CARGO_PKG_VERSION")))
-        .send()
+    let search_res = match send_checked(client.get(&search_url).header("User-Agent", user_agent))
         .await
-        .ok()?;
-
-    if search_res.status().is_success()
-        && let Ok(results) = search_res.json::<Vec<LrcLibResponse>>().await
     {
-        for data in results {
-            if let Some(lyrics) = extract_from_lrclib_response(&data) {
-                return Some(lyrics);
-            }
-        }
-    }
+        Ok(res) => res,
+        Err(ProviderResult::Failed(f)) => return ProviderResult::Failed(get_failure.unwrap_or(f)),
+        Err(_) => return lrclib_miss(get_failure),
+    };
 
-    None
+    match search_res.json::<Vec<LrcLibResponse>>().await {
+        Ok(results) => {
+            for data in results {
+                if let Some(lyrics) = extract_from_lrclib_response(&data) {
+                    return ProviderResult::Found(lyrics);
+                }
+            }
+            lrclib_miss(get_failure)
+        }
+        Err(_) => ProviderResult::Failed(get_failure.unwrap_or(LyricsFailure::Parse)),
+    }
+}
+
+/// A search that found nothing is only conclusive if the exact lookup was not itself a failure.
+fn lrclib_miss(get_failure: Option<LyricsFailure>) -> ProviderResult {
+    get_failure.map_or(ProviderResult::NotFound, ProviderResult::Failed)
 }
 
 fn extract_from_lrclib_response(data: &LrcLibResponse) -> Option<Lyrics> {
@@ -844,5 +1005,86 @@ fn parse_lrc_time(time_str: &str) -> Option<f64> {
         Some(total)
     } else {
         None
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct SubsonicError {
+    #[serde(default)]
+    code: i64,
+}
+
+#[cfg(test)]
+mod failure_tests {
+    use super::*;
+
+    #[test]
+    fn status_codes_map_to_outcomes() {
+        let table = [
+            (200, StatusClass::Ok),
+            (204, StatusClass::Ok),
+            (404, StatusClass::NotFound),
+            (401, StatusClass::Failed(LyricsFailure::Auth)),
+            (403, StatusClass::Failed(LyricsFailure::Auth)),
+            (500, StatusClass::Failed(LyricsFailure::Http(500))),
+            (503, StatusClass::Failed(LyricsFailure::Http(503))),
+            (429, StatusClass::Failed(LyricsFailure::Http(429))),
+        ];
+        for (status, expected) in table {
+            assert_eq!(classify_status(status), expected, "status {status}");
+        }
+    }
+
+    #[test]
+    fn subsonic_errors_split_auth_from_not_found() {
+        assert_eq!(subsonic_status_result("ok", None), None);
+        assert_eq!(
+            subsonic_status_result("failed", Some(&SubsonicError { code: 40 })),
+            Some(ProviderResult::Failed(LyricsFailure::Auth))
+        );
+        assert_eq!(
+            subsonic_status_result("failed", Some(&SubsonicError { code: 70 })),
+            Some(ProviderResult::NotFound)
+        );
+        assert_eq!(
+            subsonic_status_result("failed", None),
+            Some(ProviderResult::NotFound)
+        );
+    }
+
+    #[test]
+    fn lrclib_miss_is_inconclusive_after_a_failed_lookup() {
+        assert_eq!(lrclib_miss(None), ProviderResult::NotFound);
+        assert_eq!(
+            lrclib_miss(Some(LyricsFailure::Timeout)),
+            ProviderResult::Failed(LyricsFailure::Timeout)
+        );
+    }
+
+    #[test]
+    fn failed_lookup_is_not_cached() {
+        let key = "test-failed-not-cached".to_string();
+        let result = settle_lookup(key.clone(), Err(LyricsFailure::Network));
+        assert_eq!(result, Err(LyricsFailure::Network));
+        assert_eq!(cache_get(&key), None);
+    }
+
+    #[test]
+    fn conclusive_answers_are_cached() {
+        let key = "test-conclusive-cached".to_string();
+        assert_eq!(settle_lookup(key.clone(), Ok(None)), Ok(None));
+        assert_eq!(cache_get(&key), Some(None));
+    }
+
+    #[test]
+    fn miss_with_earlier_failure_is_an_error() {
+        assert_eq!(
+            combine_with_lrclib(Some(LyricsFailure::Auth), ProviderResult::NotFound),
+            Err(LyricsFailure::Auth)
+        );
+        assert_eq!(
+            combine_with_lrclib(None, ProviderResult::NotFound),
+            Ok(None)
+        );
     }
 }

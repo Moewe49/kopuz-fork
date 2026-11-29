@@ -474,35 +474,12 @@ pub fn use_player_task(ctrl: PlayerController) {
                     let next_track_key = next_track.path.to_string_lossy().to_string();
                     if last_lyrics_prefetch_track.as_ref() != Some(&next_track_key) {
                         last_lyrics_prefetch_track = Some(next_track_key);
-                        let (server_url, server_token, server_user_id, prefer_local) = {
-                            let conf = config.read();
-                            let prefer_local = conf.prefer_local_lyrics;
-                            if let Some(server) = &conf.server {
-                                (
-                                    Some(server.url.clone()),
-                                    server.access_token.clone(),
-                                    server.user_id.clone(),
-                                    prefer_local,
-                                )
-                            } else {
-                                (None, None, None, prefer_local)
-                            }
-                        };
+                        let settings = crate::lyrics::LyricsSettings::from_config(&config.read());
+                        let lyrics_track = crate::lyrics::LyricsTrack::from_track(&next_track);
 
+                        // A failed prefetch is not cached, so the lyrics view retries.
                         spawn(async move {
-                            let next_track_path = next_track.path.to_string_lossy().into_owned();
-                            let _ = utils::lyrics::fetch_lyrics(
-                                &next_track.artist,
-                                &next_track.title,
-                                &next_track.album,
-                                next_track.duration,
-                                &next_track_path,
-                                server_url.as_deref(),
-                                server_token.as_deref(),
-                                server_user_id.as_deref(),
-                                prefer_local,
-                            )
-                            .await;
+                            let _ = crate::lyrics::load(&lyrics_track, &settings).await;
                         });
                     }
                 }
@@ -769,8 +746,7 @@ pub fn use_player_task(ctrl: PlayerController) {
                             let seeked = duration != u64::MAX
                                 && last_presence_send.peek().is_some_and(|t| {
                                     let since = t.elapsed().as_secs();
-                                    let predicted =
-                                        last_sent_progress.peek().saturating_add(since);
+                                    let predicted = last_sent_progress.peek().saturating_add(since);
                                     since >= SEEK_RESEND_COOLDOWN
                                         && pos.as_secs().abs_diff(predicted) > SEEK_JUMP_SECS
                                 });

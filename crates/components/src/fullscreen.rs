@@ -451,20 +451,7 @@ pub fn Fullscreen(
             return;
         }
         last_key.set(new_key);
-        let (server_url, server_token, server_user_id, prefer_local) = {
-            let conf = config.peek();
-            let prefer_local = conf.prefer_local_lyrics;
-            if let Some(server) = &conf.server {
-                (
-                    Some(server.url.clone()),
-                    server.access_token.clone(),
-                    server.user_id.clone(),
-                    prefer_local,
-                )
-            } else {
-                (None, None, None, prefer_local)
-            }
-        };
+        let settings = hooks::lyrics::LyricsSettings::from_config(&config.peek());
 
         let fetch_id = fetch_gen.peek().wrapping_add(1);
         fetch_gen.set(fetch_id);
@@ -474,40 +461,25 @@ pub fn Fullscreen(
             return;
         }
 
-        if let Some(cached) =
-            utils::lyrics::cached_lyrics(&artist, &title, &album, duration, &track_path)
-        {
-            let display = cached.or_else(|| {
-                Some(utils::lyrics::Lyrics::Plain(
-                    i18n::t("lyrics_not_found").to_string(),
-                ))
-            });
-            lyrics.set(Some(display));
+        let track = hooks::lyrics::LyricsTrack {
+            artist,
+            title,
+            album,
+            duration,
+            path: track_path,
+        };
+
+        if let Some(cached) = hooks::lyrics::cached(&track) {
+            lyrics.set(Some(hooks::lyrics::display_cached(cached)));
             return;
         }
 
         lyrics.set(None);
 
         spawn(async move {
-            let result = utils::lyrics::fetch_lyrics(
-                &artist,
-                &title,
-                &album,
-                duration,
-                &track_path,
-                server_url.as_deref(),
-                server_token.as_deref(),
-                server_user_id.as_deref(),
-                prefer_local,
-            )
-            .await;
+            let result = hooks::lyrics::load(&track, &settings).await;
             if *fetch_gen.peek() == fetch_id {
-                let display = result.or_else(|| {
-                    Some(utils::lyrics::Lyrics::Plain(
-                        i18n::t("lyrics_not_found").to_string(),
-                    ))
-                });
-                lyrics.set(Some(display));
+                lyrics.set(Some(hooks::lyrics::display(result)));
             }
         });
     });

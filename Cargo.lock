@@ -3235,6 +3235,7 @@ dependencies = [
  "config",
  "dioxus",
  "discord-presence",
+ "i18n",
  "player",
  "radio",
  "rand 0.10.1",

@@ -549,3 +549,10 @@ delete_saved_server = Delete Saved Server
 delete_saved_server_confirm = Remove “{ $name }” from your saved servers?
 playlist_tracks_added = Added { $count } track(s) to the playlist
 playlist_add_failed = Could not add to the playlist: { $error }
+# --- port/lyrics ---
+lyrics_failed = Couldn't load lyrics: { $reason }
+lyrics_failed_offline = no connection to the lyrics source
+lyrics_failed_timeout = the lyrics source took too long to answer
+lyrics_failed_auth = the music server refused the request (sign in again?)
+lyrics_failed_http = the lyrics source answered with an error ({ $status })
+lyrics_failed_parse = the lyrics source sent data that could not be read

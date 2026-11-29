@@ -552,3 +552,10 @@ delete_saved_server = Gespeicherten Server löschen
 delete_saved_server_confirm = „{ $name }“ aus den gespeicherten Servern entfernen?
 playlist_tracks_added = { $count } Titel zur Playlist hinzugefügt
 playlist_add_failed = Hinzufügen zur Playlist fehlgeschlagen: { $error }
+# --- port/lyrics ---
+lyrics_failed = Songtext konnte nicht geladen werden: { $reason }
+lyrics_failed_offline = keine Verbindung zur Songtext-Quelle
+lyrics_failed_timeout = die Songtext-Quelle hat zu lange nicht geantwortet
+lyrics_failed_auth = der Musikserver hat die Anfrage abgelehnt (erneut anmelden?)
+lyrics_failed_http = die Songtext-Quelle meldete einen Fehler ({ $status })
+lyrics_failed_parse = die Songtext-Quelle hat unlesbare Daten geliefert
