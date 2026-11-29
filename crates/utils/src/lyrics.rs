@@ -1344,8 +1344,10 @@ mod enhanced_lrc_tests {
 
     #[test]
     fn plain_lrc_is_unchanged() {
-        let lines = parse_lrc("[00:01.00]Hello <b> world
-[00:03.00]Next");
+        let lines = parse_lrc(
+            "[00:01.00]Hello <b> world
+[00:03.00]Next",
+        );
         assert_eq!(lines[0].text, "Hello <b> world");
         assert!(lines[0].chunks.is_empty());
         assert_eq!(lines.len(), 2);

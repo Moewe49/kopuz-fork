@@ -359,11 +359,20 @@ mod tests {
             lyrics_readings(&synced),
             vec![Some("Privet".to_string()), None]
         );
-        let plain = Lyrics::Plain("Привет
+        let plain = Lyrics::Plain(
+            "Привет
 
-hello".into());
+hello"
+                .into(),
+        );
         assert_eq!(lyrics_readings(&plain).len(), 3);
-        assert!(lyrics_readings(&Lyrics::Plain("hello
-world".into())).is_empty());
+        assert!(
+            lyrics_readings(&Lyrics::Plain(
+                "hello
+world"
+                    .into()
+            ))
+            .is_empty()
+        );
     }
 }
