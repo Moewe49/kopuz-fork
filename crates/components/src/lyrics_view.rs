@@ -27,6 +27,15 @@ pub fn LyricsView(
 ) -> Element {
     let mut ctrl = use_context::<PlayerController>();
 
+    // Key of the playing track for per-track offsets (stable across stream URL changes).
+    let track_key = use_memo(move || {
+        ctrl.current_track_snapshot
+            .read()
+            .as_ref()
+            .map(|t| config::lyrics_track_key(&t.path.to_string_lossy()))
+            .unwrap_or_default()
+    });
+
     // Clear functions when the component is dropped
     use_drop(move || {
         let _cleanup = eval(&format!(
@@ -86,7 +95,10 @@ pub fn LyricsView(
                 let times = lines.iter().map(|l| l.start_time).collect::<Vec<_>>();
 
                 loop {
-                    let current_time = ctrl.displayed_progress_secs_f64();
+                    // peek: an offset change applies on the next tick without restarting the loop
+                    let offset_secs =
+                        config.peek().lyrics_offset_for(&track_key.peek()) as f64 / 1000.0;
+                    let current_time = ctrl.displayed_progress_secs_f64() - offset_secs;
                     // Binary search to find the active line.
                     // `partition_point(|t| t <= current_time)` returns the index of the first
                     // timestamp greater than `current_time`.
@@ -121,45 +133,133 @@ pub fn LyricsView(
     });
 
     rsx! {
-        div {
-            id: "{layout}-lyrics-content",
-            class: match layout {
-                LayoutMode::Fullscreen => "flex-1 overflow-y-auto px-4 py-2 space-y-1",
-                LayoutMode::Rightbar => "flex-1 overflow-y-auto px-2 py-2 space-y-1",
-            },
-
+        div { class: "relative flex-1 min-h-0 flex flex-col",
             div {
+                id: "{layout}-lyrics-content",
                 class: match layout {
-                    LayoutMode::Fullscreen => "text-white/70 text-center py-4 px-8 leading-relaxed font-medium text-lg w-full max-w-2xl mx-auto flex flex-col gap-4",
-                    LayoutMode::Rightbar =>
-                    "text-white/70 text-center py-4 px-4 leading-relaxed font-medium text-sm flex flex-col gap-4"
+                    LayoutMode::Fullscreen => "flex-1 overflow-y-auto px-4 py-2 pb-14 space-y-1",
+                    LayoutMode::Rightbar => "flex-1 overflow-y-auto px-2 py-2 pb-14 space-y-1",
                 },
-                match &*lyrics.read() {
-                    Some(Some(utils::lyrics::Lyrics::Synced(lines))) => {
-                        rsx! {
-                            for (i, line) in lines.iter().enumerate() {
-                                div {
-                                    key: "{i}",
-                                    id: "{layout}-lyrics-{i}",
-                                    class: "text-white/40 transition-all duration-300 hover:text-white/60 cursor-pointer whitespace-pre-wrap",
-                                    onclick: {
-                                        let st = line.start_time;
-                                        move |_| {
-                                            ctrl.player.write().seek(std::time::Duration::from_secs_f64(st));
-                                            current_song_progress.set(st as u64);
-                                        }
-                                    },
-                                    "{line.text}"
+
+                div {
+                    class: match layout {
+                        LayoutMode::Fullscreen => "text-white/70 text-center py-4 px-8 leading-relaxed font-medium text-lg w-full max-w-2xl mx-auto flex flex-col gap-4",
+                        LayoutMode::Rightbar =>
+                        "text-white/70 text-center py-4 px-4 leading-relaxed font-medium text-sm flex flex-col gap-4"
+                    },
+                    match &*lyrics.read() {
+                        Some(Some(utils::lyrics::Lyrics::Synced(lines))) => {
+                            rsx! {
+                                for (i, line) in lines.iter().enumerate() {
+                                    div {
+                                        key: "{i}",
+                                        id: "{layout}-lyrics-{i}",
+                                        class: "text-white/40 transition-all duration-300 hover:text-white/60 cursor-pointer whitespace-pre-wrap",
+                                        onclick: {
+                                            let st = line.start_time;
+                                            move |_| {
+                                                // seek to where the offset makes this line the active one
+                                                let offset_secs = config.peek().lyrics_offset_for(&track_key.peek()) as f64 / 1000.0;
+                                                let target = (st + offset_secs).max(0.0);
+                                                ctrl.player.write().seek(std::time::Duration::from_secs_f64(target));
+                                                current_song_progress.set(target as u64);
+                                            }
+                                        },
+                                        "{line.text}"
+                                    }
                                 }
                             }
                         }
+                        Some(Some(utils::lyrics::Lyrics::Plain(text))) => rsx! {
+                            div { class: "whitespace-pre-wrap", "{text}" }
+                        },
+                        Some(None) => rsx! { "" },
+                        None => rsx! { "{i18n::t(\"loading_lyrics\")}" },
                     }
-                    Some(Some(utils::lyrics::Lyrics::Plain(text))) => rsx! {
-                        div { class: "whitespace-pre-wrap", "{text}" }
-                    },
-                    Some(None) => rsx! { "" },
-                    None => rsx! { "{i18n::t(\"loading_lyrics\")}" },
                 }
+            }
+            if matches!(&*lyrics.read(), Some(Some(utils::lyrics::Lyrics::Synced(_)))) {
+                LyricsOffsetPill { config, track_key: track_key(), layout }
+            }
+        }
+    }
+}
+
+/// Per-track nudge for lyric timing: `-` shows lyrics earlier, `+` later, and tapping the value
+/// resets this track's part of the offset. Touch-sized so it works on a phone.
+#[component]
+fn LyricsOffsetPill(config: Signal<AppConfig>, track_key: String, layout: LayoutMode) -> Element {
+    const STEP_MS: i32 = 100;
+
+    let total = config.read().lyrics_offset_for(&track_key);
+    let own = config
+        .read()
+        .lyrics_track_offsets
+        .get(&track_key)
+        .copied()
+        .unwrap_or(0);
+    let label = if total.abs() >= 1000 {
+        format!("{:+.1} s", total as f64 / 1000.0)
+    } else {
+        format!("{total:+} ms")
+    };
+    let size = match layout {
+        LayoutMode::Fullscreen => "w-10 h-10 text-lg",
+        LayoutMode::Rightbar => "w-8 h-8 text-sm",
+    };
+    let nudge = {
+        let track_key = track_key.clone();
+        move |delta: i32| {
+            let current = config
+                .peek()
+                .lyrics_track_offsets
+                .get(&track_key)
+                .copied()
+                .unwrap_or(0);
+            config
+                .write()
+                .set_track_lyrics_offset(&track_key, current + delta);
+        }
+    };
+    let reset = {
+        let track_key = track_key.clone();
+        move |_| config.write().set_track_lyrics_offset(&track_key, 0)
+    };
+    let earlier = i18n::t("lyrics_offset_earlier");
+    let later = i18n::t("lyrics_offset_later");
+    let reset_title = i18n::t("lyrics_offset_reset");
+
+    rsx! {
+        div {
+            class: "absolute bottom-2 right-2 flex items-center gap-1 rounded-full bg-black/60 backdrop-blur px-1 text-white/80 z-10",
+            style: "margin-bottom: env(safe-area-inset-bottom);",
+            button {
+                class: "{size} rounded-full hover:bg-white/10 active:bg-white/20 transition-colors",
+                title: "{earlier}",
+                aria_label: "{earlier}",
+                onclick: {
+                    let mut nudge = nudge.clone();
+                    move |_| nudge(-STEP_MS)
+                },
+                "-"
+            }
+            button {
+                class: "min-w-14 h-8 px-1 text-xs font-mono tabular-nums rounded-full hover:bg-white/10 transition-colors",
+                title: "{reset_title}",
+                aria_label: "{reset_title}",
+                disabled: own == 0,
+                onclick: reset,
+                "{label}"
+            }
+            button {
+                class: "{size} rounded-full hover:bg-white/10 active:bg-white/20 transition-colors",
+                title: "{later}",
+                aria_label: "{later}",
+                onclick: {
+                    let mut nudge = nudge;
+                    move |_| nudge(STEP_MS)
+                },
+                "+"
             }
         }
     }
