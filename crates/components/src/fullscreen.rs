@@ -307,6 +307,7 @@ fn TrackMetadata(
                     h3 { class: "text-lg text-white/50 line-clamp-1", "{current_song_album}" }
                 }
             }
+            crate::sleep_timer::SleepTimerButton { large: true }
             if let Some(toggle) = on_toggle_favorite {
                 button {
                     class: if is_favorite {

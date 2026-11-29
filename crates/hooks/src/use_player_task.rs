@@ -124,6 +124,7 @@ fn record_play(config: &mut AppConfig, track_id: &str, track: &reader::models::T
     entry.artist = track.artist.clone();
     entry.plays += 1;
     entry.last_played = now;
+
 }
 
 pub fn use_player_task(ctrl: PlayerController) {
@@ -825,7 +826,17 @@ pub fn use_player_task(ctrl: PlayerController) {
                     #[cfg(not(target_os = "android"))]
                     {
                         let remaining_secs = duration.saturating_sub(pos_secs);
-                        let should_crossfade = duration > 0
+                        // Crossfading would bleed the next track in before the
+                        // end-of-track sleep timer pauses it.
+                        let sleep_eot = try_consume_context::<crate::sleep_timer::SleepTimerState>()
+                            .is_some_and(|s| {
+                                matches!(
+                                    *s.0.peek(),
+                                    Some(crate::sleep_timer::SleepAfter::EndOfTrack { .. })
+                                )
+                            });
+                        let should_crossfade = !sleep_eot
+                            && duration > 0
                             && pos_secs < duration
                             && ctrl.should_crossfade()
                             && ctrl.has_next_track()
