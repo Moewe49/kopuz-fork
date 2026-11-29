@@ -136,8 +136,12 @@ pub async fn sync_server_library(
                             }
                         }
 
-                        let bitrate_kbps = item.bitrate.unwrap_or(0) / 1000;
+                        let bitrate_kbps = item.audio_bitrate() / 1000;
+                        let bit_depth = item.audio_bit_depth();
+                        let sample_rate = item.audio_sample_rate();
+                        let format = item.audio_format();
                         let bitrate_u16 = bitrate_kbps.min(u16::MAX as u32) as u16;
+                        let replay_gain = item.replay_gain_info();
 
                         out_tracks.push(Track {
                             path: PathBuf::from(path_str),
@@ -153,8 +157,11 @@ pub async fn sync_server_library(
                                 .unwrap_or_default(),
                             album: item.album.unwrap_or_default(),
                             duration: item.run_time_ticks.unwrap_or(0) / 10_000_000,
-                            khz: item.sample_rate.unwrap_or(0),
+                            khz: sample_rate,
                             bitrate: bitrate_u16,
+                            bit_depth,
+                            replay_gain,
+                            format,
                             track_number: item.index_number,
                             disc_number: item.parent_index_number,
                             musicbrainz_release_id: None,
@@ -538,6 +545,7 @@ pub async fn fetch_subsonic_library(
                     format!("{}:{}:none", provider_prefix, song.id)
                 };
 
+                let replay_gain = song.replay_gain_info();
                 tracks_out.push(Track {
                     path: PathBuf::from(song_path),
                     album_id: album_id_prefixed.clone(),
@@ -547,6 +555,16 @@ pub async fn fetch_subsonic_library(
                     duration: song.duration.unwrap_or(0),
                     khz: song.sampling_rate.unwrap_or(0),
                     bitrate: bitrate_u16,
+                    bit_depth: song
+                        .bit_depth
+                        .and_then(|b| u8::try_from(b).ok())
+                        .unwrap_or(0),
+                    replay_gain,
+                    format: song
+                        .suffix
+                        .as_deref()
+                        .map(str::to_ascii_uppercase)
+                        .unwrap_or_default(),
                     track_number: song.track,
                     disc_number: song.disc_number,
                     musicbrainz_release_id: None,

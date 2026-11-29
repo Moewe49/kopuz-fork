@@ -560,6 +560,9 @@ fn parsed_to_track(p: ParsedRow) -> Track {
         duration: p.duration,
         khz: 0,
         bitrate: 0,
+        bit_depth: 0,
+        replay_gain: Default::default(),
+        format: String::new(),
         track_number: None,
         disc_number: None,
         musicbrainz_release_id: None,
@@ -580,7 +583,9 @@ pub fn parse_video_id(input: &str) -> Option<String> {
         return None;
     }
     let is_id = |t: &str| {
-        t.len() == 11 && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        t.len() == 11
+            && t.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
     };
     let take_id = |rest: &str| -> Option<String> {
         let id: String = rest
@@ -997,7 +1002,10 @@ mod link_tests {
     #[test]
     fn extracts_id_from_common_link_shapes() {
         let id = "5X2-w4ORTy4";
-        assert_eq!(parse_video_id("https://youtu.be/5X2-w4ORTy4").as_deref(), Some(id));
+        assert_eq!(
+            parse_video_id("https://youtu.be/5X2-w4ORTy4").as_deref(),
+            Some(id)
+        );
         // The exact link from the report — youtu.be + an RD radio list.
         assert_eq!(
             parse_video_id("https://youtu.be/5X2-w4ORTy4?list=RD5X2-w4ORTy4").as_deref(),
@@ -1011,7 +1019,10 @@ mod link_tests {
             parse_video_id("https://music.youtube.com/watch?v=5X2-w4ORTy4").as_deref(),
             Some(id)
         );
-        assert_eq!(parse_video_id("https://www.youtube.com/shorts/5X2-w4ORTy4").as_deref(), Some(id));
+        assert_eq!(
+            parse_video_id("https://www.youtube.com/shorts/5X2-w4ORTy4").as_deref(),
+            Some(id)
+        );
     }
 
     #[test]

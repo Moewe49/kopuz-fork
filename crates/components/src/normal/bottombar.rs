@@ -5,7 +5,7 @@ use hooks::use_player_controller::{LoopMode, PlayerController};
 use player::player::Player;
 use reader::{FavoritesStore, Library};
 
-use crate::shared::{fmt_time, get_favorite, toggle_favorite};
+use crate::shared::{bar_quality_text, fmt_time, get_favorite, toggle_favorite};
 
 #[component]
 pub fn BottombarNormal(
@@ -63,6 +63,7 @@ pub fn BottombarNormal(
         };
         let cover = current_song_cover_url.read().clone();
         let snapshot = ctrl.current_track_snapshot.read().clone();
+        let quality_text = bar_quality_text(&config.read(), snapshot.as_ref());
         let fav = get_favorite(snapshot.as_ref(), &favorites_store);
         return rsx! {
             div {
@@ -81,6 +82,9 @@ pub fn BottombarNormal(
                 div { class: "flex-1 min-w-0 flex flex-col justify-center gap-0.5",
                     span { class: "text-[13px] font-bold text-white truncate leading-tight", "{current_song_title}" }
                     span { class: "text-[11px] font-medium text-white/60 truncate leading-tight", "{current_song_artist}" }
+                    if !quality_text.is_empty() {
+                        span { class: "text-[10px] text-white/40 truncate leading-tight", "{quality_text}" }
+                    }
                 }
                 div { class: "flex items-center gap-1 pr-1",
                     button {
@@ -104,6 +108,7 @@ pub fn BottombarNormal(
     }
 
     let current_track_snapshot = ctrl.current_track_snapshot.read().clone();
+    let quality_text = bar_quality_text(&config.read(), current_track_snapshot.as_ref());
     let is_favorite = get_favorite(current_track_snapshot.as_ref(), &favorites_store);
     let heart_class = if is_favorite {
         "ml-2 text-red-400 hover:text-red-300 transition-colors"
@@ -169,6 +174,9 @@ pub fn BottombarNormal(
                             nav_ctrl.navigate_to_artist(artist);
                         },
                         "{current_song_artist}"
+                    }
+                    if !quality_text.is_empty() {
+                        span { class: "text-[10px] text-white/40 truncate", "{quality_text}" }
                     }
                 }
                 button {

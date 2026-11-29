@@ -394,11 +394,21 @@ pub fn TrackRow(
     let fmt_dur = |s: u64| format!("{}:{:02}", s / 60, s % 60);
     let duration_str = fmt_dur(track.duration);
 
-    let columns_modern = if is_album {
-        COLUMNS_MODERN_ALBUM
+    let show_quality = shows_quality_column(config.read().show_quality_column);
+    let quality_text = if show_quality {
+        quality_label(track.bit_depth, track.khz)
     } else {
-        COLUMNS_MODERN
+        String::new()
     };
+
+    let columns_modern = track_columns(
+        if is_album {
+            COLUMNS_MODERN_ALBUM
+        } else {
+            COLUMNS_MODERN
+        },
+        show_quality,
+    );
 
     if is_modern {
         return rsx! {
@@ -613,6 +623,16 @@ pub fn TrackRow(
                     }
                 }
 
+                if show_quality {
+                    div { class: "flex items-center justify-end min-w-0",
+                        span {
+                            class: "text-xs truncate",
+                            style: "color: var(--color-white); opacity: 0.35;",
+                            "{quality_text}"
+                        }
+                    }
+                }
+
                 div { class: "flex items-center justify-end",
                     span {
                         class: "text-xs font-mono",
@@ -693,11 +713,14 @@ pub fn TrackRow(
         };
     }
 
-    let columns_normal = if is_album {
-        COLUMNS_NORMAL_ALBUM
-    } else {
-        COLUMNS_NORMAL
-    };
+    let columns_normal = track_columns(
+        if is_album {
+            COLUMNS_NORMAL_ALBUM
+        } else {
+            COLUMNS_NORMAL
+        },
+        show_quality,
+    );
     let column_gap = if cfg!(target_os = "android") {
         "0.5rem"
     } else {
@@ -903,6 +926,16 @@ pub fn TrackRow(
                           ondoubleclick: move |evt| evt.stop_propagation(),
                           "{track.album}"
                       }
+                }
+            }
+
+            if show_quality {
+                div { class: "flex items-center justify-end min-w-0",
+                    span {
+                        class: "text-xs truncate",
+                        style: "color: var(--color-white); opacity: 0.35;",
+                        "{quality_text}"
+                    }
                 }
             }
 

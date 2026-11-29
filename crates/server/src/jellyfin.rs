@@ -124,6 +124,88 @@ pub struct Item {
     pub container: Option<String>,
     pub bitrate: Option<u32>,
     pub sample_rate: Option<u32>,
+    #[serde(default)]
+    pub media_sources: Option<Vec<MediaSource>>,
+    /// Track loudness gain in dB (Jellyfin's ReplayGain equivalent).
+    #[serde(default)]
+    pub normalization_gain: Option<f32>,
+    #[serde(default)]
+    pub album_normalization_gain: Option<f32>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+#[serde(rename_all = "PascalCase")]
+pub struct MediaSource {
+    pub bitrate: Option<u32>,
+    #[serde(default)]
+    pub media_streams: Option<Vec<MediaStream>>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+#[serde(rename_all = "PascalCase")]
+pub struct MediaStream {
+    #[serde(rename = "Type")]
+    pub stream_type: Option<String>,
+    pub sample_rate: Option<u32>,
+    pub bit_depth: Option<u32>,
+    pub codec: Option<String>,
+}
+
+impl Item {
+    /// Server-side gain values; Jellyfin publishes no peaks.
+    pub fn replay_gain_info(&self) -> config::ReplayGainInfo {
+        config::ReplayGainInfo {
+            track_gain_db: self.normalization_gain.filter(|g| g.is_finite()),
+            album_gain_db: self.album_normalization_gain.filter(|g| g.is_finite()),
+            ..Default::default()
+        }
+    }
+
+    fn audio_stream(&self) -> Option<&MediaStream> {
+        self.media_sources
+            .as_ref()?
+            .first()?
+            .media_streams
+            .as_ref()?
+            .iter()
+            .find(|s| s.stream_type.as_deref() == Some("Audio"))
+    }
+
+    /// Sample rate in Hz, preferring the audio stream over the item field.
+    pub fn audio_sample_rate(&self) -> u32 {
+        self.audio_stream()
+            .and_then(|s| s.sample_rate)
+            .or(self.sample_rate)
+            .unwrap_or(0)
+    }
+
+    /// Bits per sample; 0 when the server does not report it (lossy).
+    pub fn audio_bit_depth(&self) -> u8 {
+        self.audio_stream()
+            .and_then(|s| s.bit_depth)
+            .and_then(|b| u8::try_from(b).ok())
+            .unwrap_or(0)
+    }
+
+    /// Upper-case codec ("FLAC", "AAC"); falls back to a single-valued
+    /// container, never a "mov,mp4,m4a" list.
+    pub fn audio_format(&self) -> String {
+        self.audio_stream()
+            .and_then(|s| s.codec.clone())
+            .or_else(|| self.container.clone().filter(|c| !c.contains(',')))
+            .map(|c| c.to_ascii_uppercase())
+            .unwrap_or_default()
+    }
+
+    /// Bitrate in bps, preferring the media source over the item field.
+    pub fn audio_bitrate(&self) -> u32 {
+        self.media_sources
+            .as_ref()
+            .and_then(|m| m.first())
+            .and_then(|m| m.bitrate)
+            .or(self.bitrate)
+            .unwrap_or(0)
+    }
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -838,5 +920,28 @@ impl JellyfinClient {
 
         let items_resp: ItemsResponse = self.request_with_query(&path, &query).await?;
         Ok(items_resp.items)
+    }
+}
+
+#[cfg(test)]
+mod replay_gain_tests {
+    use super::Item;
+
+    #[test]
+    fn reads_normalization_gain() {
+        let item: Item = serde_json::from_str(
+            r#"{"Name":"n","Id":"1","Type":"Audio","NormalizationGain":-7.5,"AlbumNormalizationGain":-5.0}"#,
+        )
+        .unwrap();
+        let info = item.replay_gain_info();
+        assert_eq!(info.track_gain_db, Some(-7.5));
+        assert_eq!(info.album_gain_db, Some(-5.0));
+        assert_eq!(info.track_peak, None);
+    }
+
+    #[test]
+    fn absent_gain_is_empty() {
+        let item: Item = serde_json::from_str(r#"{"Name":"n","Id":"1","Type":"Audio"}"#).unwrap();
+        assert!(item.replay_gain_info().is_empty());
     }
 }

@@ -549,3 +549,18 @@ delete_saved_server = Delete Saved Server
 delete_saved_server_confirm = Remove “{ $name }” from your saved servers?
 playlist_tracks_added = Added { $count } track(s) to the playlist
 playlist_add_failed = Could not add to the playlist: { $error }
+
+# --- port/audio ---
+show_quality_column = Show quality column
+library_column_quality = Quality
+bit_depth = Bit depth
+audio_format = Format
+show_audio_quality = Show audio quality
+replay_gain = Volume normalization
+replay_gain_mode_off = Off
+replay_gain_mode_track = Track
+replay_gain_mode_album = Album
+replay_gain_mode_auto = Auto
+replay_gain_prevent_clipping = Prevent clipping
+replay_gain_preamp = Pre-amp
+replay_gain_fallback = Default gain

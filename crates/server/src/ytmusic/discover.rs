@@ -340,7 +340,9 @@ fn best_artist_banner(header: &Value) -> Option<String> {
 fn parse_artist_carousel(section: &Value) -> Option<DiscoverShelf> {
     let shelf = section.get("musicCarouselShelfRenderer")?;
     let header = shelf.pointer("/header/musicCarouselShelfBasicHeaderRenderer");
-    let title = header.and_then(|h| runs_text(h, "/title/runs")).unwrap_or_default();
+    let title = header
+        .and_then(|h| runs_text(h, "/title/runs"))
+        .unwrap_or_default();
     if title.is_empty() {
         return None;
     }
@@ -421,7 +423,11 @@ fn parse_artist_song_row(row: &Value) -> Option<Track> {
     let mut flex_duration: Option<u64> = None;
     for c in &cols {
         match c {
-            RowColumn::Title { text, video_id: vid, .. } => {
+            RowColumn::Title {
+                text,
+                video_id: vid,
+                ..
+            } => {
                 if title.is_empty() {
                     title = text.clone();
                 }
@@ -480,6 +486,9 @@ fn parse_artist_song_row(row: &Value) -> Option<Track> {
         duration,
         khz: 0,
         bitrate: 0,
+        bit_depth: 0,
+        replay_gain: Default::default(),
+        format: String::new(),
         track_number: None,
         disc_number: None,
         musicbrainz_release_id: None,
@@ -533,7 +542,11 @@ fn parse_album(browse_id: &str, resp: &Value) -> YtAlbum {
             // no /flexColumns/N positional dive.
             if audio_pid_from_rows.is_none() {
                 for c in classify_flex_columns(row) {
-                    if let RowColumn::Title { playlist_id: Some(pid), .. } = c {
+                    if let RowColumn::Title {
+                        playlist_id: Some(pid),
+                        ..
+                    } = c
+                    {
                         audio_pid_from_rows = Some(pid);
                         break;
                     }
@@ -643,7 +656,9 @@ fn pick_album_artist(header: Option<&Value>) -> Option<String> {
     // Use `let else continue` instead of `?` so a single empty/structural
     // run in the middle doesn't abort the whole scan and miss the real
     // artist later in the array.
-    let arr = header.pointer("/subtitle/runs").and_then(|v| v.as_array())?;
+    let arr = header
+        .pointer("/subtitle/runs")
+        .and_then(|v| v.as_array())?;
     for r in arr {
         let Some(text) = r.get("text").and_then(|v| v.as_str()) else {
             continue;
@@ -730,7 +745,11 @@ fn parse_album_row(
     let mut flex_duration: Option<u64> = None;
     for c in &cols {
         match c {
-            RowColumn::Title { text, video_id: vid, .. } => {
+            RowColumn::Title {
+                text,
+                video_id: vid,
+                ..
+            } => {
                 if title.is_empty() {
                     title = text.clone();
                 }
@@ -785,6 +804,9 @@ fn parse_album_row(
         duration,
         khz: 0,
         bitrate: 0,
+        bit_depth: 0,
+        replay_gain: Default::default(),
+        format: String::new(),
         track_number,
         disc_number: None,
         musicbrainz_release_id: None,
@@ -867,8 +889,7 @@ async fn post(url: &str, body: &Value, cookies: &str) -> Result<Value, String> {
 }
 
 fn parse_initial(resp: &Value) -> DiscoverHome {
-    let sections =
-        tab_section_contents(resp, "/contents/singleColumnBrowseResultsRenderer/tabs");
+    let sections = tab_section_contents(resp, "/contents/singleColumnBrowseResultsRenderer/tabs");
     let continuation = resp
         .pointer("/contents/singleColumnBrowseResultsRenderer/tabs")
         .and_then(|v| v.as_array())
@@ -905,7 +926,9 @@ fn parse_continuation(resp: &Value) -> DiscoverHome {
 fn parse_shelf(section: &Value) -> Option<DiscoverShelf> {
     let shelf = section.get("musicCarouselShelfRenderer")?;
     let header = shelf.pointer("/header/musicCarouselShelfBasicHeaderRenderer");
-    let title = header.and_then(|h| runs_text(h, "/title/runs")).unwrap_or_default();
+    let title = header
+        .and_then(|h| runs_text(h, "/title/runs"))
+        .unwrap_or_default();
     if title.is_empty() {
         return None;
     }
@@ -1010,21 +1033,11 @@ fn parse_tile(item: &Value) -> Option<DiscoverItem> {
     None
 }
 
-fn build_song_track(
-    video_id: &str,
-    title: &str,
-    subtitle: &str,
-    thumbnail: Option<&str>,
-) -> Track {
+fn build_song_track(video_id: &str, title: &str, subtitle: &str, thumbnail: Option<&str>) -> Track {
     // Subtitle for songs/videos is typically "Artist • N views" — take
     // the first run as the primary artist; everything after the first
     // dot is metadata that doesn't belong in the artist field.
-    let primary_artist = subtitle
-        .split('•')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_string();
+    let primary_artist = subtitle.split('•').next().unwrap_or("").trim().to_string();
     let artists = if primary_artist.is_empty() {
         Vec::new()
     } else {
@@ -1047,6 +1060,9 @@ fn build_song_track(
         duration: 0,
         khz: 0,
         bitrate: 0,
+        bit_depth: 0,
+        replay_gain: Default::default(),
+        format: String::new(),
         track_number: None,
         disc_number: None,
         musicbrainz_release_id: None,
@@ -1261,10 +1277,8 @@ fn fixed_columns_duration(row: &Value) -> Option<u64> {
         // `let else continue` — a textless column (e.g. a like-toggle
         // fixedColumn before the duration column) must not abort the
         // whole scan; iterate until we find one that parses as mm:ss.
-        let Some(text) = runs_text(
-            col,
-            "/musicResponsiveListItemFixedColumnRenderer/text/runs",
-        ) else {
+        let Some(text) = runs_text(col, "/musicResponsiveListItemFixedColumnRenderer/text/runs")
+        else {
             continue;
         };
         if let Some(secs) = parse_mm_ss(text.trim()) {
@@ -1311,6 +1325,9 @@ mod tests {
             duration,
             khz: 0,
             bitrate: 0,
+            bit_depth: 0,
+            replay_gain: Default::default(),
+            format: String::new(),
             track_number: None,
             disc_number: None,
             musicbrainz_release_id: None,

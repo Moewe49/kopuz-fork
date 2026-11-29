@@ -51,9 +51,9 @@ fn audio_analysis_section(_config: Signal<AppConfig>) -> Element {
 use components::settings_items::AudioAnalysisSetting;
 use components::settings_items::{
     BackBehaviorSelector, ChannelModeSelector, DiscordPresencePausedSettings,
-    DiscordPresenceSettings, DownloadFolderSetting, EqualizerPanel, LanguageSelector,
+    DiscordPresenceSettings, DownloadFolderSetting, EqualizerPanel, GainSlider, LanguageSelector,
     LastFmSettings, MultiDirectoryPicker, MusicBrainzSettings, RadioRegistryDropdown, RelaySetting,
-    ServerSettings, SettingItem, ThemeSelector, ToggleSetting,
+    ReplayGainModeSelector, ServerSettings, SettingItem, ThemeSelector, ToggleSetting,
 };
 use components::settings_popups::{AddRegistryPopup, AddServerPopup, LoginPopup, YtAuthMethod};
 use config::{AppConfig, ArtistPhotoSource, Browser, FetchStrategy, MusicService, OfflineQuality};
@@ -753,6 +753,27 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                 }
                             }
                         }
+                        // port/audio
+                        if !cfg!(target_os = "android") {
+                            SettingItem {
+                                title: i18n::t("show_quality_column").to_string(),
+                                control: rsx! {
+                                    ToggleSetting {
+                                        enabled: config.read().show_quality_column,
+                                        on_change: move |val| config.write().show_quality_column = val,
+                                    }
+                                }
+                            }
+                        }
+                        SettingItem {
+                            title: i18n::t("show_audio_quality").to_string(),
+                            control: rsx! {
+                                ToggleSetting {
+                                    enabled: config.read().show_audio_quality,
+                                    on_change: move |val| config.write().show_audio_quality = val,
+                                }
+                            }
+                        }
                         SettingItem {
                             title: i18n::t("autoradio_setting").to_string(),
                             control: rsx! {
@@ -1197,6 +1218,65 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                     on_change: move |mode| {
                                         config.write().channel_mode = mode;
                                         ctrl.player.write().set_channel_mode(mode);
+                                    }
+                                }
+                            }
+                        }
+                        // port/audio: ReplayGain / volume normalization
+                        SettingItem {
+                            title: i18n::t("replay_gain").to_string(),
+                            control: rsx! {
+                                ReplayGainModeSelector {
+                                    current: config.read().replay_gain.mode,
+                                    on_change: move |mode| {
+                                        let mut s = config.peek().replay_gain;
+                                        s.mode = mode;
+                                        config.write().replay_gain = s;
+                                        ctrl.apply_replay_gain(s);
+                                    }
+                                }
+                            }
+                        }
+                        if config.read().replay_gain.mode != config::ReplayGainMode::Off {
+                            SettingItem {
+                                title: i18n::t("replay_gain_prevent_clipping").to_string(),
+                                control: rsx! {
+                                    ToggleSetting {
+                                        enabled: config.read().replay_gain.prevent_clipping,
+                                        on_change: move |val| {
+                                            let mut s = config.peek().replay_gain;
+                                            s.prevent_clipping = val;
+                                            config.write().replay_gain = s;
+                                            ctrl.apply_replay_gain(s);
+                                        }
+                                    }
+                                }
+                            }
+                            SettingItem {
+                                title: i18n::t("replay_gain_preamp").to_string(),
+                                control: rsx! {
+                                    GainSlider {
+                                        value: config.read().replay_gain.preamp_db,
+                                        on_change: move |db| {
+                                            let mut s = config.peek().replay_gain;
+                                            s.preamp_db = db;
+                                            config.write().replay_gain = s;
+                                            ctrl.apply_replay_gain(s);
+                                        }
+                                    }
+                                }
+                            }
+                            SettingItem {
+                                title: i18n::t("replay_gain_fallback").to_string(),
+                                control: rsx! {
+                                    GainSlider {
+                                        value: config.read().replay_gain.fallback_gain_db,
+                                        on_change: move |db| {
+                                            let mut s = config.peek().replay_gain;
+                                            s.fallback_gain_db = db;
+                                            config.write().replay_gain = s;
+                                            ctrl.apply_replay_gain(s);
+                                        }
                                     }
                                 }
                             }

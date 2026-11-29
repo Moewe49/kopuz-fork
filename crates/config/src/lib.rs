@@ -1,4 +1,7 @@
 pub mod atomic;
+pub mod replay_gain;
+
+pub use replay_gain::{ReplayGainInfo, ReplayGainMode, ReplayGainSettings, album_context};
 
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
@@ -716,6 +719,18 @@ pub struct AppConfig {
     /// Set once the first-run welcome has been shown, so it never reappears.
     #[serde(default)]
     pub onboarded: bool,
+    // port/audio
+    /// Show a "Quality" (bit depth / sample rate) column in track lists.
+    /// Desktop only; never rendered on Android.
+    #[serde(default)]
+    pub show_quality_column: bool,
+    /// Show format / bit depth / sample rate (bitrate for lossy) in the
+    /// player bar and Now Playing.
+    #[serde(default)]
+    pub show_audio_quality: bool,
+    /// ReplayGain / volume normalization. Applied separately from the user volume.
+    #[serde(default)]
+    pub replay_gain: ReplayGainSettings,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1026,6 +1041,10 @@ impl Default for AppConfig {
             radio_registries: default_radio_registries(),
             prefer_local_lyrics: false,
             onboarded: false,
+            // port/audio
+            show_quality_column: false,
+            show_audio_quality: false,
+            replay_gain: ReplayGainSettings::default(),
         }
     }
 }
