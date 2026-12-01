@@ -10,6 +10,7 @@
 //! what happened to the home shelves: `render_albums_row` exists verbatim in
 //! two files, so every visual change has to be made twice and they drift.
 
+use crate::track_menu::{TrackContextMenu, TrackMenuSpec, use_menu_gestures};
 use dioxus::prelude::*;
 use reader::models::Track;
 
@@ -27,7 +28,17 @@ pub fn TrackListRow(
     /// The track playing right now, so this row can say so.
     is_current: bool,
     on_play: EventHandler<Track>,
+    /// Whether this row's context menu is open (the page keeps one open at a time).
+    #[props(default = false)]
+    is_menu_open: bool,
+    #[props(default)] on_menu_open: EventHandler<()>,
+    #[props(default)] on_menu_close: EventHandler<()>,
+    /// When set, "Remove from playlist" appears in the menu.
+    on_remove: Option<EventHandler<()>>,
 ) -> Element {
+    let gestures = use_menu_gestures(on_menu_open);
+    let mut spec = TrackMenuSpec::for_track(&track);
+    spec.can_remove_from_playlist = on_remove.is_some();
     let thumbnail = utils::jellyfin_image::track_cover_url_with_album_fallback(
         &track.path.to_string_lossy(),
         &track.album_id,
@@ -40,43 +51,71 @@ pub fn TrackListRow(
     let artist = track.artist.clone();
     let track_for_click = track.clone();
     rsx! {
-        button {
+        div {
             class: if is_current {
-                "group flex items-center gap-3 px-3 py-2 rounded-lg bg-indigo-500/10 transition-colors text-left cursor-pointer w-full"
+                "group flex items-center gap-1 pr-2 rounded-lg bg-indigo-500/10 transition-colors w-full"
             } else {
-                "group flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-white/5 transition-colors text-left cursor-pointer w-full"
+                "group flex items-center gap-1 pr-2 rounded-lg hover:bg-white/5 transition-colors w-full"
             },
-            onclick: move |_| on_play.call(track_for_click.clone()),
+            oncontextmenu: move |evt| gestures.on_context_menu(&evt),
+            ontouchstart: move |e| gestures.on_touch_start(&e),
+            ontouchmove: move |e| gestures.on_touch_move(&e),
+            ontouchend: move |e| gestures.on_touch_end(&e),
+            ontouchcancel: move |_| gestures.cancel(),
 
-            // Same width either way, so the row never shifts.
-            if is_current {
-                i { class: "w-6 text-center fa-solid fa-volume-high text-indigo-300 text-xs" }
-            } else {
-                span { class: "w-6 text-right text-white/30 text-xs tabular-nums", "{index}" }
+            button {
+                class: "flex items-center gap-3 px-3 py-2 text-left cursor-pointer min-w-0 flex-1",
+                onclick: move |_| {
+                    if gestures.take_consumed() {
+                        return;
+                    }
+                    on_play.call(track_for_click.clone());
+                },
+
+                // Same width either way, so the row never shifts.
+                if is_current {
+                    i { class: "w-6 text-center fa-solid fa-volume-high text-indigo-300 text-xs" }
+                } else {
+                    span { class: "w-6 text-right text-white/30 text-xs tabular-nums", "{index}" }
+                }
+
+                i { class: "w-6 text-center fa-solid fa-play text-white/50 group-hover:text-white text-xs transition-colors" }
+
+                if let Some(url) = thumbnail {
+                    img {
+                        src: "{url}",
+                        class: "w-11 h-11 object-cover rounded bg-white/5",
+                        loading: "lazy",
+                        decoding: "async",
+                    }
+                } else {
+                    div { class: "w-11 h-11 rounded bg-white/5" }
+                }
+                div { class: "min-w-0 flex-1",
+                    p {
+                        class: if is_current {
+                            "text-sm text-indigo-200 font-medium truncate"
+                        } else {
+                            "text-sm text-white font-medium truncate"
+                        },
+                        "{title}"
+                    }
+                    p { class: "text-xs text-white/50 truncate", "{artist}" }
+                }
             }
 
-            i { class: "w-6 text-center fa-solid fa-play text-white/50 group-hover:text-white text-xs transition-colors" }
-
-            if let Some(url) = thumbnail {
-                img {
-                    src: "{url}",
-                    class: "w-11 h-11 object-cover rounded bg-white/5",
-                    loading: "lazy",
-                    decoding: "async",
-                }
-            } else {
-                div { class: "w-11 h-11 rounded bg-white/5" }
-            }
-            div { class: "min-w-0 flex-1",
-                p {
-                    class: if is_current {
-                        "text-sm text-indigo-200 font-medium truncate"
-                    } else {
-                        "text-sm text-white font-medium truncate"
-                    },
-                    "{title}"
-                }
-                p { class: "text-xs text-white/50 truncate", "{artist}" }
+            TrackContextMenu {
+                track: track.clone(),
+                spec,
+                is_open: is_menu_open,
+                on_open: move |_| on_menu_open.call(()),
+                on_close: move |_| on_menu_close.call(()),
+                button_class: if cfg!(target_os = "android") {
+                    String::new()
+                } else {
+                    "opacity-0 group-hover:opacity-100 focus:opacity-100".to_string()
+                },
+                on_remove_from_playlist: on_remove,
             }
         }
     }
@@ -103,7 +142,11 @@ pub fn TrackListPage(
     on_play_all: EventHandler<()>,
     /// Play from one row onwards.
     on_play_from: EventHandler<Track>,
+    /// Remove the row at this index from the playlist. Leave `None` for
+    /// lists the user cannot edit (mixes, other people's playlists).
+    on_remove_from_playlist: Option<EventHandler<usize>>,
 ) -> Element {
+    let mut open_menu = use_signal(|| None::<usize>);
     let count = tracks.len();
     // Which row to mark, taken from the player rather than passed in: every
     // caller would otherwise have to compute the same thing, and get it
@@ -157,6 +200,12 @@ pub fn TrackListPage(
                             index: idx + 1,
                             is_current: now_playing.as_ref() == Some(&track.path),
                             on_play: move |t: Track| on_play_from.call(t),
+                            is_menu_open: *open_menu.read() == Some(idx),
+                            on_menu_open: move |_| open_menu.set(Some(idx)),
+                            on_menu_close: move |_| open_menu.set(None),
+                            on_remove: on_remove_from_playlist.map(|h| {
+                                EventHandler::new(move |_: ()| h.call(idx))
+                            }),
                         }
                     }
                 }

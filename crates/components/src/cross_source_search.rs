@@ -17,7 +17,7 @@ use hooks::use_player_controller::PlayerController;
 use reader::Library;
 use reader::models::Track;
 
-use crate::add_to_playlist::request_add_to_playlist;
+use crate::track_menu::{TrackContextMenu, TrackMenuSpec, use_menu_gestures};
 
 /// Hits per fallback source. Short on purpose — this is a rescue list, not a
 /// second search page.
@@ -211,17 +211,24 @@ fn FallbackRow(track: Track, cover: Option<utils::CoverUrl>, source: FallbackSou
     let mut ctrl = use_context::<PlayerController>();
 
     let track_play = track.clone();
-    let track_ctx = track.clone();
-    let track_add = track.clone();
+    let mut menu_open = use_signal(|| false);
+    let gestures = use_menu_gestures(EventHandler::new(move |_: ()| menu_open.set(true)));
+    let spec = TrackMenuSpec::for_track(&track);
 
     rsx! {
         div {
             class: "group flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-white/5 transition-colors cursor-pointer",
-            onclick: move |_| ctrl.play_queue_linear(vec![track_play.clone()]),
-            oncontextmenu: move |e| {
-                e.prevent_default();
-                request_add_to_playlist(track_ctx.clone());
+            onclick: move |_| {
+                if gestures.take_consumed() {
+                    return;
+                }
+                ctrl.play_queue_linear(vec![track_play.clone()]);
             },
+            oncontextmenu: move |e| gestures.on_context_menu(&e),
+            ontouchstart: move |e| gestures.on_touch_start(&e),
+            ontouchmove: move |e| gestures.on_touch_move(&e),
+            ontouchend: move |e| gestures.on_touch_end(&e),
+            ontouchcancel: move |_| gestures.cancel(),
             div {
                 class: "w-10 h-10 rounded bg-white/5 shrink-0 overflow-hidden flex items-center justify-center",
                 if let Some(c) = &cover {
@@ -234,14 +241,17 @@ fn FallbackRow(track: Track, cover: Option<utils::CoverUrl>, source: FallbackSou
                 span { class: "text-sm text-white/90 truncate", "{track.title}" }
                 span { class: "text-xs text-slate-400 truncate", "{track.artist}" }
             }
-            button {
-                class: "w-8 h-8 rounded-full text-white/40 hover:text-white hover:bg-white/10 opacity-0 group-hover:opacity-100 transition-all shrink-0",
-                title: i18n::t("add_to_playlist"),
-                onclick: move |e| {
-                    e.stop_propagation();
-                    request_add_to_playlist(track_add.clone());
+            TrackContextMenu {
+                track: track.clone(),
+                spec,
+                is_open: *menu_open.read(),
+                on_open: move |_| menu_open.set(true),
+                on_close: move |_| menu_open.set(false),
+                button_class: if cfg!(target_os = "android") {
+                    String::new()
+                } else {
+                    "opacity-0 group-hover:opacity-100 focus:opacity-100".to_string()
                 },
-                i { class: "fa-solid fa-plus text-xs" }
             }
         }
     }

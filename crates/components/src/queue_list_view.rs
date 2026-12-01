@@ -16,6 +16,8 @@ use crate::queue_drag::{
     take_dragged_queue_tracks, update_rightbar_drop_target, update_rightbar_end_drop_target,
 };
 use crate::reorder_buttons::ReorderButtons;
+use crate::track_menu::{TrackContextMenu, TrackMenuSpec, use_menu_gestures};
+use dioxus::html::input_data::MouseButton;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum LayoutMode {
@@ -47,7 +49,12 @@ pub fn QueueRow(
     on_row_mouse_move: EventHandler<MouseEvent>,
     on_move_up: EventHandler<MouseEvent>,
     on_move_down: EventHandler<MouseEvent>,
+    #[props(default = false)] is_menu_open: bool,
+    #[props(default)] on_menu_open: EventHandler<()>,
+    #[props(default)] on_menu_close: EventHandler<()>,
 ) -> Element {
+    let gestures = use_menu_gestures(on_menu_open);
+    let menu_spec = TrackMenuSpec::for_track(&track);
     let base_class = match layout {
         LayoutMode::Fullscreen => {
             if is_reorder_source {
@@ -75,13 +82,26 @@ pub fn QueueRow(
             class: "{row_class}",
             style: match layout {
                 LayoutMode::Fullscreen => "",
+                // `content-visibility` implies paint containment, which would
+                // clip the dropdown to the row while the menu is open.
+                LayoutMode::Rightbar if is_menu_open => "",
                 LayoutMode::Rightbar => {
                     "content-visibility: auto; contain-intrinsic-size: 0 56px;"
                 }
             },
-            onmousedown: move |evt| on_row_mouse_down.call(evt),
+            onmousedown: move |evt| {
+                // Only the primary button may start a drag-reorder.
+                if evt.trigger_button() == Some(MouseButton::Primary) {
+                    on_row_mouse_down.call(evt);
+                }
+            },
             onmousemove: move |evt| on_row_mouse_move.call(evt),
             ondoubleclick: move |_| on_play.call(()),
+            oncontextmenu: move |evt| gestures.on_context_menu(&evt),
+            ontouchstart: move |e| gestures.on_touch_start(&e),
+            ontouchmove: move |e| gestures.on_touch_move(&e),
+            ontouchend: move |e| gestures.on_touch_end(&e),
+            ontouchcancel: move |_| gestures.cancel(),
 
             div { class: "w-4 flex justify-center items-end shrink-0",
 
@@ -130,6 +150,21 @@ pub fn QueueRow(
                         }
                     },
                     "{track.artist}"
+                }
+            }
+
+            div {
+                class: "shrink-0 opacity-0 group-hover:opacity-100 transition-opacity",
+                class: if cfg!(target_os = "android") || is_menu_open { "!opacity-100" },
+                onmousedown: move |evt| evt.stop_propagation(),
+                ondoubleclick: move |evt| evt.stop_propagation(),
+                TrackContextMenu {
+                    track: track.clone(),
+                    spec: menu_spec,
+                    is_open: is_menu_open,
+                    on_open: move |_| on_menu_open.call(()),
+                    on_close: move |_| on_menu_close.call(()),
+                    button_class: "w-7 h-7".to_string(),
                 }
             }
 
@@ -224,6 +259,7 @@ pub fn QueueListView(
     let mut queue_reorder_from = use_signal(|| None::<usize>);
     let mut queue_reorder_did_move = use_signal(|| false);
     let mut pending_queue_reorder = use_signal(|| None::<(usize, f64, f64)>);
+    let mut open_menu_idx = use_signal(|| None::<usize>);
     const QUEUE_REORDER_THRESHOLD_PX: f64 = 6.0;
     const QUEUE_ROW_DROP_SPLIT_Y_PX: f64 = 23.0;
     let queue_list_id = match layout {
@@ -867,6 +903,9 @@ pub fn QueueListView(
                                             }
                                         },
                                         on_move_down: move |_| move_queue_item(queue_idx, queue_idx + 1),
+                                        is_menu_open: *open_menu_idx.read() == Some(queue_idx),
+                                        on_menu_open: move |_| open_menu_idx.set(Some(queue_idx)),
+                                        on_menu_close: move |_| open_menu_idx.set(None),
                                     }
                                 }
                             } else {
@@ -885,6 +924,9 @@ pub fn QueueListView(
                                     on_row_mouse_move: move |_: MouseEvent| {},
                                     on_move_up: move |_| move_queue_item(queue_idx, queue_idx - 1),
                                     on_move_down: move |_| move_queue_item(queue_idx, queue_idx + 1),
+                                    is_menu_open: *open_menu_idx.read() == Some(queue_idx),
+                                    on_menu_open: move |_| open_menu_idx.set(Some(queue_idx)),
+                                    on_menu_close: move |_| open_menu_idx.set(None),
                                 }
                             }
                         }

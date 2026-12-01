@@ -37,7 +37,7 @@ pub fn LocalArtist(
     let mut show_playlist_modal = use_signal(|| false);
     // (album id, title) awaiting delete confirmation.
     let mut pending_delete = use_signal(|| None::<(String, String)>);
-    let mut active_menu_track = use_signal(|| None::<PathBuf>);
+    let mut active_menu_track = use_signal(|| None::<usize>);
     let mut selected_track_for_playlist = use_signal(|| None::<PathBuf>);
     let mut metadata_track = use_signal(|| None::<reader::models::Track>);
 
@@ -553,7 +553,7 @@ pub fn LocalArtist(
                                         });
                                     }
                                 },
-                                active_track: active_menu_track.read().clone(),
+                                active_index: *active_menu_track.read(),
                                 is_selection_mode: is_selection_mode(),
                                 selected_tracks: selected_tracks.read().clone(),
                                 all_selected: !artist_tracks().is_empty() && artist_tracks().iter().all(|track| selected_tracks.read().contains(&track.path)),
@@ -600,11 +600,8 @@ pub fn LocalArtist(
                                     ctrl.play_track(idx);
                                 },
                                 on_click_menu: move |idx: usize| {
-                                    if let Some(track) = artist_tracks().get(idx) {
-                                        let path = &track.path;
-                                        let already_open = active_menu_track.read().as_ref() == Some(path);
-                                        active_menu_track.set((!already_open).then(|| path.clone()));
-                                    }
+                                    let already_open = *active_menu_track.read() == Some(idx);
+                                    active_menu_track.set((!already_open).then_some(idx));
                                 },
                                 on_close_menu: move |_| active_menu_track.set(None),
                                 on_add_to_playlist: move |idx: usize| {

@@ -468,11 +468,28 @@ pub fn PlaylistDetail(
             on_remove_from_playlist: move |idx: usize| {
                 if let Some(t) = tracks.read().get(idx).cloned() {
                     if !is_jellyfin {
+                        // Remove only the clicked row: with duplicate entries
+                        // `retain` would drop every copy of the track.
+                        let occurrence = tracks
+                            .read()
+                            .iter()
+                            .take(idx)
+                            .filter(|x| x.path == t.path)
+                            .count();
                         let mut store = playlist_store.write();
                         if let Some(playlist) =
                             store.playlists.iter_mut().find(|p| p.id == pid_for_remove)
                         {
-                            playlist.tracks.retain(|p| p != &t.path);
+                            if let Some(pos) = playlist
+                                .tracks
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, p)| **p == t.path)
+                                .nth(occurrence)
+                                .map(|(i, _)| i)
+                            {
+                                playlist.tracks.remove(pos);
+                            }
                         }
                     } else {
                         let pid_clone = pid_for_remove.clone();

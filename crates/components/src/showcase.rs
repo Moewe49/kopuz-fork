@@ -103,7 +103,12 @@ pub struct ShowcaseProps {
     pub on_remove_from_playlist: Option<EventHandler<usize>>,
     pub on_view_metadata: Option<EventHandler<usize>>,
     pub on_download_track: Option<EventHandler<usize>>,
+    /// Legacy: highlights every row with this path. Prefer `active_index`,
+    /// which stays correct when a playlist contains the same track twice.
     pub active_track: Option<std::path::PathBuf>,
+    /// Row (index into `tracks`) whose context menu is open.
+    #[props(default)]
+    pub active_index: Option<usize>,
     pub on_click_menu: Option<EventHandler<usize>>,
     pub on_close_menu: Option<EventHandler<()>>,
     pub actions: Option<Element>,

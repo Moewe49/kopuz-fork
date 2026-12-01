@@ -1,14 +1,14 @@
 use crate::NavigationController;
 use crate::constants::*;
-use crate::dots_menu::{DotsMenu, MenuAction};
+use crate::track_menu::{TrackContextMenu, TrackMenuSpec};
 use crate::queue_drag::{
     clear_dragged_queue_track, handle_select_click, is_queue_drag_enabled, set_dragged_queue_track,
     set_dragged_queue_tracks,
 };
 use config::MusicSource;
 use config::{AppConfig, UiStyle};
+use dioxus::html::input_data::MouseButton;
 use dioxus::prelude::*;
-use hooks::PlayerController;
 use reader::models::Track;
 
 pub(crate) fn copy_to_clipboard(text: &str) {
@@ -91,6 +91,11 @@ fn toast(msg: &str) {
     let _ = dioxus::document::eval(&js);
 }
 
+/// Hold time before a press counts as a long-press.
+const LONG_PRESS_MS: u64 = 600;
+/// Window in which a second open request (contextmenu + timer) is ignored.
+const MENU_REOPEN_GUARD_MS: u64 = 1000;
+
 #[component]
 pub fn TrackRow(
     track: Track,
@@ -121,7 +126,6 @@ pub fn TrackRow(
     #[props(default = None)] row_num: Option<usize>,
 ) -> Element {
     let config = use_context::<Signal<AppConfig>>();
-    let mut ctrl = use_context::<PlayerController>();
     let nav_ctrl = use_context::<NavigationController>();
     // Subscribe only to the specific config fields this row depends on, via
     // memos. Reading `config` directly would re-render every visible row on
@@ -140,204 +144,70 @@ pub fn TrackRow(
     let drag_track_normal_mouse = track.clone();
     let drag_selected_tracks_mouse = selected_queue_tracks.clone();
     let drag_selected_tracks_normal_mouse = selected_queue_tracks.clone();
-    let play_next_track_mouse = track.clone();
-    let play_next_track_normal = track.clone();
     let drag_cover_url = cover_url.as_ref().map(|url| url.as_ref().to_string());
     let drag_cover_url_normal = drag_cover_url.clone();
     let mut pending_queue_drag = use_signal(|| None::<(f64, f64)>);
     let mut pending_queue_drag_normal = use_signal(|| None::<(f64, f64)>);
     const QUEUE_DRAG_THRESHOLD_PX: f64 = 6.0;
-    let play_next_text = i18n::t("play_next").to_string();
-    let add_to_queue_text = i18n::t("add_to_queue").to_string();
-    let add_to_playlist_text = i18n::t("add_to_playlist").to_string();
-    let remove_from_playlist_text = i18n::t("remove_from_playlist").to_string();
-    let delete_song_text = i18n::t("delete").to_string();
-    let share_text = i18n::t("share_musicbrainz").to_string();
-    let view_metadata_text = i18n::t("view_metadata").to_string();
-
-    // Identifiers used to resolve the track's MusicBrainz page when sharing.
-    // Cloned once per layout closure (modern / normal) since each moves them in.
-    let share_modern = (
-        track.musicbrainz_release_id.clone(),
-        track.artist.clone(),
-        track.title.clone(),
-    );
-    let share_normal = share_modern.clone();
-
-    let mut actions = Vec::new();
-
-    let has_queue = on_queue.is_some();
-    if has_queue {
-        actions.push(MenuAction::new(
-            play_next_text.as_str(),
-            "fa-solid fa-forward-step",
-        ));
-        actions.push(MenuAction::new(
-            add_to_queue_text.as_str(),
-            "fa-solid fa-list-ul",
-        ));
-    }
-
-    actions.push(MenuAction::new(
-        add_to_playlist_text.as_str(),
-        "fa-solid fa-plus",
-    ));
-
-    let has_remove = on_remove_from_playlist.is_some();
-    if has_remove {
-        actions.push(MenuAction::new(
-            remove_from_playlist_text.as_str(),
-            "fa-solid fa-minus",
-        ));
-    }
-
-    let has_download = on_download.is_some();
     let is_server = *is_server_memo.read();
-    let has_download = has_download && is_server;
+    let mut menu_spec = TrackMenuSpec::for_track(&track);
+    menu_spec.has_queue = on_queue.is_some();
+    menu_spec.can_go_to_album = menu_spec.can_go_to_album && !is_album;
+    menu_spec.can_remove_from_playlist = on_remove_from_playlist.is_some();
+    menu_spec.can_select = on_select.is_some();
+    menu_spec.can_download = on_download.is_some() && is_server;
+    menu_spec.is_downloaded = is_downloaded;
+    menu_spec.is_downloading = is_downloading;
+    menu_spec.can_unfavorite = on_unfavorite.is_some();
+    menu_spec.can_view_metadata = on_view_metadata.is_some();
+    menu_spec.can_delete = !hide_delete;
+    // The "Select" menu entry turns selection mode on for this row.
+    let select_handler = on_select.map(|h| EventHandler::new(move |_: ()| h.call(true)));
 
-    if has_download {
-        let (dl_label, dl_icon) = if is_downloading {
-            ("Downloading...", "fa-solid fa-spinner fa-spin")
-        } else if is_downloaded {
-            ("Remove Download", "fa-solid fa-trash-can")
-        } else {
-            ("Download Offline", "fa-solid fa-download")
-        };
-        let mut action = MenuAction::new(dl_label, dl_icon);
-        if is_downloaded {
-            action = action.destructive();
-        }
-        actions.push(action);
-    }
 
-    // Placed after download and before the destructive delete. Its index is
-    // taken from the live length, so it never disturbs the fixed indices above
-    // (play-next / queue / add-to-playlist / remove / download).
-    let unfavorite_idx = if on_unfavorite.is_some() {
-        let idx = actions.len();
-        actions.push(MenuAction::new(
-            i18n::t("remove_from_favorites").to_string(),
-            "fa-solid fa-heart-crack",
-        ));
-        Some(idx)
-    } else {
-        None
-    };
-
-    let delete_action_idx = if !hide_delete {
-        let idx = actions.len();
-        actions.push(MenuAction::new(delete_song_text.as_str(), "fa-solid fa-trash").destructive());
-        Some(idx)
-    } else {
-        None
-    };
-
-    let share_idx = actions.len();
-    actions.push(MenuAction::new(
-        share_text.as_str(),
-        "fa-solid fa-share-nodes",
-    ));
-
-    let is_ytmusic_track = track.path.to_string_lossy().starts_with("ytmusic:");
-    let mix_idx = if is_ytmusic_track {
-        let idx = actions.len();
-        actions.push(MenuAction::new(
-            "Start radio",
-            "fa-solid fa-tower-broadcast",
-        ));
-        Some(idx)
-    } else {
-        None
-    };
-
-    let has_view_metadata = on_view_metadata.is_some();
-    let view_metadata_idx = if has_view_metadata {
-        let idx = actions.len();
-        actions.push(MenuAction::new(
-            view_metadata_text.as_str(),
-            "fa-solid fa-circle-info",
-        ));
-        Some(idx)
-    } else {
-        None
-    };
-
-    // Direct download (desktop only): YouTube Music + SoundCloud tracks can be
-    // saved as files via the yt-dlp Downloads page. Local files and the
-    // server-cache "Download Offline" above are separate paths. Mobile has no
-    // yt-dlp / Downloads route, so this entry is hidden there.
-    let dl_path_str = track.path.to_string_lossy();
-    let direct_download_url: Option<String> = if cfg!(any(target_os = "android", target_os = "ios"))
-    {
-        None
-    } else if is_ytmusic_track {
-        dl_path_str
-            .split(':')
-            .nth(1)
-            .filter(|s| !s.is_empty())
-            .map(|vid| format!("https://music.youtube.com/watch?v={vid}"))
-    } else if server::soundcloud::is_soundcloud_path(&dl_path_str) {
-        server::soundcloud::permalink_from_path(&dl_path_str)
-    } else {
-        None
-    };
-    let direct_download_idx = if direct_download_url.is_some() {
-        let idx = actions.len();
-        actions.push(MenuAction::new(
-            i18n::t("download_song").to_string(),
-            "fa-solid fa-download",
-        ));
-        Some(idx)
-    } else {
-        None
-    };
-    // One opener reused by both layouts; clones because each closure moves it.
-    let trigger_download = {
-        let url = direct_download_url.clone();
-        let nav = nav_ctrl;
-        move || {
-            if let Some(url) = url.clone() {
-                crate::soundcloud_search::open_downloads_with(
-                    url,
-                    nav,
-                    try_consume_context::<crate::soundcloud_search::YtdlpPrefillUrl>(),
-                );
-            }
-        }
-    };
-    let trigger_download_normal = trigger_download.clone();
-
-    let play_next_idx = if has_queue { Some(0) } else { None };
-    let add_to_queue_idx = if has_queue { Some(1) } else { None };
-    let add_to_playlist_idx = if has_queue { 2 } else { 0 };
-    let remove_action_idx = if has_remove {
-        Some(add_to_playlist_idx + 1)
-    } else {
-        None
-    };
-    let download_action_idx = if has_download {
-        add_to_playlist_idx + 1 + usize::from(has_remove)
-    } else {
-        0
-    };
-
-    let mut long_press_task = use_signal(|| None);
+    let mut long_press_task = use_signal(|| None::<dioxus::core::Task>);
     let mut long_press_occurred = use_signal(|| false);
+    let mut touch_origin = use_signal(|| None::<(f64, f64)>);
+    // Android fires `contextmenu` on long-press as well as our own timer; both
+    // paths open the menu through this guard so the second one cannot toggle
+    // it shut again.
+    let mut menu_just_opened = use_signal(|| false);
+
+    let mut open_menu = move || {
+        if *menu_just_opened.peek() {
+            return;
+        }
+        menu_just_opened.set(true);
+        spawn(async move {
+            utils::sleep(std::time::Duration::from_millis(MENU_REOPEN_GUARD_MS)).await;
+            menu_just_opened.set(false);
+        });
+        on_click_menu.call(());
+    };
 
     let mut start_long_press = move || {
+        // A fresh press always clears the flag so a swallowed click can never
+        // make the next tap a no-op.
+        long_press_occurred.set(false);
         if is_selection_mode {
             return;
         }
-        long_press_occurred.set(false);
-        if let Some(handler) = on_long_press {
-            let mut occurred = long_press_occurred;
-            let task = spawn(async move {
-                utils::sleep(std::time::Duration::from_millis(600)).await;
-                occurred.set(true);
-                handler.call(());
-            });
-            long_press_task.set(Some(task));
+        if let Some(task) = long_press_task.write().take() {
+            task.cancel();
         }
+        let mut occurred = long_press_occurred;
+        let task = spawn(async move {
+            utils::sleep(std::time::Duration::from_millis(LONG_PRESS_MS)).await;
+            occurred.set(true);
+            // Callers that still pass `on_long_press` keep their behaviour;
+            // otherwise long-press opens the context menu.
+            if let Some(handler) = on_long_press {
+                handler.call(());
+            } else {
+                open_menu();
+            }
+        });
+        long_press_task.set(Some(task));
     };
 
     let mut cancel_long_press = move || {
@@ -435,11 +305,16 @@ pub fn TrackRow(
                 draggable: "false",
                 ondoubleclick: move |_| { if !is_selection_mode { on_play.call(()); } },
                 onmousedown: move |evt| {
+                    // Right/middle buttons must not start a queue drag; right-click
+                    // opens the menu via oncontextmenu. The long-press timer is
+                    // touch-only (desktop has right-click).
+                    if evt.trigger_button() != Some(MouseButton::Primary) {
+                        return;
+                    }
                     if is_queue_drag_enabled() && (!is_selection_mode || is_selected) {
                         let coords = evt.client_coordinates();
                         pending_queue_drag.set(Some((coords.x, coords.y)));
                     }
-                    start_long_press();
                 },
                 onmousemove: move |evt| {
                     let drag_start = *pending_queue_drag.read();
@@ -448,6 +323,7 @@ pub fn TrackRow(
                         let dx = coords.x - start_x;
                         let dy = coords.y - start_y;
                         if dx.hypot(dy) >= QUEUE_DRAG_THRESHOLD_PX {
+                            cancel_long_press();
                             pending_queue_drag.set(None);
                             if is_selection_mode && !drag_selected_tracks_mouse.is_empty() {
                                 set_dragged_queue_tracks(
@@ -480,11 +356,36 @@ pub fn TrackRow(
                     cancel_long_press();
                     cancel_prewarm();
                 },
-                ontouchstart: move |_| start_long_press(),
-                ontouchend: move |_| cancel_long_press(),
+                ontouchstart: move |evt| {
+                    touch_origin.set(crate::track_menu::touch_point(&evt));
+                    start_long_press();
+                },
+                ontouchmove: move |evt| {
+                    let moved_far = match (*touch_origin.peek(), crate::track_menu::touch_point(&evt)) {
+                        (Some(o), Some(n)) => (n.0 - o.0).hypot(n.1 - o.1) > crate::track_menu::TOUCH_SLOP_PX,
+                        _ => true,
+                    };
+                    if moved_far {
+                        cancel_long_press();
+                    }
+                },
+                ontouchcancel: move |_| cancel_long_press(),
+                ontouchend: move |evt| {
+                    cancel_long_press();
+                    if *long_press_occurred.peek() {
+                        evt.prevent_default();
+                    }
+                },
                 oncontextmenu: move |evt| {
                     evt.prevent_default();
-                    if !is_selection_mode { on_click_menu.call(()); }
+                    pending_queue_drag.set(None);
+                    cancel_long_press();
+                    if cfg!(target_os = "android") {
+                        long_press_occurred.set(true);
+                    }
+                    if !is_selection_mode {
+                        open_menu();
+                    }
                 },
 
                 div { class: "flex items-center h-8",
@@ -651,61 +552,22 @@ pub fn TrackRow(
                         "flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
                     },
                     if !is_selection_mode {
-                        DotsMenu {
-                            actions,
+                        TrackContextMenu {
+                            track: track.clone(),
+                            spec: menu_spec,
                             is_open: is_menu_open,
                             on_open: move |_| on_click_menu.call(()),
                             on_close: move |_| on_close_menu.call(()),
                             button_class: "w-6 h-6 flex items-center justify-center rounded transition-colors hover:bg-white/10".to_string(),
                             anchor: "right".to_string(),
-                            on_action: move |idx: usize| {
-                                if let Some(play_next_idx) = play_next_idx
-                                    && idx == play_next_idx
-                                {
-                                    ctrl.queue_play_next(vec![play_next_track_mouse.clone()]);
-                                    on_close_menu.call(());
-                                    return;
-                                }
-                                if let Some(queue_idx) = add_to_queue_idx
-                                    && idx == queue_idx
-                                {
-                                    if let Some(handler) = on_queue {
-                                        handler.call(());
-                                        return;
-                                    }
-                                }
-                                if idx == add_to_playlist_idx {
-                                    on_add_to_playlist.call(());
-                                } else if remove_action_idx == Some(idx) {
-                                    if let Some(handler) = on_remove_from_playlist { handler.call(()); }
-                                } else if has_download && idx == download_action_idx {
-                                    if let Some(handler) = on_download { handler.call(()); }
-                                } else if idx == share_idx {
-                                    if is_ytmusic_track {
-                                        if let Some(vid) = track.path.to_string_lossy().split(':').nth(1) {
-                                            share_youtube_url(vid);
-                                        }
-                                    } else {
-                                        let (rid, artist, title) = share_modern.clone();
-                                        share_to_musicbrainz(rid, artist, title);
-                                    }
-                                    on_close_menu.call(());
-                                } else if mix_idx == Some(idx) {
-                                    start_radio_from(track.path.clone(), config, ctrl);
-                                    on_close_menu.call(());
-                                } else if view_metadata_idx == Some(idx) {
-                                    if let Some(handler) = on_view_metadata { handler.call(()); }
-                                    on_close_menu.call(());
-                                } else if direct_download_idx == Some(idx) {
-                                    trigger_download();
-                                    on_close_menu.call(());
-                                } else if unfavorite_idx == Some(idx) {
-                                    if let Some(handler) = on_unfavorite { handler.call(()); }
-                                    on_close_menu.call(());
-                                } else if Some(idx) == delete_action_idx {
-                                    on_delete.call(());
-                                }
-                            },
+                            on_queue,
+                            on_add_to_playlist,
+                            on_remove_from_playlist,
+                            on_select: select_handler,
+                            on_download,
+                            on_unfavorite,
+                            on_view_metadata,
+                            on_delete,
                         }
                     }
                 }
@@ -757,11 +619,16 @@ pub fn TrackRow(
                 }
             },
             onmousedown: move |evt| {
+                // Right/middle buttons must not start a queue drag; right-click
+                // opens the menu via oncontextmenu. The long-press timer is
+                // touch-only (desktop has right-click).
+                if evt.trigger_button() != Some(MouseButton::Primary) {
+                    return;
+                }
                 if is_queue_drag_enabled() && (!is_selection_mode || is_selected) {
                     let coords = evt.client_coordinates();
                     pending_queue_drag_normal.set(Some((coords.x, coords.y)));
                 }
-                start_long_press();
             },
             onmousemove: move |evt| {
                 let drag_start = *pending_queue_drag_normal.read();
@@ -770,6 +637,7 @@ pub fn TrackRow(
                     let dx = coords.x - start_x;
                     let dy = coords.y - start_y;
                     if dx.hypot(dy) >= QUEUE_DRAG_THRESHOLD_PX {
+                        cancel_long_press();
                         pending_queue_drag_normal.set(None);
                         if is_selection_mode && !drag_selected_tracks_normal_mouse.is_empty() {
                             set_dragged_queue_tracks(
@@ -802,12 +670,35 @@ pub fn TrackRow(
                 cancel_long_press();
                 cancel_prewarm();
             },
-            ontouchstart: move |_| start_long_press(),
-            ontouchend: move |_| cancel_long_press(),
+            ontouchstart: move |evt| {
+                touch_origin.set(crate::track_menu::touch_point(&evt));
+                start_long_press();
+            },
+            ontouchmove: move |evt| {
+                let moved_far = match (*touch_origin.peek(), crate::track_menu::touch_point(&evt)) {
+                    (Some(o), Some(n)) => (n.0 - o.0).hypot(n.1 - o.1) > crate::track_menu::TOUCH_SLOP_PX,
+                    _ => true,
+                };
+                if moved_far {
+                    cancel_long_press();
+                }
+            },
+            ontouchcancel: move |_| cancel_long_press(),
+            ontouchend: move |evt| {
+                cancel_long_press();
+                if *long_press_occurred.peek() {
+                    evt.prevent_default();
+                }
+            },
             oncontextmenu: move |evt| {
                 evt.prevent_default();
+                pending_queue_drag_normal.set(None);
+                cancel_long_press();
+                if cfg!(target_os = "android") {
+                    long_press_occurred.set(true);
+                }
                 if !is_selection_mode {
-                    on_click_menu.call(());
+                    open_menu();
                 }
             },
 
@@ -945,8 +836,9 @@ pub fn TrackRow(
 
             div { class: "flex items-center justify-end",
                 if !is_selection_mode {
-                    DotsMenu {
-                        actions,
+                    TrackContextMenu {
+                        track: track.clone(),
+                        spec: menu_spec,
                         is_open: is_menu_open,
                         on_open: move |_| on_click_menu.call(()),
                         on_close: move |_| on_close_menu.call(()),
@@ -956,114 +848,17 @@ pub fn TrackRow(
                             "opacity-0 group-hover:opacity-100 focus:opacity-100".to_string()
                         },
                         anchor: "right".to_string(),
-                        on_action: move |idx: usize| {
-                            if let Some(play_next_idx) = play_next_idx
-                                && idx == play_next_idx
-                            {
-                                ctrl.queue_play_next(vec![play_next_track_normal.clone()]);
-                                on_close_menu.call(());
-                                return;
-                            }
-                            if let Some(queue_idx) = add_to_queue_idx {
-                                if idx == queue_idx {
-                                    if let Some(handler) = on_queue {
-                                        handler.call(());
-                                    }
-                                    return;
-                                }
-                            }
-
-                            if idx == add_to_playlist_idx {
-                                on_add_to_playlist.call(());
-                            } else if remove_action_idx == Some(idx) {
-                                if let Some(handler) = on_remove_from_playlist {
-                                    handler.call(());
-                                }
-                            } else if has_download && idx == download_action_idx {
-                                if let Some(handler) = on_download {
-                                    handler.call(());
-                                }
-                            } else if idx == share_idx {
-                                if is_ytmusic_track {
-                                    if let Some(vid) = track.path.to_string_lossy().split(':').nth(1) {
-                                        share_youtube_url(vid);
-                                    }
-                                } else {
-                                    let (rid, artist, title) = share_normal.clone();
-                                    share_to_musicbrainz(rid, artist, title);
-                                }
-                                on_close_menu.call(());
-                            } else if mix_idx == Some(idx) {
-                                start_radio_from(track.path.clone(), config, ctrl);
-                                on_close_menu.call(());
-                            } else if view_metadata_idx == Some(idx) {
-                                if let Some(handler) = on_view_metadata {
-                                    handler.call(());
-                                }
-                                on_close_menu.call(());
-                            } else if direct_download_idx == Some(idx) {
-                                trigger_download_normal();
-                                on_close_menu.call(());
-                            } else if unfavorite_idx == Some(idx) {
-                                if let Some(handler) = on_unfavorite {
-                                    handler.call(());
-                                }
-                                on_close_menu.call(());
-                            } else if Some(idx) == delete_action_idx {
-                                on_delete.call(());
-                            }
-                        },
+                        on_queue,
+                        on_add_to_playlist,
+                        on_remove_from_playlist,
+                        on_select: select_handler,
+                        on_download,
+                        on_unfavorite,
+                        on_view_metadata,
+                        on_delete,
                     }
                 }
             }
         }
     };
-}
-
-fn start_radio_from(
-    track_path: std::path::PathBuf,
-    config: Signal<AppConfig>,
-    mut ctrl: PlayerController,
-) {
-    let video_id = match track_path
-        .to_string_lossy()
-        .split(':')
-        .nth(1)
-        .map(|s| s.to_string())
-    {
-        Some(id) if !id.is_empty() => id,
-        _ => return,
-    };
-    // Mix radio works anonymously — start_mix hits /next with no auth
-    // when cookies are empty. Pass whatever token we have (empty for
-    // anonymous mode) instead of bailing on missing cookies.
-    let cookies = config
-        .peek()
-        .server
-        .as_ref()
-        .and_then(|s| s.access_token.clone())
-        .unwrap_or_default();
-    spawn(async move {
-        let yt = server::ytmusic::YouTubeMusicClient::with_cookies(cookies);
-        match yt.start_mix(&video_id).await {
-            Ok(tracks) if !tracks.is_empty() => {
-                ctrl.play_queue_linear(tracks.clone());
-                // The radio is playing; now fetch a second opinion from the
-                // artist graph and weave it into what has not been reached
-                // yet. Doing this before starting playback would put several
-                // seconds of MusicBrainz between a button press and any sound.
-                dioxus::core::spawn_forever(async move {
-                    let extra = server::recommend::song_radio_companion(
-                        &tracks,
-                        &std::collections::HashSet::new(),
-                    )
-                    .await;
-                    let mut ctrl = ctrl;
-                    ctrl.blend_into_upcoming(extra);
-                });
-            }
-            Ok(_) => eprintln!("[yt-mix] empty queue for seed {video_id}"),
-            Err(e) => eprintln!("[yt-mix] failed for seed {video_id}: {e}"),
-        }
-    });
 }
