@@ -112,6 +112,8 @@ pub async fn remove_from_playlist(
     video_id: &str,
     cookies: &str,
 ) -> Result<(), String> {
+    // Same id normalisation as delete_playlist: edit_playlist wants the bare id.
+    let playlist_id = playlist_id.strip_prefix("VL").unwrap_or(playlist_id);
     let body = json!({
         "context": { "client": ytmusic_context()["client"], "user": { "lockedSafetyMode": false } },
         "playlistId": playlist_id,

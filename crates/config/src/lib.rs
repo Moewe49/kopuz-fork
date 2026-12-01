@@ -505,7 +505,22 @@ pub struct HomeSection {
     pub enabled: bool,
 }
 
+/// Default order: personal sections first, generic catalogue rows at the bottom.
 pub const HOME_SECTION_KEYS: &[&str] = &[
+    "hero",
+    "for_you",
+    "continue_listening",
+    "made_for_you",
+    "top_artists",
+    "playlists",
+    "recently_added",
+    "new_releases",
+    "listen_now",
+];
+
+/// The default order before the "for you" rework; only lists in exactly this
+/// order (enabled flags ignored) are reordered by the v1 migration.
+const LEGACY_HOME_SECTION_KEYS: &[&str] = &[
     "hero",
     "continue_listening",
     "listen_now",
@@ -515,6 +530,12 @@ pub const HOME_SECTION_KEYS: &[&str] = &[
     "recently_added",
     "playlists",
 ];
+
+/// Generic (non-personal) sections that the v1 migration pushes to the end.
+const GENERIC_HOME_SECTIONS: &[&str] = &["recently_added", "new_releases", "listen_now"];
+
+/// Bumped whenever the home layout migration needs to run again.
+pub const HOME_SECTIONS_VERSION: u32 = 1;
 
 pub fn default_home_sections() -> Vec<HomeSection> {
     HOME_SECTION_KEYS
@@ -701,6 +722,9 @@ pub struct AppConfig {
     pub hero_height: u32,
     #[serde(default = "default_home_sections")]
     pub home_sections: Vec<HomeSection>,
+    /// Which layout migration `home_sections` has been through (0 = legacy).
+    #[serde(default)]
+    pub home_sections_version: u32,
     #[serde(default)]
     pub recently_played: Vec<String>,
     #[serde(default)]
@@ -1054,6 +1078,7 @@ impl Default for AppConfig {
             ui_style: UiStyle::Normal,
             hero_height: default_hero_height(),
             home_sections: default_home_sections(),
+            home_sections_version: HOME_SECTIONS_VERSION,
             recently_played: Vec::new(),
             recently_played_server: Vec::new(),
             listen_now_style: ListenNowStyle::default(),
@@ -1113,14 +1138,52 @@ impl AppConfig {
                 self.home_sections.push(s);
             }
         }
+        // One-time: only a list still in the old default order is reordered;
+        // customised orders are left alone. Checked before `for_you` is added.
+        let reorder = self.home_sections_version < HOME_SECTIONS_VERSION
+            && self
+                .home_sections
+                .iter()
+                .map(|s| s.key.as_str())
+                .filter(|k| *k != "for_you")
+                .eq(LEGACY_HOME_SECTION_KEYS.iter().copied());
+        // Decided before the loop: a missing hero is appended to the end by it,
+        // which must not drag the personal row down there as well (an empty list
+        // is simply rebuilt in the default order).
+        let had_hero = seen.contains("hero") || self.home_sections.is_empty();
         for key in HOME_SECTION_KEYS {
-            if !seen.contains(*key) {
-                self.home_sections.push(HomeSection {
-                    key: (*key).to_string(),
-                    enabled: true,
-                });
+            if seen.contains(*key) {
+                continue;
+            }
+            let section = HomeSection {
+                key: (*key).to_string(),
+                enabled: true,
+            };
+            if *key == "for_you" {
+                // Personal row belongs right below the hero.
+                let at = if had_hero {
+                    self.home_sections
+                        .iter()
+                        .position(|s| s.key == "hero")
+                        .map_or(0, |i| i + 1)
+                } else {
+                    0
+                };
+                self.home_sections.insert(at, section);
+            } else {
+                self.home_sections.push(section);
             }
         }
+        if reorder {
+            // Generic rows sink to the bottom; relative order and enabled
+            // flags are kept.
+            let (generic, mut rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.home_sections)
+                .into_iter()
+                .partition(|s| GENERIC_HOME_SECTIONS.contains(&s.key.as_str()));
+            rest.extend(generic);
+            self.home_sections = rest;
+        }
+        self.home_sections_version = self.home_sections_version.max(HOME_SECTIONS_VERSION);
     }
 
     pub fn migrate_servers(&mut self) {
@@ -1428,5 +1491,175 @@ mod tests {
             config.music_directory,
             vec![PathBuf::from("/music"), PathBuf::from("/archive")]
         );
+    }
+
+    fn keys(c: &AppConfig) -> Vec<&str> {
+        c.home_sections.iter().map(|s| s.key.as_str()).collect()
+    }
+
+    fn legacy(keys: &[&str]) -> AppConfig {
+        let mut c = AppConfig::default();
+        c.home_sections_version = 0;
+        c.home_sections = keys
+            .iter()
+            .map(|k| super::HomeSection {
+                key: (*k).to_string(),
+                enabled: true,
+            })
+            .collect();
+        c
+    }
+
+    #[test]
+    fn fresh_default_order_is_personal_first() {
+        let c = AppConfig::default();
+        assert_eq!(
+            keys(&c),
+            vec![
+                "hero",
+                "for_you",
+                "continue_listening",
+                "made_for_you",
+                "top_artists",
+                "playlists",
+                "recently_added",
+                "new_releases",
+                "listen_now"
+            ]
+        );
+        let mut m = c.clone();
+        m.migrate_home_sections();
+        assert_eq!(m.home_sections, c.home_sections);
+    }
+
+    #[test]
+    fn old_saved_list_gets_for_you_after_hero_and_generic_last() {
+        let mut c = legacy(&[
+            "hero",
+            "continue_listening",
+            "listen_now",
+            "top_artists",
+            "new_releases",
+            "made_for_you",
+            "recently_added",
+            "playlists",
+        ]);
+        c.migrate_home_sections();
+        assert_eq!(
+            keys(&c),
+            vec![
+                "hero",
+                "for_you",
+                "continue_listening",
+                "top_artists",
+                "made_for_you",
+                "playlists",
+                "listen_now",
+                "new_releases",
+                "recently_added"
+            ]
+        );
+        assert_eq!(c.home_sections_version, super::HOME_SECTIONS_VERSION);
+    }
+
+    #[test]
+    fn customised_order_is_preserved_and_for_you_inserted_once() {
+        let mut c = legacy(&["hero", "listen_now", "playlists", "top_artists"]);
+        c.migrate_home_sections();
+        let k = keys(&c);
+        assert_eq!(&k[..4], &["hero", "for_you", "listen_now", "playlists"]);
+        assert_eq!(k.iter().filter(|x| **x == "for_you").count(), 1);
+        assert_eq!(c.home_sections_version, super::HOME_SECTIONS_VERSION);
+        let before = c.home_sections.clone();
+        c.migrate_home_sections();
+        assert_eq!(c.home_sections, before);
+    }
+
+    #[test]
+    fn migration_is_idempotent_and_respects_later_customisation() {
+        let mut c = legacy(&["hero", "listen_now", "playlists"]);
+        c.migrate_home_sections();
+        // User moves listen_now to the top afterwards.
+        let i = c.home_sections.iter().position(|s| s.key == "listen_now").unwrap();
+        let s = c.home_sections.remove(i);
+        c.home_sections.insert(0, s);
+        let before = c.home_sections.clone();
+        c.migrate_home_sections();
+        assert_eq!(c.home_sections, before);
+    }
+
+    #[test]
+    fn disabled_sections_stay_disabled() {
+        let mut c = legacy(&["hero", "listen_now", "playlists"]);
+        c.home_sections[1].enabled = false;
+        c.migrate_home_sections();
+        let listen = c.home_sections.iter().find(|s| s.key == "listen_now").unwrap();
+        assert!(!listen.enabled);
+        assert!(c.home_sections.iter().any(|s| s.key == "for_you" && s.enabled));
+    }
+
+    #[test]
+    fn empty_list_gets_the_default_order() {
+        let mut c = legacy(&[]);
+        c.migrate_home_sections();
+        assert_eq!(keys(&c), super::HOME_SECTION_KEYS.to_vec());
+        assert!(c.home_sections.iter().all(|s| s.enabled));
+        assert_eq!(c.home_sections_version, super::HOME_SECTIONS_VERSION);
+    }
+
+    #[test]
+    fn duplicate_keys_keep_the_first_entry() {
+        let mut c = legacy(&["hero", "playlists", "hero", "playlists"]);
+        c.home_sections[2].enabled = false;
+        c.home_sections[1].enabled = false;
+        c.migrate_home_sections();
+        let k = keys(&c);
+        assert_eq!(k.iter().filter(|x| **x == "hero").count(), 1);
+        assert_eq!(k.iter().filter(|x| **x == "playlists").count(), 1);
+        assert!(c.home_sections.iter().find(|s| s.key == "hero").unwrap().enabled);
+        assert!(!c.home_sections.iter().find(|s| s.key == "playlists").unwrap().enabled);
+    }
+
+    #[test]
+    fn unknown_keys_are_dropped() {
+        let mut c = legacy(&["hero", "bogus", "playlists", ""]);
+        c.migrate_home_sections();
+        assert!(!keys(&c).iter().any(|k| *k == "bogus" || k.is_empty()));
+        assert_eq!(c.home_sections.len(), super::HOME_SECTION_KEYS.len());
+    }
+
+    #[test]
+    fn missing_hero_puts_for_you_first() {
+        let mut c = legacy(&["playlists", "top_artists"]);
+        c.migrate_home_sections();
+        let k = keys(&c);
+        assert_eq!(k[0], "for_you");
+        assert_eq!(k.iter().filter(|x| **x == "for_you").count(), 1);
+        assert!(k.contains(&"hero"));
+    }
+
+    #[test]
+    fn newer_stored_version_is_left_alone() {
+        let mut c = AppConfig::default();
+        c.home_sections_version = super::HOME_SECTIONS_VERSION + 5;
+        let before = c.home_sections.clone();
+        c.migrate_home_sections();
+        assert_eq!(c.home_sections, before);
+        assert_eq!(c.home_sections_version, super::HOME_SECTIONS_VERSION + 5);
+        // A legacy-ordered list is not reordered either (version says it ran).
+        let mut l = legacy(&[
+            "hero",
+            "continue_listening",
+            "listen_now",
+            "top_artists",
+            "new_releases",
+            "made_for_you",
+            "recently_added",
+            "playlists",
+        ]);
+        l.home_sections_version = super::HOME_SECTIONS_VERSION + 1;
+        l.migrate_home_sections();
+        assert_eq!(keys(&l)[2], "continue_listening");
+        assert_eq!(keys(&l)[3], "listen_now");
     }
 }

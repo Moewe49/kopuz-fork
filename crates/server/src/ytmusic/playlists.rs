@@ -100,9 +100,37 @@ pub async fn get_playlist_entries(
     playlist_id: &str,
     cookies: &str,
 ) -> Result<Vec<Track>, String> {
+    get_playlist_entries_with_meta(playlist_id, cookies)
+        .await
+        .map(|(tracks, _)| tracks)
+}
+
+/// Like [`get_playlist_entries`], additionally reporting whether the
+/// signed-in user may edit the playlist (see [`response_is_editable`]).
+pub async fn get_playlist_entries_with_meta(
+    playlist_id: &str,
+    cookies: &str,
+) -> Result<(Vec<Track>, bool), String> {
     let mut out = Vec::new();
-    stream_playlist_entries(playlist_id, cookies, |batch| out.extend(batch)).await?;
-    Ok(out)
+    let editable = stream_playlist_inner(playlist_id, cookies, |batch| out.extend(batch)).await?;
+    Ok((out, editable))
+}
+
+/// True when a `VL<id>` browse response belongs to a playlist the viewer can
+/// edit. YT Music's web UI only shows edit controls for those, and the header
+/// is then wrapped in `musicEditablePlaylistDetailHeaderRenderer`; other
+/// playlists carry a plain `musicResponsiveHeaderRenderer` /
+/// `musicDetailHeaderRenderer`. Anonymous requests never get the editable
+/// header.
+pub fn response_is_editable(v: &Value) -> bool {
+    match v {
+        Value::Object(map) => {
+            map.contains_key("musicEditablePlaylistDetailHeaderRenderer")
+                || map.values().any(response_is_editable)
+        }
+        Value::Array(items) => items.iter().any(response_is_editable),
+        _ => false,
+    }
 }
 
 /// Same playlist walk as `get_playlist_entries`, but fires `on_batch`
@@ -113,8 +141,22 @@ pub async fn get_playlist_entries(
 pub async fn stream_playlist_entries<F>(
     playlist_id: &str,
     cookies: &str,
-    mut on_batch: F,
+    on_batch: F,
 ) -> Result<(), String>
+where
+    F: FnMut(Vec<Track>),
+{
+    stream_playlist_inner(playlist_id, cookies, on_batch)
+        .await
+        .map(|_| ())
+}
+
+/// Shared walk; returns the editable flag of the first response.
+async fn stream_playlist_inner<F>(
+    playlist_id: &str,
+    cookies: &str,
+    mut on_batch: F,
+) -> Result<bool, String>
 where
     F: FnMut(Vec<Track>),
 {
@@ -128,6 +170,8 @@ where
     // instead of erroring "SAPISID missing".
     let auth = if cookies.is_empty() { None } else { Some(cookies) };
     let resp: Value = innertube::browse_maybe_auth(&browse_id, auth).await?;
+    // Anonymous responses can't be "editable"; skip the tree walk.
+    let editable = auth.is_some() && response_is_editable(&resp);
     let (raw_first, mut next) = walk_playlist_shelf(&resp);
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let first: Vec<Track> = raw_first
@@ -153,7 +197,7 @@ where
         on_batch(unique);
         next = next_token;
     }
-    Ok(())
+    Ok(editable)
 }
 
 /// Recursively look for a `signInEndpoint` object key in the response.
@@ -179,4 +223,22 @@ fn keep_unique(t: &Track, seen: &mut std::collections::HashSet<String>) -> bool 
         .unwrap_or("")
         .to_string();
     !id.is_empty() && seen.insert(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn detects_editable_header() {
+        let v = json!({"contents": {"x": [{"musicEditablePlaylistDetailHeaderRenderer": {}}]}});
+        assert!(response_is_editable(&v));
+    }
+
+    #[test]
+    fn plain_header_is_not_editable() {
+        let v = json!({"header": {"musicResponsiveHeaderRenderer": {}}});
+        assert!(!response_is_editable(&v));
+    }
 }

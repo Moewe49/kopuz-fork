@@ -7,10 +7,15 @@ use rand::seq::SliceRandom;
 use reader::{Album, FavoritesStore, Library, PlaylistStore, Track};
 use std::collections::HashMap;
 
+use crate::for_you_view::{self, ForYouRow};
 use crate::server::discover::ShelfRow;
 use crate::server::mix_pipeline::{self, MIX_STATE};
 
 type AlbumCard = (String, String, String, Option<String>);
+
+fn normalize_artist_key(value: &str) -> String {
+    value.trim().to_lowercase()
+}
 
 fn is_unknown_artist(value: &str) -> bool {
     let normalized = value.trim().to_lowercase();
@@ -25,6 +30,7 @@ fn is_unknown_album(value: &str) -> bool {
 fn section_label(key: &str) -> String {
     let i18n_key = match key {
         "hero" => "home_section_hero",
+        "for_you" => "home_section_for_you",
         "continue_listening" => "home_section_continue_listening",
         "listen_now" => "home_section_listen_now",
         "top_artists" => "home_section_top_artists",
@@ -201,6 +207,40 @@ pub fn JellyfinHome(
             let mut ctrl = ctrl;
             ctrl.play_queue_linear(tracks);
         }
+    });
+
+    let on_play_tracks = EventHandler::new(move |(tracks, idx): (Vec<Track>, usize)| {
+        let mut ctrl = ctrl;
+        ctrl.play_queue_linear(for_you_view::rotate_from(tracks, idx));
+    });
+
+    // Personal "For You" rows ranked on-device. Computed in a memo, not per
+    // render; the play log loads off-thread and until then only the play
+    // history is used.
+    let play_events = for_you_view::use_play_events(config);
+    let for_you_rows = use_memo(move || -> Vec<ForYouRow> {
+        let lib = library.read();
+        let conf = config.read();
+        let favs = favorites_store.read().jellyfin_favorites.clone();
+        let events = play_events.read();
+        let sections = for_you_view::build_sections(
+            &lib.jellyfin_tracks,
+            &lib.jellyfin_albums,
+            &conf.play_history,
+            &conf.recently_played_server,
+            &favs,
+            events.as_ref().map(|v| v.as_slice()),
+        );
+        let rows = for_you_view::rows_from_sections(
+            &sections,
+            |t| track_cover_url(&conf, t),
+            |a| album_cover_url(&conf, a),
+        );
+        for_you_view::with_cold_start_hint(
+            rows,
+            &conf.play_history,
+            events.as_ref().map(|v| v.as_slice()),
+        )
     });
 
     // ShelfRow wants pair handlers; the home only has single-arg ones. Adapt:
@@ -489,10 +529,28 @@ pub fn JellyfinHome(
     let jellyfin_artists = use_memo(move || {
         let lib = library.read();
         let conf = config.read();
+        // Most-played artists first; ties keep library order.
+        // Keyed by the normalised name so "Foo" / "foo" count as one artist.
+        let mut artist_plays: HashMap<String, u64> = HashMap::new();
+        for track in &lib.jellyfin_tracks {
+            if let Some(rec) = conf.play_history.get(track.path.to_string_lossy().as_ref()) {
+                *artist_plays.entry(normalize_artist_key(&track.artist)).or_insert(0) +=
+                    rec.plays;
+            }
+        }
+        let mut ranked: Vec<&Track> = lib.jellyfin_tracks.iter().collect();
+        ranked.sort_by_key(|t| {
+            std::cmp::Reverse(
+                artist_plays
+                    .get(&normalize_artist_key(&t.artist))
+                    .copied()
+                    .unwrap_or(0),
+            )
+        });
         let mut unique_artists = std::collections::HashSet::new();
         let mut artist_list = Vec::new();
         let offline = *is_offline.read();
-        for track in &lib.jellyfin_tracks {
+        for track in ranked {
             if offline {
                 let s = track.path.to_string_lossy();
                 let id = s.split(':').nth(1).unwrap_or(&s);
@@ -508,7 +566,7 @@ pub fn JellyfinHome(
             if is_unknown_artist(&track.artist) {
                 continue;
             }
-            if unique_artists.insert(track.artist.clone()) {
+            if unique_artists.insert(normalize_artist_key(&track.artist)) {
                 let cover_url = track_cover_url(&conf, track);
                 artist_list.push((track.artist.clone(), cover_url));
             }
@@ -697,6 +755,7 @@ pub fn JellyfinHome(
                                     jellyfin_hero_cover(),
                                     continue_listening(),
                                     hero_entry(),
+                                    for_you_rows(),
                                     jellyfin_artists(),
                                     new_releases(),
                                     made_for_you(),
@@ -706,6 +765,7 @@ pub fn JellyfinHome(
                                     on_select_album,
                                     on_play_album,
                                     on_play_track,
+                                    on_play_tracks,
                                     on_select_playlist,
                                     on_search_artist,
                                     on_play_mix,
@@ -735,6 +795,7 @@ fn render_server_section(
     hero_cover: Option<String>,
     continue_listening: Vec<(Track, Option<Album>, Option<String>)>,
     hero_entry: Option<(Track, Option<Album>, Option<String>)>,
+    for_you_rows: Vec<ForYouRow>,
     artists: Vec<(String, Option<String>)>,
     new_releases: Vec<AlbumCard>,
     made_for_you: (String, Vec<AlbumCard>),
@@ -746,6 +807,7 @@ fn render_server_section(
     on_select_album: EventHandler<String>,
     on_play_album: EventHandler<String>,
     on_play_track: EventHandler<Track>,
+    on_play_tracks: EventHandler<(Vec<Track>, usize)>,
     on_select_playlist: EventHandler<String>,
     on_search_artist: EventHandler<String>,
     on_play_mix: EventHandler<String>,
@@ -754,6 +816,14 @@ fn render_server_section(
     scroll_container: impl Fn(&str, i32) + Copy + 'static,
 ) -> Element {
     match key {
+        "for_you" => for_you_view::render_for_you(
+            for_you_rows,
+            is_modern,
+            on_select_album,
+            on_play_album,
+            on_play_tracks,
+            scroll_container,
+        ),
         "hero" => rsx! {
             ServerHeroBanner {
                 library,

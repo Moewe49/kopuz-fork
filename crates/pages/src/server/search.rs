@@ -36,6 +36,7 @@ pub fn JellyfinSearch(
     let mut selected_genre = use_signal(|| None::<String>);
 
     let mut active_menu_track = use_signal(|| None::<std::path::PathBuf>);
+    let mut active_menu_index = use_signal(|| None::<usize>);
     let mut show_playlist_modal = use_signal(|| false);
     let selected_track_for_playlist = use_signal(|| None::<std::path::PathBuf>);
 
@@ -149,6 +150,7 @@ pub fn JellyfinSearch(
                         }
                         show_playlist_modal.set(false);
                         active_menu_track.set(None);
+                        active_menu_index.set(None);
                     },
                     on_create_playlist: move |name: String| {
                         if let Some(path) = selected_track_for_playlist.read().clone() {
@@ -206,6 +208,7 @@ pub fn JellyfinSearch(
                         }
                         show_playlist_modal.set(false);
                         active_menu_track.set(None);
+                        active_menu_index.set(None);
                     },
                 }
             }
@@ -227,7 +230,7 @@ pub fn JellyfinSearch(
                     current_song_progress,
                     queue,
                     current_queue_index,
-                    active_menu_track,
+                    active_menu_index,
                     show_playlist_modal,
                     selected_track_for_playlist,
                 }

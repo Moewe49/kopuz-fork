@@ -135,6 +135,85 @@ fn record_play(config: &mut AppConfig, track_id: &str, track: &reader::models::T
     ));
 }
 
+/// A track the user left early: `(key, heard secs, duration secs)`.
+#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+type LeftEarly = (String, u64, u64);
+
+/// Watches which track is current and how far it got, so a track change that
+/// was not a finished play can be logged as a skip. Fed once per tick.
+///
+/// Android does this natively in `android_exo`; here it is the desktop path.
+#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+#[derive(Debug, Default)]
+struct SkipWatch {
+    path: Option<String>,
+    /// Audio was seen playing for this track (a track that never started, e.g.
+    /// a failed stream, is not a skip).
+    started: bool,
+    /// Finished (or died) on its own: recorded by the end-of-track paths.
+    completed: bool,
+    heard_secs: u64,
+    dur_secs: u64,
+}
+
+#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+impl SkipWatch {
+    /// Report the tick's state. Returns the track that was just left early,
+    /// if the current track changed and the old one counts as a skip.
+    fn observe(
+        &mut self,
+        path: Option<&str>,
+        playing: bool,
+        progress_secs: u64,
+        dur_secs: u64,
+    ) -> Option<LeftEarly> {
+        if self.path.as_deref() != path {
+            let left = self.finish();
+            // The first tick of a track still shows the previous track's
+            // position/play state, so nothing is read from it.
+            *self = Self {
+                path: path.map(str::to_string),
+                ..Self::default()
+            };
+            return left;
+        }
+        // Repeat-one, a single-track loop or the same path queued twice: the
+        // path stays the same, so a finished pass that starts over again is a
+        // fresh pass that can be skipped again.
+        if self.completed && playing && progress_secs <= 1 {
+            *self = Self {
+                path: self.path.take(),
+                ..Self::default()
+            };
+        }
+        if self.path.is_some() && playing {
+            self.started = true;
+            // Furthest point reached, not the playhead: scrubbing back near the
+            // start after listening a while must not turn the exit into a skip.
+            self.heard_secs = self.heard_secs.max(progress_secs);
+            self.dur_secs = dur_secs;
+        }
+        None
+    }
+
+    /// The current track ended on its own (natural end, crossfade, dead stream).
+    fn mark_completed(&mut self) {
+        self.completed = true;
+    }
+
+    fn finish(&self) -> Option<LeftEarly> {
+        let path = self.path.as_ref()?;
+        // Radio (`u64::MAX`) has no length to skip out of; 0 heard seconds is
+        // indistinguishable from a stream that never produced sound.
+        let skipped = self.started
+            && !self.completed
+            && self.heard_secs > 0
+            && self.dur_secs != u64::MAX
+            && ::config::plays::is_skip(self.heard_secs, self.dur_secs);
+        skipped.then(|| (path.clone(), self.heard_secs, self.dur_secs))
+    }
+}
+
 pub fn use_player_task(ctrl: PlayerController) {
     #[cfg(not(target_arch = "wasm32"))]
     let presence: Option<Arc<Presence>> = use_context();
@@ -334,6 +413,8 @@ pub fn use_player_task(ctrl: PlayerController) {
             // listener plays something new (a fresh generation).
             let mut halted_on_gen: Option<usize> = None;
             let mut last_recent_path: Option<String> = None;
+            #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+            let mut skip_watch = SkipWatch::default();
             #[cfg(not(target_arch = "wasm32"))]
             let bg_notify = BG_NOTIFY.get_or_init(tokio::sync::Notify::new);
             let mut jellyfin_client_cache: Option<(JellyfinCacheKey, Arc<JellyfinClient>)> = None;
@@ -419,6 +500,23 @@ pub fn use_player_task(ctrl: PlayerController) {
                 }
 
                 let is_playing = *ctrl.is_playing.read();
+
+                // A track change that was not a finished play is a skip.
+                #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+                {
+                    let path = ctrl
+                        .get_track_at(*ctrl.current_queue_index.peek())
+                        .map(|t| t.path.to_string_lossy().to_string());
+                    let playing = is_playing && !*ctrl.is_loading.peek();
+                    if let Some((id, heard, dur)) = skip_watch.observe(
+                        path.as_deref(),
+                        playing,
+                        *ctrl.current_song_progress.peek(),
+                        *ctrl.current_song_duration.peek(),
+                    ) {
+                        ::config::plays::record_skip(&::config::plays::skip_now(&id, heard, dur));
+                    }
+                }
 
                 {
                     let current_path: Option<String> = {
@@ -838,6 +936,7 @@ pub fn use_player_task(ctrl: PlayerController) {
                         {
                             crossfade_triggered_for_gen = Some(current_gen);
                             ctrl.skip_in_progress.set(true);
+                            skip_watch.mark_completed();
                             {
                                 let mut config_write = config.write();
                                 let idx = *ctrl.current_queue_index.peek();
@@ -878,6 +977,9 @@ pub fn use_player_task(ctrl: PlayerController) {
                             && !*ctrl.skip_in_progress.read()
                         {
                             ctrl.skip_in_progress.set(true);
+                            // Whatever happens next (finish, dead stream, sleep
+                            // stop) the listener did not skip this track.
+                            skip_watch.mark_completed();
 
                             // A track that "completed" in the first few seconds of
                             // a song that is really minutes long did not finish —
@@ -1028,4 +1130,77 @@ pub fn use_player_task(ctrl: PlayerController) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod skip_watch_tests {
+    use super::*;
+
+    fn tick(w: &mut SkipWatch, path: &str, secs: u64, dur: u64) -> Option<LeftEarly> {
+        w.observe(Some(path), true, secs, dur)
+    }
+
+    #[test]
+    fn leaving_early_is_a_skip() {
+        let mut w = SkipWatch::default();
+        assert_eq!(tick(&mut w, "a", 0, 200), None);
+        assert_eq!(tick(&mut w, "a", 1, 200), None);
+        assert_eq!(tick(&mut w, "a", 12, 200), None);
+        assert_eq!(tick(&mut w, "b", 0, 180), Some(("a".to_string(), 12, 200)));
+    }
+
+    #[test]
+    fn leaving_late_or_after_completion_is_not() {
+        let mut w = SkipWatch::default();
+        tick(&mut w, "a", 0, 200);
+        tick(&mut w, "a", 120, 200);
+        assert_eq!(tick(&mut w, "b", 0, 200), None, "heard 60 %");
+        tick(&mut w, "b", 0, 200);
+        tick(&mut w, "b", 5, 200);
+        w.mark_completed();
+        assert_eq!(tick(&mut w, "c", 0, 200), None, "ended on its own");
+    }
+
+    #[test]
+    fn never_started_or_radio_is_not_a_skip() {
+        let mut w = SkipWatch::default();
+        w.observe(Some("a"), false, 0, 200);
+        w.observe(Some("a"), false, 0, 200);
+        assert_eq!(w.observe(Some("b"), false, 0, 200), None);
+        tick(&mut w, "b", 0, 200);
+        assert_eq!(tick(&mut w, "c", 0, 200), None, "heard 0 s");
+        tick(&mut w, "c", 0, u64::MAX);
+        tick(&mut w, "c", 3, u64::MAX);
+        assert_eq!(tick(&mut w, "d", 0, 200), None, "radio");
+    }
+
+    #[test]
+    fn scrubbing_back_after_listening_is_not_a_skip() {
+        let mut w = SkipWatch::default();
+        tick(&mut w, "a", 0, 200);
+        tick(&mut w, "a", 150, 200);
+        tick(&mut w, "a", 5, 200);
+        assert_eq!(tick(&mut w, "b", 0, 200), None, "furthest point was 75 %");
+    }
+
+    #[test]
+    fn repeat_one_starts_a_fresh_pass_that_can_be_skipped() {
+        let mut w = SkipWatch::default();
+        tick(&mut w, "a", 0, 200);
+        tick(&mut w, "a", 199, 200);
+        w.mark_completed();
+        // Same path loops back to the start (repeat-one).
+        tick(&mut w, "a", 0, 200);
+        tick(&mut w, "a", 8, 200);
+        assert_eq!(tick(&mut w, "b", 0, 200), Some(("a".to_string(), 8, 200)));
+    }
+
+    #[test]
+    fn pause_keeps_heard_and_queue_end_counts() {
+        let mut w = SkipWatch::default();
+        tick(&mut w, "a", 0, 0);
+        tick(&mut w, "a", 20, 0);
+        w.observe(Some("a"), false, 0, 0);
+        assert_eq!(w.observe(None, false, 0, 0), Some(("a".to_string(), 20, 0)));
+    }
 }

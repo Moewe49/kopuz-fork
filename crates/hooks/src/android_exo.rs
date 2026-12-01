@@ -26,6 +26,9 @@ use std::time::Instant;
 
 use crate::sleep_timer::{ListenTracker, transition_is_natural};
 
+/// ExoPlayer's MEDIA_ITEM_TRANSITION_REASON_SEEK (seekToNext/Previous, seekTo(item)).
+const TRANSITION_REASON_SEEK: i32 = 2;
+
 /// Upcoming tracks kept resolved ahead of the current one in ExoPlayer's
 /// playlist. Bigger = more resilient to a refill hiccup / a background stall
 /// (so ExoPlayer has more buffered songs to keep playing through it); smaller =
@@ -876,15 +879,21 @@ fn reset_listen() {
 /// end does not count. Runs on the engine thread, so it also counts plays that
 /// finish while the app is backgrounded. Always resets the listen counter, which
 /// also stops a Transition followed by Ended from counting twice.
-fn record_finished_play(natural: bool) {
+fn record_finished_play(natural: bool, count_skip: bool) {
     let dur_ms = DURATION_MS.load(Ordering::Acquire);
-    let heard = {
+    let (heard, listened_ms) = {
         let mut l = LISTEN.lock().unwrap_or_else(|e| e.into_inner());
-        let heard = l.heard_enough(dur_ms);
+        let out = (l.heard_enough(dur_ms), l.listened_ms());
         l.reset();
-        heard
+        out
     };
-    if !natural || !heard {
+    if !natural {
+        if count_skip {
+            record_left_track(listened_ms, dur_ms);
+        }
+        return;
+    }
+    if !heard {
         return;
     }
     let track = {
@@ -902,6 +911,39 @@ fn record_finished_play(natural: bool) {
             &t.title,
             &t.artist,
             &t.album,
+            dur,
+        ));
+    }
+}
+
+/// The user left the current track (skip, seek to another item, queue change)
+/// after `listened_ms`. Logged as a skip when it was an early exit; a track
+/// that never produced audio (`listened_ms == 0`) is a load failure, not a skip.
+/// Called before the mirror index moves on, so the mirror still names the track
+/// that was left.
+fn record_left_track(listened_ms: i64, dur_ms: i64) {
+    if listened_ms <= 0 {
+        return;
+    }
+    let track = {
+        let m = mirror().lock().unwrap_or_else(|e| e.into_inner());
+        m.tracks.get(m.index).cloned()
+    };
+    let Some(t) = track else { return };
+    let dur = if dur_ms > 0 {
+        (dur_ms / 1000) as u64
+    } else {
+        t.duration
+    };
+    // u64::MAX is the endless-radio sentinel: nothing to skip.
+    if dur == u64::MAX {
+        return;
+    }
+    let heard = (listened_ms / 1000) as u64;
+    if config::plays::is_skip(heard, dur) {
+        config::plays::record_skip(&config::plays::skip_now(
+            &t.path.to_string_lossy(),
+            heard,
             dur,
         ));
     }
@@ -925,7 +967,14 @@ async fn handle_event(ev: ExoEvent) {
             media_id, reason, ..
         } => {
             let natural = transition_is_natural(reason);
-            record_finished_play(natural);
+            // Only a seek to ANOTHER item (user next/prev/queue click) is a skip.
+            // PLAYLIST_CHANGED (queue replaced/refreshed) and a re-resolve that
+            // lands on the same mirror index are not.
+            let count_skip = reason == TRANSITION_REASON_SEEK && {
+                let m = mirror().lock().unwrap_or_else(|e| e.into_inner());
+                media_id.parse::<usize>().ok() != Some(m.index)
+            };
+            record_finished_play(natural, count_skip);
             // ExoPlayer already paused itself at the item end (pause-at-end);
             // a manual skip / queue change leaves the timer armed.
             if natural {
@@ -1001,7 +1050,7 @@ async fn handle_event(ev: ExoEvent) {
             maybe_prefetch_autoradio(position_ms, duration_ms);
         }
         ExoEvent::Ended => {
-            record_finished_play(true);
+            record_finished_play(true, false);
             // End-of-track sleep timer: stop here, don't recover/advance or seed
             // autoradio.
             if fire_sleep_eot() {
@@ -1151,6 +1200,7 @@ pub fn play(
 ) {
     QUEUE_GEN.fetch_add(1, Ordering::AcqRel);
     clear_stall_retry();
+    NEEDS_RELOAD.store(false, Ordering::Release);
     {
         let mut m = mirror().lock().unwrap_or_else(|e| e.into_inner());
         let cap = tracks.len().saturating_sub(1);
@@ -1250,4 +1300,20 @@ pub fn stop() {
     PLAYING.store(false, Ordering::Release);
     clear_stall_retry();
     systemint::exo_stop();
+}
+
+/// Set when ExoPlayer was cleared because its current item left the queue while
+/// nothing new was started. The next resume must load the mirror's new current
+/// track instead of resuming (which would bring the removed track back).
+static NEEDS_RELOAD: AtomicBool = AtomicBool::new(false);
+
+/// Stop and remember that the next resume has to load a track first.
+pub fn stop_for_reload() {
+    NEEDS_RELOAD.store(true, Ordering::Release);
+    stop();
+}
+
+/// True (once) when the next resume must start playback via [`play`].
+pub fn take_needs_reload() -> bool {
+    NEEDS_RELOAD.swap(false, Ordering::AcqRel)
 }

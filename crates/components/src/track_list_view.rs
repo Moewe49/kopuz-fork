@@ -42,7 +42,7 @@ pub struct TrackListViewProps {
 #[component]
 pub fn TrackListView(mut props: TrackListViewProps) -> Element {
     let mut ctrl = use_context::<PlayerController>();
-    let mut active_menu_track = use_signal(|| None::<PathBuf>);
+    let mut active_menu_track = use_signal(|| None::<usize>);
     let mut show_playlist_modal = use_signal(|| false);
     let mut selected_track_for_playlist = use_signal(|| None::<PathBuf>);
     let mut is_selection_mode = use_signal(|| false);
@@ -62,13 +62,11 @@ pub fn TrackListView(mut props: TrackListViewProps) -> Element {
     };
 
     let tracks_select_all = props.tracks.clone();
-    let tracks_long_press = props.tracks.clone();
     let tracks_select = props.tracks.clone();
     let tracks_play_all = props.tracks.clone();
     let tracks_play = props.tracks.clone();
     let tracks_add = props.tracks.clone();
     let tracks_queue = props.tracks.clone();
-    let tracks_menu = props.tracks.clone();
     let tracks_sel_delete = props.tracks.clone();
     let tracks_sel_queue = props.tracks.clone();
 
@@ -109,12 +107,6 @@ pub fn TrackListView(mut props: TrackListViewProps) -> Element {
                         is_selection_mode.set(false);
                     }
                 },
-                on_long_press: move |idx: usize| {
-                    if let Some(t) = tracks_long_press.get(idx) {
-                        is_selection_mode.set(true);
-                        selected_tracks.write().insert(t.path.clone());
-                    }
-                },
                 on_select: move |(idx, sel): (usize, bool)| {
                     if let Some(t) = tracks_select.get(idx) {
                         if sel {
@@ -153,14 +145,12 @@ pub fn TrackListView(mut props: TrackListViewProps) -> Element {
                         active_menu_track.set(None);
                     }
                 },
-                active_track: active_menu_track.read().clone(),
+                active_index: *active_menu_track.read(),
                 on_click_menu: move |idx: usize| {
-                    if let Some(t) = tracks_menu.get(idx) {
-                        if active_menu_track.read().as_ref() == Some(&t.path) {
-                            active_menu_track.set(None);
-                        } else {
-                            active_menu_track.set(Some(t.path.clone()));
-                        }
+                    if *active_menu_track.read() == Some(idx) {
+                        active_menu_track.set(None);
+                    } else {
+                        active_menu_track.set(Some(idx));
                     }
                 },
                 on_close_menu: move |_| active_menu_track.set(None),

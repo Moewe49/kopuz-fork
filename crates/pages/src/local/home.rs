@@ -6,6 +6,8 @@ use reader::{Album, FavoritesStore, Library, PlaylistStore, Track};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use crate::for_you_view::{self, ForYouRow};
+
 fn normalize_artist_key(value: &str) -> String {
     value.trim().to_lowercase()
 }
@@ -23,6 +25,7 @@ fn is_unknown_album(value: &str) -> bool {
 fn section_label(key: &str) -> String {
     let i18n_key = match key {
         "hero" => "home_section_hero",
+        "for_you" => "home_section_for_you",
         "continue_listening" => "home_section_continue_listening",
         "listen_now" => "home_section_listen_now",
         "top_artists" => "home_section_top_artists",
@@ -56,6 +59,52 @@ pub fn LocalHome(
     let on_play_track = EventHandler::new(move |t: Track| {
         let mut ctrl = ctrl;
         ctrl.play_queue_linear(vec![t]);
+    });
+
+    let on_play_tracks = EventHandler::new(move |(tracks, idx): (Vec<Track>, usize)| {
+        let mut ctrl = ctrl;
+        ctrl.play_queue_linear(for_you_view::rotate_from(tracks, idx));
+    });
+
+    // Ranking runs inside a memo (not per render); the play log loads off-thread
+    // and until then the ranking uses the play history alone.
+    let play_events = for_you_view::use_play_events(config);
+    let for_you_rows = use_memo(move || -> Vec<ForYouRow> {
+        let lib = library.read();
+        let conf = config.read();
+        let favs: Vec<String> = favorites_store
+            .read()
+            .local_favorites
+            .iter()
+            .map(|p| p.to_string_lossy().to_string())
+            .collect();
+        let events = play_events.read();
+        let sections = for_you_view::build_sections(
+            &lib.tracks,
+            &lib.albums,
+            &conf.play_history,
+            &conf.recently_played,
+            &favs,
+            events.as_ref().map(|v| v.as_slice()),
+        );
+        let covers: HashMap<&str, Option<PathBuf>> = lib
+            .albums
+            .iter()
+            .map(|a| (a.id.as_str(), a.cover_path.clone()))
+            .collect();
+        let url = |p: Option<&PathBuf>| {
+            utils::format_artwork_url(p).map(|u| u.as_ref().to_string())
+        };
+        let rows = for_you_view::rows_from_sections(
+            &sections,
+            |t| url(covers.get(t.album_id.as_str()).and_then(|c| c.as_ref())),
+            |a| url(a.cover_path.as_ref()),
+        );
+        for_you_view::with_cold_start_hint(
+            rows,
+            &conf.play_history,
+            events.as_ref().map(|v| v.as_slice()),
+        )
     });
 
     let recent_albums = use_memo(move || {
@@ -125,9 +174,26 @@ pub fn LocalHome(
             .iter()
             .map(|(artist, path)| (normalize_artist_key(artist), path.clone()))
             .collect();
+        // Rank by play weight (ties keep library order, so a fresh library is unchanged).
+        let conf = config.read();
+        let mut artist_plays: HashMap<String, u64> = HashMap::new();
+        for track in &lib.tracks {
+            if let Some(rec) = conf.play_history.get(track.path.to_string_lossy().as_ref()) {
+                *artist_plays.entry(normalize_artist_key(&track.artist)).or_insert(0) += rec.plays;
+            }
+        }
+        let mut ranked_albums: Vec<&Album> = lib.albums.iter().collect();
+        ranked_albums.sort_by_key(|a| {
+            std::cmp::Reverse(
+                artist_plays
+                    .get(&normalize_artist_key(&a.artist))
+                    .copied()
+                    .unwrap_or(0),
+            )
+        });
         let mut unique_artists = std::collections::HashSet::new();
         let mut artist_list = Vec::new();
-        for album in &lib.albums {
+        for album in ranked_albums {
             if is_unknown_artist(&album.artist) {
                 continue;
             }
@@ -322,6 +388,8 @@ pub fn LocalHome(
 
     let edit = *edit_mode.read();
     let total = sections.len();
+    let for_you_has_genre = sections.iter().any(|(k, on)| k == "for_you" && *on)
+        && for_you_rows.read().iter().any(|r| r.is_genre);
 
     rsx! {
         div {
@@ -413,6 +481,8 @@ pub fn LocalHome(
                                     local_shuffled(),
                                     continue_listening(),
                                     hero_entry(),
+                                    for_you_rows(),
+                                    for_you_has_genre,
                                     artists(),
                                     new_release_albums(),
                                     made_for_you(),
@@ -422,6 +492,7 @@ pub fn LocalHome(
                                     on_select_album,
                                     on_play_album,
                                     on_play_track,
+                                    on_play_tracks,
                                     on_select_playlist,
                                     on_search_artist,
                                     scroll_container,
@@ -447,6 +518,8 @@ fn render_local_section(
     local_shuffled: Vec<Album>,
     continue_listening: Vec<(Track, Option<Album>)>,
     hero_entry: Option<(Track, Option<Album>)>,
+    for_you_rows: Vec<ForYouRow>,
+    for_you_has_genre: bool,
     artists: Vec<(String, Option<PathBuf>)>,
     new_release_albums: Vec<Album>,
     made_for_you: (String, Vec<Album>),
@@ -456,11 +529,20 @@ fn render_local_section(
     on_select_album: EventHandler<String>,
     on_play_album: EventHandler<String>,
     on_play_track: EventHandler<Track>,
+    on_play_tracks: EventHandler<(Vec<Track>, usize)>,
     on_select_playlist: EventHandler<String>,
     on_search_artist: EventHandler<String>,
     scroll_container: impl Fn(&str, i32) + Copy + 'static,
 ) -> Element {
     match key {
+        "for_you" => for_you_view::render_for_you(
+            for_you_rows,
+            is_modern,
+            on_select_album,
+            on_play_album,
+            on_play_tracks,
+            scroll_container,
+        ),
         "hero" => rsx! {
             LocalHeroBanner {
                 library,
@@ -498,6 +580,9 @@ fn render_local_section(
             on_play_album,
             scroll_container,
         ),
+        // The for_you genre rows cover the same ground, so the single genre shelf
+        // only shows when For You has no genre row to offer (or while editing).
+        "made_for_you" if !edit && for_you_has_genre => rsx! {},
         "made_for_you" => render_made_for_you(
             is_modern,
             made_for_you,

@@ -324,7 +324,7 @@ pub fn ShowcaseNormal(props: ShowcaseProps) -> Element {
 
                              rsx! {
                                  div {
-                                     key: "{track.path.display()}",
+                                     key: "{idx}-{track.path.display()}",
                                      class: "contents",
                                  div {
                                      class: "flex items-center group",
@@ -347,8 +347,12 @@ pub fn ShowcaseNormal(props: ShowcaseProps) -> Element {
                                          TrackRow {
                                              track: track.clone(),
                                              cover_url: cover_url,
-                                             is_menu_open: props.active_track.as_ref() == Some(&track.path),
+                                             is_menu_open: match props.active_index {
+ Some(active) => active == idx,
+ None => props.active_track.as_ref() == Some(&track.path),
+ },
                                              is_album: props.is_album,
+                                             hide_delete: props.hide_delete,
                                              is_selection_mode: props.is_selection_mode,
                                              is_selected: is_selected,
                                              is_downloaded: is_downloaded,
@@ -361,11 +365,7 @@ pub fn ShowcaseNormal(props: ShowcaseProps) -> Element {
                                                     handler.call((idx, selected));
                                                 }
                                              },
-                                             on_long_press: move |_| {
-                                                if let Some(handler) = &props.on_long_press {
-                                                    handler.call(idx);
-                                                }
-                                             },
+                                             on_long_press: props.on_long_press.map(|h| EventHandler::new(move |_| h.call(idx))),
                                              on_click_menu: move |_| {
                                                 if let Some(handler) = &props.on_click_menu {
                                                     handler.call(idx);
@@ -391,17 +391,9 @@ pub fn ShowcaseNormal(props: ShowcaseProps) -> Element {
                                                     handler.call(idx);
                                                 }
                                              },
-                                             on_remove_from_playlist: move |_| {
-                                                 if let Some(handler) = &props.on_remove_from_playlist {
-                                                     handler.call(idx);
-                                                 }
-                                             },
+                                             on_remove_from_playlist: props.on_remove_from_playlist.map(|h| EventHandler::new(move |_| h.call(idx))),
                                              on_view_metadata: props.on_view_metadata.map(|h| EventHandler::new(move |_| h.call(idx))),
-                                             on_download: move |_| {
-                                                 if let Some(handler) = &props.on_download_track {
-                                                     handler.call(idx);
-                                                 }
-                                             },
+                                             on_download: props.on_download_track.map(|h| EventHandler::new(move |_| h.call(idx))),
                                              on_play: move |_| {
                                                  ctrl.queue.set((*play_queue).clone());
                                                  ctrl.play_track(display_idx);

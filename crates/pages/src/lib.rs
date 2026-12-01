@@ -2,6 +2,7 @@ pub mod activity;
 pub mod album;
 pub mod artist;
 pub mod favorites;
+pub mod for_you_view;
 pub mod home;
 pub mod library;
 pub mod listening_stats;

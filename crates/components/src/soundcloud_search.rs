@@ -10,7 +10,7 @@ use hooks::use_player_controller::PlayerController;
 use reader::models::Track;
 
 use crate::NavigationController;
-use crate::add_to_playlist::request_add_to_playlist;
+use crate::track_menu::{TrackContextMenu, TrackMenuSpec, use_menu_gestures};
 
 /// Navigate to the yt-dlp Downloads page with `url` prefilled. The
 /// Downloads route (`Route::Ytdlp`) doesn't exist on mobile, so this is a
@@ -99,7 +99,7 @@ pub fn SoundCloudSearchView(search_query: Signal<String>) -> Element {
                 Some(Ok(tracks)) => rsx! {
                     div { class: "flex flex-col gap-1 max-w-3xl",
                         for (idx, track) in tracks.iter().enumerate() {
-                            SoundCloudRow { key: "{idx}", track: track.clone() }
+                            SoundCloudRow { key: "{idx}-{track.path.display()}", track: track.clone() }
                         }
                     }
                 },
@@ -111,23 +111,30 @@ pub fn SoundCloudSearchView(search_query: Signal<String>) -> Element {
 #[component]
 fn SoundCloudRow(track: Track) -> Element {
     let mut ctrl = use_context::<PlayerController>();
-    let nav = use_context::<NavigationController>();
-    let prefill = try_consume_context::<YtdlpPrefillUrl>();
     let cover = cover_for(&track);
 
     let track_play = track.clone();
-    let track_ctx = track.clone();
-    let track_add = track.clone();
-    let track_dl = track.clone();
+    let mut menu_open = use_signal(|| false);
+    let gestures = use_menu_gestures(EventHandler::new(move |_: ()| menu_open.set(true)));
+    // SoundCloud tracks always have a permalink, so `for_track` enables the
+    // yt-dlp download entry; album navigation is meaningless here.
+    let mut spec = TrackMenuSpec::for_track(&track);
+    spec.can_go_to_album = false;
 
     rsx! {
         div {
             class: "group flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-white/5 transition-colors cursor-pointer",
-            onclick: move |_| ctrl.play_queue_linear(vec![track_play.clone()]),
-            oncontextmenu: move |e| {
-                e.prevent_default();
-                request_add_to_playlist(track_ctx.clone());
+            onclick: move |_| {
+                if gestures.take_consumed() {
+                    return;
+                }
+                ctrl.play_queue_linear(vec![track_play.clone()]);
             },
+            oncontextmenu: move |e| gestures.on_context_menu(&e),
+            ontouchstart: move |e| gestures.on_touch_start(&e),
+            ontouchmove: move |e| gestures.on_touch_move(&e),
+            ontouchend: move |e| gestures.on_touch_end(&e),
+            ontouchcancel: move |_| gestures.cancel(),
             div {
                 class: "w-10 h-10 rounded bg-white/5 shrink-0 overflow-hidden flex items-center justify-center",
                 if let Some(c) = &cover {
@@ -140,26 +147,17 @@ fn SoundCloudRow(track: Track) -> Element {
                 span { class: "text-sm text-white/90 truncate", "{track.title}" }
                 span { class: "text-xs text-slate-400 truncate", "{track.artist}" }
             }
-            button {
-                class: "w-8 h-8 rounded-full text-white/40 hover:text-white hover:bg-white/10 opacity-0 group-hover:opacity-100 transition-all shrink-0",
-                title: i18n::t("add_to_playlist"),
-                onclick: move |e| {
-                    e.stop_propagation();
-                    request_add_to_playlist(track_add.clone());
+            TrackContextMenu {
+                track: track.clone(),
+                spec,
+                is_open: *menu_open.read(),
+                on_open: move |_| menu_open.set(true),
+                on_close: move |_| menu_open.set(false),
+                button_class: if cfg!(target_os = "android") {
+                    String::new()
+                } else {
+                    "opacity-0 group-hover:opacity-100 focus:opacity-100".to_string()
                 },
-                i { class: "fa-solid fa-plus text-xs" }
-            }
-            button {
-                class: "w-8 h-8 rounded-full text-white/40 hover:text-white hover:bg-white/10 opacity-0 group-hover:opacity-100 transition-all shrink-0",
-                title: i18n::t("soundcloud_download"),
-                onclick: move |e| {
-                    e.stop_propagation();
-                    let path = track_dl.path.to_string_lossy().to_string();
-                    if let Some(url) = server::soundcloud::permalink_from_path(&path) {
-                        open_downloads_with(url, nav, prefill);
-                    }
-                },
-                i { class: "fa-solid fa-download text-xs" }
             }
         }
     }

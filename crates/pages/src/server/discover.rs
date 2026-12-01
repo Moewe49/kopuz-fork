@@ -313,6 +313,7 @@ fn SongListShelf(
                                 .map(utils::cover_url_from_string);
                                 let track_for_play = track.clone();
                                 let track_for_menu = track.clone();
+                                let track_for_playlist = track.clone();
                                 let track_path_for_match = track.path.clone();
                                 let is_current = current_playing_path.read().as_ref()
                                     == Some(&track_path_for_match);
@@ -353,6 +354,9 @@ fn SongListShelf(
                                         on_close_menu: move |_| active_menu_path.set(None),
                                         on_add_to_playlist: move |_| {
                                             active_menu_path.set(None);
+                                            components::add_to_playlist::request_add_to_playlist(
+                                                track_for_playlist.clone(),
+                                            );
                                         },
                                         on_delete: move |_| active_menu_path.set(None),
                                     }
@@ -958,6 +962,14 @@ pub fn DiscoverPlaylistDetail(
     let mut tracks = use_signal(Vec::<Track>::new);
     let mut loading = use_signal(|| true);
     let mut error = use_signal(|| None::<String>);
+    // Whether the signed-in user may edit this playlist. Detected from the
+    // `musicEditablePlaylistDetailHeaderRenderer` header of the browse
+    // response (the same signal the YT Music web UI uses for its edit
+    // controls); stays false for albums, other people's playlists and
+    // anonymous sessions, so "Remove from playlist" only shows when YT will
+    // actually accept the edit. Removal is by videoId (first occurrence);
+    // entries are de-duplicated on load, so that is the row the user clicked.
+    let mut editable = use_signal(|| false);
 
     let playlist_id = selected_playlist_id.read().clone();
     let header_title = selected_playlist_title
@@ -978,6 +990,7 @@ pub fn DiscoverPlaylistDetail(
             *g
         });
         tracks.set(Vec::new());
+        editable.set(false);
         loading.set(true);
         error.set(None);
         spawn(async move {
@@ -997,15 +1010,18 @@ pub fn DiscoverPlaylistDetail(
             // Discover routes both playlists and albums through this viewer;
             // MPRE… ids are albums and need the browse-album endpoint instead.
             let result = if pid.starts_with("MPRE") {
-                yt.fetch_album_tracks(&pid).await
+                yt.fetch_album_tracks(&pid).await.map(|ts| (ts, false))
             } else {
-                yt.get_playlist_entries(&pid).await
+                yt.get_playlist_entries_with_meta(&pid).await
             };
             if *fetch_gen.peek() != my_gen {
                 return;
             }
             match result {
-                Ok(ts) => tracks.set(ts),
+                Ok((ts, is_editable)) => {
+                    editable.set(is_editable);
+                    tracks.set(ts);
+                }
                 Err(e) => error.set(Some(e)),
             }
             loading.set(false);
@@ -1022,8 +1038,70 @@ pub fn DiscoverPlaylistDetail(
 
     let all = tracks.read().clone();
     let all_for_row = all.clone();
+    let can_remove = *editable.read()
+        && playlist_id
+            .as_deref()
+            .is_some_and(|p| !p.starts_with("MPRE") && !matches!(p, "LM" | "VLLM"));
+    let on_remove = can_remove.then(|| {
+        EventHandler::new(move |idx: usize| {
+            let Some(pid) = selected_playlist_id.peek().clone() else {
+                return;
+            };
+            // Identify the row by path + occurrence number rather than by the
+            // index alone: the list can change while the request is in flight.
+            // YT removes by videoId (no setVideoId is parsed), i.e. the first
+            // copy on the server; entries are de-duplicated on load, so a hidden
+            // duplicate may remain there and reappear on reload. A failure toast is shown
+            // even after navigating away: the user's action did fail.
+            let snapshot: Vec<std::path::PathBuf> =
+                tracks.peek().iter().map(|t| t.path.clone()).collect();
+            let Some(path) = snapshot.get(idx).cloned() else {
+                return;
+            };
+            let Some(video_id) = track_video_id(&tracks.peek()[idx]) else {
+                return;
+            };
+            let nth = snapshot[..idx].iter().filter(|p| **p == path).count();
+            let my_gen = *fetch_gen.peek();
+            spawn(async move {
+                let cookies = config
+                    .peek()
+                    .server
+                    .as_ref()
+                    .and_then(|s| s.access_token.clone());
+                let result = match cookies {
+                    Some(c) => {
+                        ::server::ytmusic::YouTubeMusicClient::with_cookies(c)
+                            .remove_from_playlist(&pid, &video_id)
+                            .await
+                    }
+                    None => Err("not signed in".to_string()),
+                };
+                match result {
+                    Ok(()) => {
+                        if *fetch_gen.peek() != my_gen {
+                            return;
+                        }
+                        tracks.with_mut(|ts| {
+                            let pos = ts
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, t)| t.path == path)
+                                .nth(nth)
+                                .map(|(i, _)| i);
+                            if let Some(i) = pos {
+                                ts.remove(i);
+                            }
+                        });
+                    }
+                    Err(_) => components::toast::show_toast(i18n::t("playlist_remove_failed")),
+                }
+            });
+        })
+    });
     rsx! {
         components::track_list_page::TrackListPage {
+            on_remove_from_playlist: on_remove,
             eyebrow: i18n::t("playlist").to_string(),
             title: header_title,
             tracks: all.clone(),

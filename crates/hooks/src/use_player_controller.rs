@@ -109,6 +109,22 @@ pub struct PendingCrossfadeUiState {
     pub outgoing_progress_secs: u64,
 }
 
+/// Result of [`PlayerController::remove_index_math`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct QueueRemoval {
+    /// Physical index removed from `queue`.
+    physical: usize,
+    /// New shuffle permutation (`None` when shuffle is off).
+    shuffle_order: Option<Vec<usize>>,
+    /// New play-order position of the current track / its successor.
+    current: usize,
+    history: Vec<usize>,
+    removed_current: bool,
+    /// The removed current entry had no successor.
+    was_last: bool,
+    now_empty: bool,
+}
+
 impl PlayerController {
     fn track_key(track: &Track) -> String {
         track.path.to_string_lossy().to_string()
@@ -408,6 +424,151 @@ impl PlayerController {
         } else {
             index
         }
+    }
+
+    /// Index math for removing the queue entry at play-order position `play_idx`.
+    ///
+    /// `shuffle_order` is `Some` when shuffle is on (a permutation of physical
+    /// indices); `current` and `history` are play-order positions. Returns
+    /// `None` when `play_idx` is out of range.
+    fn remove_index_math(
+        queue_len: usize,
+        shuffle_order: Option<&[usize]>,
+        current: usize,
+        history: &[usize],
+        play_idx: usize,
+    ) -> Option<QueueRemoval> {
+        if play_idx >= queue_len {
+            return None;
+        }
+        let (physical, new_order) = match shuffle_order {
+            Some(order) => {
+                let physical = *order.get(play_idx)?;
+                let new_order: Vec<usize> = order
+                    .iter()
+                    .enumerate()
+                    .filter(|(pos, _)| *pos != play_idx)
+                    .map(|(_, &p)| if p > physical { p - 1 } else { p })
+                    .collect();
+                (physical, Some(new_order))
+            }
+            None => (play_idx, None),
+        };
+        let new_len = queue_len - 1;
+        let removed_current = play_idx == current;
+        let was_last = removed_current && play_idx >= new_len;
+        let new_current = if play_idx < current {
+            current - 1
+        } else {
+            current.min(new_len.saturating_sub(1))
+        };
+        let new_history = history
+            .iter()
+            .filter(|&&h| h != play_idx)
+            .map(|&h| if h > play_idx { h - 1 } else { h })
+            .collect();
+        Some(QueueRemoval {
+            physical,
+            shuffle_order: new_order,
+            current: new_current,
+            history: new_history,
+            removed_current,
+            was_last,
+            now_empty: new_len == 0,
+        })
+    }
+
+    /// Removes the queue entry at play-order index `play_idx` (index based, so
+    /// duplicates are handled correctly).
+    pub fn remove_queue_item(&mut self, play_idx: usize) {
+        let shuffle = *self.shuffle.peek();
+        let queue_len = self.queue.peek().len();
+        let order_snapshot = shuffle.then(|| self.shuffle_order.peek().clone());
+        let history_snapshot = self.history.peek().clone();
+        let Some(rm) = Self::remove_index_math(
+            queue_len,
+            order_snapshot.as_deref(),
+            *self.current_queue_index.peek(),
+            &history_snapshot,
+            play_idx,
+        ) else {
+            return;
+        };
+        // A track that is still resolving/buffering counts as playing intent:
+        // the user just started it, so the next one should start in its place.
+        let was_playing = *self.is_playing.peek() || *self.is_loading.peek();
+
+        self.queue.with_mut(|queue| {
+            if rm.physical < queue.len() {
+                queue.remove(rm.physical);
+            }
+        });
+        if let Some(order) = rm.shuffle_order.clone() {
+            self.shuffle_order.set(order);
+        }
+        self.history.set(rm.history.clone());
+        self.current_queue_index.set(rm.current);
+
+        if !rm.removed_current {
+            #[cfg(target_os = "android")]
+            self.sync_exo_upcoming();
+            return;
+        }
+
+        if rm.now_empty {
+            self.play_generation.with_mut(|g| *g += 1);
+            self.cancel_radio_task();
+            self.clear_pending_resume();
+            self.clear_pending_crossfade_ui();
+            self.player.write().stop();
+            self.is_playing.set(false);
+            self.is_loading.set(false);
+            self.skip_in_progress.set(false);
+            self.current_queue_index.set(0);
+            self.clear_current_track_metadata();
+            // Clear ExoPlayer too, so neither resume nor the notification can
+            // bring the removed track back.
+            #[cfg(target_os = "android")]
+            crate::android_exo::stop();
+            return;
+        }
+
+        if was_playing && !rm.was_last {
+            // The following track slid into the removed slot: start it.
+            self.play_track_no_history(rm.current);
+        } else {
+            // Nothing follows (or playback was paused): stop like the normal
+            // end-of-queue behaviour and show the track now at `current`.
+            self.play_generation.with_mut(|g| *g += 1);
+            self.clear_pending_resume();
+            self.clear_pending_crossfade_ui();
+            self.player.write().stop_for_transition();
+            self.is_playing.set(false);
+            self.is_loading.set(false);
+            self.skip_in_progress.set(false);
+            self.hydrate_current_track_metadata(rm.current, 0);
+            // ExoPlayer still holds the removed track: clear it and let the
+            // next resume load the track now shown (see `resume`).
+            #[cfg(target_os = "android")]
+            crate::android_exo::stop_for_reload();
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn sync_exo_upcoming(&mut self) {
+        if self.queue.peek().is_empty() {
+            return;
+        }
+        let idx = *self.current_queue_index.peek();
+        let tracks = self.play_order_tracks();
+        let cookies = self
+            .config
+            .peek()
+            .server
+            .as_ref()
+            .and_then(|s| s.access_token.clone());
+        let offline = self.config.peek().offline_tracks.clone();
+        crate::android_exo::reorder_upcoming(tracks, idx, cookies, offline);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -2447,6 +2608,15 @@ impl PlayerController {
     pub fn resume(&mut self) {
         #[cfg(target_os = "android")]
         {
+            // The engine was cleared (current track removed from the queue):
+            // load the track now at the current position instead of resuming.
+            if crate::android_exo::take_needs_reload() {
+                let idx = *self.current_queue_index.peek();
+                if self.get_track_at(idx).is_some() {
+                    self.play_track_no_history(idx);
+                }
+                return;
+            }
             crate::android_exo::resume();
             self.is_playing.set(true);
             return;
@@ -2761,6 +2931,126 @@ mod history_tests {
         assert_eq!(h.len(), MAX_HISTORY);
         assert_eq!(h.first(), Some(&50));
         assert_eq!(h.last(), Some(&249));
+    }
+}
+
+#[cfg(test)]
+mod remove_queue_tests {
+    use super::*;
+
+    fn rm(
+        len: usize,
+        order: Option<&[usize]>,
+        cur: usize,
+        hist: &[usize],
+        at: usize,
+    ) -> QueueRemoval {
+        PlayerController::remove_index_math(len, order, cur, hist, at).unwrap()
+    }
+
+    #[test]
+    fn out_of_range_and_empty_are_none() {
+        assert!(PlayerController::remove_index_math(0, None, 0, &[], 0).is_none());
+        assert!(PlayerController::remove_index_math(3, None, 0, &[], 3).is_none());
+        assert!(PlayerController::remove_index_math(3, Some(&[0, 1, 2]), 0, &[], 5).is_none());
+    }
+
+    #[test]
+    fn before_current_decrements_current() {
+        let r = rm(5, None, 3, &[], 1);
+        assert_eq!((r.physical, r.current, r.removed_current), (1, 2, false));
+    }
+
+    #[test]
+    fn after_current_keeps_current() {
+        let r = rm(5, None, 1, &[], 3);
+        assert_eq!((r.current, r.removed_current), (1, false));
+    }
+
+    #[test]
+    fn at_current_keeps_position() {
+        let r = rm(5, None, 2, &[], 2);
+        assert!(r.removed_current && !r.was_last && !r.now_empty);
+        assert_eq!(r.current, 2);
+    }
+
+    #[test]
+    fn last_item_is_current() {
+        let r = rm(4, None, 3, &[], 3);
+        assert!(r.removed_current && r.was_last && !r.now_empty);
+        assert_eq!(r.current, 2);
+    }
+
+    #[test]
+    fn last_item_not_current() {
+        let r = rm(4, None, 1, &[], 3);
+        assert!(!r.removed_current && !r.was_last);
+        assert_eq!(r.current, 1);
+    }
+
+    #[test]
+    fn single_item_empties_queue() {
+        let r = rm(1, None, 0, &[0], 0);
+        assert!(r.now_empty && r.was_last);
+        assert_eq!(r.current, 0);
+        assert!(r.history.is_empty());
+    }
+
+    #[test]
+    fn history_drops_removed_and_decrements_larger() {
+        let r = rm(6, None, 4, &[0, 2, 3, 2, 5], 2);
+        assert_eq!(r.history, vec![0, 3 - 1, 5 - 1]);
+        assert_eq!(r.current, 3);
+    }
+
+    #[test]
+    fn shuffle_maps_play_to_physical_and_fixes_permutation() {
+        // play order: p2, p0, p3, p1
+        let order = [2, 0, 3, 1];
+        let r = rm(4, Some(&order), 1, &[0], 2);
+        assert_eq!(r.physical, 3);
+        assert_eq!(r.shuffle_order, Some(vec![2, 0, 1]));
+        assert_eq!(r.current, 1);
+        assert!(!r.removed_current);
+        assert_eq!(r.history, vec![0]);
+    }
+
+    #[test]
+    fn shuffle_remove_before_current_decrements_larger_physicals() {
+        let order = [1, 3, 0, 2];
+        let r = rm(4, Some(&order), 3, &[0, 1, 2], 0);
+        assert_eq!(r.physical, 1);
+        assert_eq!(r.shuffle_order, Some(vec![2, 0, 1]));
+        assert_eq!(r.current, 2);
+        assert_eq!(r.history, vec![0, 1]);
+    }
+
+    #[test]
+    fn shuffle_remove_current_in_middle() {
+        let order = [0, 2, 1];
+        let r = rm(3, Some(&order), 1, &[0], 1);
+        assert_eq!(r.physical, 2);
+        assert_eq!(r.shuffle_order, Some(vec![0, 1]));
+        assert_eq!(r.current, 1);
+        assert!(r.removed_current && !r.was_last);
+    }
+
+    #[test]
+    fn shuffle_permutation_stays_valid_for_every_removal() {
+        let order = vec![3, 1, 4, 0, 2];
+        for at in 0..order.len() {
+            let r = rm(5, Some(&order), 2, &[], at);
+            let mut sorted = r.shuffle_order.unwrap();
+            sorted.sort_unstable();
+            assert_eq!(sorted, vec![0, 1, 2, 3]);
+        }
+    }
+
+    #[test]
+    fn duplicates_are_removed_by_index() {
+        let r = rm(3, None, 0, &[], 2);
+        assert_eq!(r.physical, 2);
+        assert_eq!(r.current, 0);
     }
 }
 

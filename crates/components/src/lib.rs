@@ -47,5 +47,6 @@ pub mod titlebar;
 pub mod toast;
 pub mod track_list_page;
 pub mod track_list_view;
+pub mod track_menu;
 pub mod track_row;
 pub mod virtual_scroll;
