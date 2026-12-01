@@ -1,11 +1,13 @@
 #[cfg(not(target_arch = "wasm32"))]
 pub mod candidates;
 pub mod cover_fetcher;
+pub mod for_you;
 pub mod jamlive;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod metadata;
 pub mod models;
 pub mod rediscover;
+pub mod song_radio;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod replaygain;
 #[cfg(not(target_arch = "wasm32"))]
