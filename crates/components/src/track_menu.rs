@@ -29,6 +29,8 @@ pub enum TrackMenuAction {
     SongRadio,
     AddToPlaylist,
     RemoveFromPlaylist,
+    /// Queue rows only: drop this entry from the play queue.
+    RemoveFromQueue,
     GoToAlbum,
     GoToArtist,
     Select,
@@ -50,6 +52,8 @@ pub struct TrackMenuSpec {
     pub has_queue: bool,
     pub can_add_to_playlist: bool,
     pub can_remove_from_playlist: bool,
+    /// Queue rows: "Remove from queue".
+    pub can_remove_from_queue: bool,
     pub can_go_to_album: bool,
     pub can_go_to_artist: bool,
     pub can_select: bool,
@@ -121,6 +125,15 @@ pub fn build_menu_actions(spec: &TrackMenuSpec) -> Vec<(TrackMenuAction, MenuAct
             A::RemoveFromPlaylist,
             MenuAction::new(
                 label("remove_from_playlist", "Remove from playlist"),
+                "fa-solid fa-minus",
+            ),
+        ));
+    }
+    if spec.can_remove_from_queue {
+        out.push((
+            A::RemoveFromQueue,
+            MenuAction::new(
+                label("menu_remove_from_queue", "Remove from queue"),
                 "fa-solid fa-minus",
             ),
         ));
@@ -283,6 +296,7 @@ fn run_generic(action: TrackMenuAction, track: &Track, cx: MenuContexts) {
         }
         // View-specific actions are handled by the caller's callbacks.
         TrackMenuAction::RemoveFromPlaylist
+        | TrackMenuAction::RemoveFromQueue
         | TrackMenuAction::Select
         | TrackMenuAction::Download
         | TrackMenuAction::Unfavorite
@@ -545,6 +559,7 @@ pub fn TrackContextMenu(
     on_queue: Option<EventHandler<()>>,
     on_add_to_playlist: Option<EventHandler<()>>,
     on_remove_from_playlist: Option<EventHandler<()>>,
+    on_remove_from_queue: Option<EventHandler<()>>,
     on_select: Option<EventHandler<()>>,
     on_download: Option<EventHandler<()>>,
     on_unfavorite: Option<EventHandler<()>>,
@@ -576,6 +591,7 @@ pub fn TrackContextMenu(
                     TrackMenuAction::AddToQueue => on_queue,
                     TrackMenuAction::AddToPlaylist => on_add_to_playlist,
                     TrackMenuAction::RemoveFromPlaylist => on_remove_from_playlist,
+                    TrackMenuAction::RemoveFromQueue => on_remove_from_queue,
                     TrackMenuAction::Select => on_select,
                     TrackMenuAction::Download => on_download,
                     TrackMenuAction::Unfavorite => on_unfavorite,
@@ -634,6 +650,31 @@ mod tests {
         assert!(!kinds(&spec).contains(&A::RemoveFromPlaylist));
         spec.can_remove_from_playlist = true;
         assert!(kinds(&spec).contains(&A::RemoveFromPlaylist));
+    }
+
+    #[test]
+    fn remove_from_queue_only_when_allowed() {
+        let mut spec = TrackMenuSpec::default();
+        assert!(!kinds(&spec).contains(&A::RemoveFromQueue));
+        spec.can_remove_from_queue = true;
+        let k = kinds(&spec);
+        assert!(k.contains(&A::RemoveFromQueue));
+        assert!(!k.contains(&A::RemoveFromPlaylist));
+    }
+
+    #[test]
+    fn remove_from_queue_sits_after_remove_from_playlist() {
+        let spec = TrackMenuSpec {
+            can_remove_from_playlist: true,
+            can_remove_from_queue: true,
+            can_go_to_album: true,
+            ..Default::default()
+        };
+        let k = kinds(&spec);
+        let pl = k.iter().position(|a| *a == A::RemoveFromPlaylist).unwrap();
+        let q = k.iter().position(|a| *a == A::RemoveFromQueue).unwrap();
+        let alb = k.iter().position(|a| *a == A::GoToAlbum).unwrap();
+        assert!(pl < q && q < alb);
     }
 
     #[test]

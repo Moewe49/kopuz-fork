@@ -54,7 +54,9 @@ pub fn QueueRow(
     #[props(default)] on_menu_close: EventHandler<()>,
 ) -> Element {
     let gestures = use_menu_gestures(on_menu_open);
-    let menu_spec = TrackMenuSpec::for_track(&track);
+    let mut ctrl = use_context::<PlayerController>();
+    let mut menu_spec = TrackMenuSpec::for_track(&track);
+    menu_spec.can_remove_from_queue = true;
     let base_class = match layout {
         LayoutMode::Fullscreen => {
             if is_reorder_source {
@@ -165,6 +167,10 @@ pub fn QueueRow(
                     on_open: move |_| on_menu_open.call(()),
                     on_close: move |_| on_menu_close.call(()),
                     button_class: "w-7 h-7".to_string(),
+                    on_remove_from_queue: move |_| {
+                        ctrl.remove_queue_item(queue_idx);
+                        on_menu_close.call(());
+                    },
                 }
             }
 
@@ -525,8 +531,10 @@ pub fn QueueListView(
             if visual_insert <= current_idx {
                 ctrl.current_queue_index.set(current_idx + count);
             }
+            // History holds play-order positions (see play_track), so it shifts
+            // by the play-order insert point, not the physical one.
             ctrl.history.with_mut(|history| {
-                shift_indices_at_or_after(history, physical_insert, count);
+                shift_indices_at_or_after(history, visual_insert, count);
             });
         } else {
             let insert_at = insert_at.min(ctrl.queue.peek().len());
@@ -534,6 +542,13 @@ pub fn QueueListView(
                 for (offset, track) in tracks.into_iter().enumerate() {
                     queue.insert(insert_at + offset, track);
                 }
+            });
+            let current_idx = *ctrl.current_queue_index.peek();
+            if insert_at <= current_idx {
+                ctrl.current_queue_index.set(current_idx + count);
+            }
+            ctrl.history.with_mut(|history| {
+                shift_indices_at_or_after(history, insert_at, count);
             });
         }
     };
