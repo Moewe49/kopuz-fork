@@ -41,3 +41,27 @@ menu_song_radio = "Start song radio" / "Song-Radio starten"
 menu_select = "Select" / "Auswählen"
 menu_new_playlist = "New playlist…" / "Neue Playlist…"
 for_you_empty = "Listen to a few songs and your personal picks will show up here." / "Hör ein paar Songs – dann erscheinen hier deine persönlichen Empfehlungen."
+
+---
+
+# Lauf 2 (Start 2026-12-01 19:13)
+
+## Findings (Haiku exploration + audits, Sonnet Android analysis)
+- Queue: `PlayerController` (hooks/use_player_controller.rs) has queue + shuffle_order + current_queue_index + history, but no remove function. Android mirror: `android_exo::reorder_upcoming`. `insert_queue_tracks` (queue_list_view.rs) does not shift current/history in the non-shuffle branch (bug).
+- YT ownership: no owner field is parsed. Candidate signal: `musicEditablePlaylistDetailHeaderRenderer` in the `VL<id>` browse response (only present for editable playlists). Removal goes by videoId (first occurrence).
+- Dead entries: server/artist.rs "Delete" (handler only closes the menu), discover.rs SongListShelf "Add to playlist" (only closes the menu).
+- Skips: not recorded. Backwards-compatible approach: a separate skip line that old readers drop (missing required PlayEvent fields). `compute`/for_you must filter it.
+- Android stops after ~6 songs: refill runs on its own engine thread with a 20-item window. Most likely the stream resolve fails in the background (PoToken/decipher WebView frozen) → `refill_window` aborts at the first failure and only retries on transitions. Not unambiguous without logcat → analysis only, no blind fix.
+
+## Packages Lauf 2
+| # | Package | Files (exclusive) | Who |
+|---|---------|-------------------|-----|
+| R1 | Remove from queue (controller + pure helper + tests + Android sync), menu entry, fix the insert_queue_tracks index bug | hooks/src/use_player_controller.rs, components/src/queue_list_view.rs, components/src/track_menu.rs | Sonnet |
+| R2 | Record skips (desktop + Android), skip lines in plays.jsonl, compute filters, For You devalues skipped songs/artists, tests; migration edge-case tests | config/src/plays.rs, config/src/lib.rs (tests only), hooks/src/use_player_task.rs, hooks/src/android_exo.rs, reader/src/for_you.rs, pages/src/for_you_view.rs, pages/src/listening_stats.rs | Sonnet |
+| R3 | YT ownership (editable flag) + remove in own YT playlists; dead entries (server artist Delete, SongListShelf Add to playlist); playlist_detail move up/down with missing tracks (occurrence mapping as a pure fn + tests); track_list_page remove by identity; server home artist normalisation | server/src/ytmusic/*, pages/src/server/discover.rs, pages/src/server/artist.rs, components/src/showcase.rs + normal/modern showcase.rs, components/src/playlist_detail.rs, components/src/track_list_page.rs, pages/src/server/home.rs | Sonnet |
+| Q1 | i18n key `menu_remove_from_queue` (+ `playlist_remove_failed`) with fixed text in 21 locales | locales/*.ftl | Qwen-pc |
+| Q2 | Key menu state by index instead of path (pattern from track_list_view.rs) | components/src/search_genre_detail.rs, pages/src/server/search.rs | Qwen-fw |
+| Q3 | SoundCloud rows keyed by track path instead of `{idx}` | components/src/soundcloud_search.rs | Qwen-pc |
+| RV | Review of the Lauf 2 diff + fixes | – | Sonnet |
+
+i18n (fixed): `menu_remove_from_queue` = "Remove from queue" / de "Aus Warteschlange entfernen"; `playlist_remove_failed` = "Couldn't remove from playlist" / de "Konnte nicht aus der Playlist entfernt werden". All other locales get the English text.
