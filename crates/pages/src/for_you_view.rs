@@ -45,9 +45,41 @@ impl PartialEq for ForYouRow {
     }
 }
 
-/// Timestamped play events from `plays.jsonl`, loaded off the UI thread.
-/// The resource value is `None` until loaded: callers then rank from the
-/// play history alone.
+/// Marks a skip entry inside the play-log vector handed to the callers. Skips
+/// travel in the same `(unix_secs, key)` list as plays so the home pages, which
+/// only pass that list on to [`build_sections`], need no extra plumbing.
+const SKIP_KEY_PREFIX: &str = "<skip>";
+
+/// Plays and skips as one list (see [`SKIP_KEY_PREFIX`]).
+fn merge_log(plays: Vec<(u64, String)>, skips: Vec<(u64, String)>) -> Vec<(u64, String)> {
+    let mut all = plays;
+    all.extend(
+        skips
+            .into_iter()
+            .map(|(t, id)| (t, format!("{SKIP_KEY_PREFIX}{id}"))),
+    );
+    all
+}
+
+/// Inverse of [`merge_log`]: `(plays, skips)`.
+type LogEntries = Vec<(u64, String)>;
+
+fn split_log(log: &[(u64, String)]) -> (LogEntries, LogEntries) {
+    let mut plays = Vec::new();
+    let mut skips = Vec::new();
+    for (t, key) in log {
+        match key.strip_prefix(SKIP_KEY_PREFIX) {
+            Some(id) => skips.push((*t, id.to_string())),
+            None => plays.push((*t, key.clone())),
+        }
+    }
+    (plays, skips)
+}
+
+/// Timestamped play events and skips from `plays.jsonl`, loaded off the UI
+/// thread in one pass. The resource value is `None` until loaded: callers then
+/// rank from the play history alone. Pass the value to [`build_sections`],
+/// which separates skips from plays again.
 ///
 /// Reloads when the number of tracks in the play history changes.
 pub fn use_play_events(config: Signal<config::AppConfig>) -> Resource<Vec<(u64, String)>> {
@@ -58,10 +90,11 @@ pub fn use_play_events(config: Signal<config::AppConfig>) -> Resource<Vec<(u64, 
             return Vec::new();
         };
         tokio::task::spawn_blocking(move || {
-            plays::load(&path)
-                .into_iter()
-                .map(|e| (e.t, e.id))
-                .collect::<Vec<_>>()
+            let log = plays::load_log(&path);
+            merge_log(
+                log.plays.into_iter().map(|e| (e.t, e.id)).collect(),
+                log.skips.into_iter().map(|e| (e.t, e.id)).collect(),
+            )
         })
         .await
         .unwrap_or_default()
@@ -69,7 +102,8 @@ pub fn use_play_events(config: Signal<config::AppConfig>) -> Resource<Vec<(u64, 
 }
 
 /// Rank the library. The seed is the day number, so the page is stable within
-/// a day but rotates between days.
+/// a day but rotates between days. `events` is the value of
+/// [`use_play_events`] (plays and skips).
 pub fn build_sections(
     tracks: &[Track],
     albums: &[Album],
@@ -79,13 +113,15 @@ pub fn build_sections(
     events: Option<&[(u64, String)]>,
 ) -> Vec<ForYouSection> {
     let now = plays::now_secs();
+    let (plays_only, skips) = events.map(split_log).unzip();
     for_you::build(&ForYouInput {
         tracks,
         albums,
         history,
         recent,
         favorites,
-        events,
+        events: plays_only.as_deref(),
+        skips: skips.as_deref(),
         now,
         seed: now / SECONDS_PER_DAY,
     })
@@ -138,7 +174,11 @@ pub fn with_cold_start_hint(
     history: &HashMap<String, config::PlayRecord>,
     events: Option<&[(u64, String)]>,
 ) -> Vec<ForYouRow> {
-    if rows.is_empty() && history.is_empty() && events.is_some_and(|e| e.is_empty()) {
+    // Skip lines travel in the same list (see SKIP_KEY_PREFIX); only real
+    // plays count as something to learn from.
+    let no_plays_logged =
+        events.is_some_and(|e| e.iter().all(|(_, k)| k.starts_with(SKIP_KEY_PREFIX)));
+    if rows.is_empty() && history.is_empty() && no_plays_logged {
         rows.push(ForYouRow {
             scroll_id: String::new(),
             title: String::new(),
@@ -327,5 +367,19 @@ pub fn render_for_you(
         for row in rows {
             {render_row(row, is_modern, on_select_album, on_play_album, on_play_tracks, scroll_container)}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn log_round_trips_plays_and_skips() {
+        let log = merge_log(vec![(1, "a".into())], vec![(2, "b".into())]);
+        assert_eq!(log.len(), 2);
+        let (plays, skips) = split_log(&log);
+        assert_eq!(plays, vec![(1, "a".to_string())]);
+        assert_eq!(skips, vec![(2, "b".to_string())]);
     }
 }

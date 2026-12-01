@@ -29,6 +29,42 @@ pub struct PlayEvent {
     pub secs: u32,
 }
 
+/// A track the user left early. Written as its own line with a shape that old
+/// readers reject (no `title`/`artist`/`album`/`secs`, so `PlayEvent` parsing
+/// fails and the line is dropped): skips never leak into the play stats.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkipEvent {
+    /// Unix seconds when the track was left.
+    pub t: u64,
+    /// Same key as [`PlayEvent::id`].
+    pub id: String,
+    /// Always `true`; a required marker so a line must say what it is.
+    pub skip: bool,
+    /// Seconds of the track that were heard.
+    pub heard: u32,
+    /// Track length in seconds, 0 if unknown.
+    pub dur: u32,
+}
+
+/// Both kinds of lines of the log.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PlayLog {
+    pub plays: Vec<PlayEvent>,
+    pub skips: Vec<SkipEvent>,
+}
+
+/// Leaving a track after fewer seconds than this counts as a skip ...
+pub const SKIP_BELOW_SECS: u64 = 30;
+/// ... as does leaving it before this percentage of a known duration.
+pub const SKIP_BELOW_PERCENT: u64 = 30;
+
+/// Whether leaving a track after `heard_secs` of `dur_secs` (0 = unknown) was a
+/// skip. Callers must not call this for a track that never started.
+pub fn is_skip(heard_secs: u64, dur_secs: u64) -> bool {
+    heard_secs < SKIP_BELOW_SECS
+        || (dur_secs > 0 && heard_secs * 100 < dur_secs.saturating_mul(SKIP_BELOW_PERCENT))
+}
+
 static LOG_PATH: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
 
 fn log_path_slot() -> &'static Mutex<Option<PathBuf>> {
@@ -91,6 +127,56 @@ pub fn append(path: &Path, ev: &PlayEvent) -> std::io::Result<()> {
     f.write_all(line.as_bytes())
 }
 
+/// Build a skip stamped with the current time.
+pub fn skip_now(id: &str, heard_secs: u64, dur_secs: u64) -> SkipEvent {
+    SkipEvent {
+        t: now_secs(),
+        id: id.to_string(),
+        skip: true,
+        heard: u32::try_from(heard_secs).unwrap_or(u32::MAX),
+        dur: u32::try_from(dur_secs).unwrap_or(0),
+    }
+}
+
+/// Append a skip to the configured log; errors are logged, never propagated.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn record_skip(ev: &SkipEvent) {
+    let Some(path) = log_path() else { return };
+    if let Err(e) = append_skip(&path, ev) {
+        eprintln!("[plays] skip append failed: {e}");
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn record_skip(_ev: &SkipEvent) {}
+
+pub fn append_skip(path: &Path, ev: &SkipEvent) -> std::io::Result<()> {
+    let mut line = serde_json::to_string(ev).map_err(std::io::Error::other)?;
+    line.push('\n');
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    f.write_all(line.as_bytes())
+}
+
+fn is_sane_skip(ev: &SkipEvent, now: u64) -> bool {
+    ev.skip
+        && ev.t != 0
+        && ev.t <= now + DAY_SECS
+        && ev.heard <= MAX_TRACK_SECS
+        && ev.dur <= MAX_TRACK_SECS
+        && ev.id.len() <= MAX_FIELD_LEN
+}
+
+/// Parse only the skip lines of JSON-lines text.
+pub fn parse_skips(text: &str, now: u64) -> Vec<SkipEvent> {
+    text.lines()
+        .filter_map(|l| serde_json::from_str::<SkipEvent>(l.trim()).ok())
+        .filter(|e| is_sane_skip(e, now))
+        .collect()
+}
+
 fn is_sane(ev: &PlayEvent, now: u64) -> bool {
     ev.t != 0
         && ev.t <= now + DAY_SECS
@@ -109,34 +195,43 @@ pub fn parse(text: &str, now: u64) -> Vec<PlayEvent> {
         .collect()
 }
 
-/// Read the log; a missing or unreadable file is an empty history. Only the
-/// newest `MAX_FILE_BYTES` are read.
-pub fn load(path: &Path) -> Vec<PlayEvent> {
-    let Ok(mut f) = std::fs::File::open(path) else {
-        return Vec::new();
-    };
+/// Read the newest `MAX_FILE_BYTES` of the log as text; missing or unreadable
+/// is `None`.
+fn read_log_text(path: &Path) -> Option<String> {
+    let mut f = std::fs::File::open(path).ok()?;
     let len = f.metadata().map(|m| m.len()).unwrap_or(0);
     let mut skipped_head = false;
     if len > MAX_FILE_BYTES {
         use std::io::Seek;
-        if f.seek(std::io::SeekFrom::Start(len - MAX_FILE_BYTES))
-            .is_err()
-        {
-            return Vec::new();
-        }
+        f.seek(std::io::SeekFrom::Start(len - MAX_FILE_BYTES)).ok()?;
         skipped_head = true;
     }
     let mut bytes = Vec::new();
-    if f.read_to_end(&mut bytes).is_err() {
-        return Vec::new();
-    }
-    let text = String::from_utf8_lossy(&bytes);
-    let mut text: &str = &text;
+    f.read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes).into_owned();
     if skipped_head {
         // We landed mid-line; drop the partial first line.
-        text = text.split_once('\n').map(|(_, rest)| rest).unwrap_or("");
+        return Some(text.split_once('\n').map(|(_, r)| r).unwrap_or("").to_string());
     }
-    parse(text, now_secs())
+    Some(text)
+}
+
+/// Read the plays of the log; a missing or unreadable file is an empty
+/// history. Skip lines are not plays and are not returned.
+pub fn load(path: &Path) -> Vec<PlayEvent> {
+    load_log(path).plays
+}
+
+/// Read plays and skips in one pass.
+pub fn load_log(path: &Path) -> PlayLog {
+    let Some(text) = read_log_text(path) else {
+        return PlayLog::default();
+    };
+    let now = now_secs();
+    PlayLog {
+        plays: parse(&text, now),
+        skips: parse_skips(&text, now),
+    }
 }
 
 /// Empty the log (the "clear listening history" action).
@@ -331,6 +426,74 @@ mod tests {
         assert_eq!(load(&path), vec![e]);
         clear(&path).unwrap();
         assert!(load(&path).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn is_skip_thresholds() {
+        assert!(is_skip(10, 240));
+        assert!(is_skip(29, 0));
+        assert!(!is_skip(30, 0), "unknown duration: only the 30 s rule");
+        assert!(is_skip(40, 300), "40 s of 300 s is under 30 %");
+        assert!(!is_skip(100, 300));
+        assert!(!is_skip(90, 300), "exactly 30 % is not a skip");
+    }
+
+    fn skip(t: u64, id: &str) -> SkipEvent {
+        SkipEvent {
+            t,
+            id: id.into(),
+            skip: true,
+            heard: 12,
+            dur: 240,
+        }
+    }
+
+    #[test]
+    fn skip_lines_are_ignored_by_play_parser_and_parsed_by_skip_parser() {
+        let play = serde_json::to_string(&ev(NOW, "a", "X", "Y", 10)).unwrap();
+        let sk = serde_json::to_string(&skip(NOW, "b")).unwrap();
+        assert!(sk.contains("\"skip\":true") && !sk.contains("title"));
+        let text = format!("{play}\n{sk}\nnot json\n{play}\n");
+        let plays = parse(&text, NOW);
+        assert_eq!(plays.len(), 2);
+        assert!(plays.iter().all(|p| p.id == "a"));
+        assert_eq!(parse_skips(&text, NOW), vec![skip(NOW, "b")]);
+        // Stats never see skips.
+        assert_eq!(compute(&plays, Range::All, NOW).plays, 2);
+    }
+
+    #[test]
+    fn old_lines_without_skips_still_parse() {
+        let old = r#"{"t":86400,"id":"/a.flac","title":"T","artist":"A","album":"B","secs":200}"#;
+        assert_eq!(parse(old, NOW).len(), 1);
+        assert!(parse_skips(old, NOW).is_empty());
+    }
+
+    #[test]
+    fn skip_parser_rejects_absurd_or_unmarked_lines() {
+        let future = serde_json::to_string(&skip(NOW + 5 * DAY_SECS, "f")).unwrap();
+        let unmarked = r#"{"t":5,"id":"x","skip":false,"heard":1,"dur":1}"#;
+        let long = r#"{"t":5,"id":"x","skip":true,"heard":1,"dur":999999}"#;
+        let text = format!("{future}\n{unmarked}\n{long}\n");
+        assert!(parse_skips(&text, NOW).is_empty());
+    }
+
+    #[test]
+    fn mixed_file_round_trip() {
+        let dir = std::env::temp_dir().join(format!("kopuz-skips-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("mixed.jsonl");
+        let _ = std::fs::remove_file(&path);
+        let p = event_now("a", "T", "A", "B", 30);
+        let s = skip_now("b", 7, 200);
+        append(&path, &p).unwrap();
+        append_skip(&path, &s).unwrap();
+        append(&path, &p).unwrap();
+        let log = load_log(&path);
+        assert_eq!(log.plays, vec![p.clone(), p.clone()]);
+        assert_eq!(log.skips, vec![s]);
+        assert_eq!(load(&path), vec![p.clone(), p]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

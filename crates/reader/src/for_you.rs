@@ -25,6 +25,15 @@
 //! Weight of a track = `plays * 0.5^(age_days / 10)`. Records without a
 //! timestamp (`last_played == 0`) get a fixed mild factor instead of "ancient".
 //!
+//! ## Skips
+//! Optional timestamped skips (`ForYouInput::skips`) devalue what the listener
+//! walks away from. A track with at least [`SKIP_MIN_COUNT`] recent skips whose
+//! recency-weighted skip ratio (`skips / (plays + skips)`) is at least
+//! [`SKIP_EXCLUDE_RATIO`] is left out of every section. The same ratio per
+//! artist scales the artist's weight by `1 - 0.7 * ratio`, drops the artist's
+//! `MoreFromArtist` section at [`ARTIST_DROP_RATIO`] and sinks its albums and
+//! tracks inside `Genre` sections. One skip never changes anything.
+//!
 //! Cold start: with no history (and no events) the result is empty, so the UI
 //! can show a hint.
 
@@ -56,6 +65,18 @@ const SCORE_TOP_N: usize = 5;
 const REDISCOVER_SCORE_FACTOR: f64 = 0.3;
 const GENRE_SCORE_FACTOR: f64 = 0.8;
 const FAVORITES_SCORE: f64 = 1.0;
+/// Skips older than this are ignored.
+const SKIP_WINDOW_SECS: u64 = 60 * DAY;
+/// Fewer recent skips than this never exclude a track or penalise an artist.
+pub const SKIP_MIN_COUNT: u32 = 2;
+/// Track skip ratio from which it is excluded.
+pub const SKIP_EXCLUDE_RATIO: f64 = 0.5;
+/// How strongly an artist's skip ratio reduces its weight.
+const ARTIST_SKIP_PENALTY: f64 = 0.7;
+/// Artist skip ratio from which its `MoreFromArtist` section is dropped.
+pub const ARTIST_DROP_RATIO: f64 = 0.8;
+/// Artist skip ratio from which its genre entries sink.
+const ARTIST_SINK_RATIO: f64 = 0.5;
 
 /// Everything the ranking needs. Borrowed, so building it is free.
 #[derive(Debug, Clone, Copy)]
@@ -72,6 +93,8 @@ pub struct ForYouInput<'a> {
     pub favorites: &'a [String],
     /// Optional timestamped play events as `(unix_secs, key)`.
     pub events: Option<&'a [(u64, String)]>,
+    /// Optional timestamped skips as `(unix_secs, key)`, keys like `events`.
+    pub skips: Option<&'a [(u64, String)]>,
     /// Current unix seconds.
     pub now: u64,
     /// Fixes all shuffling/tie-breaking (e.g. day or week number).
@@ -102,6 +125,9 @@ struct Stat {
     weight: f64,
     last: u64,
     recent: u32,
+    /// Recency-weighted skips and how many fall inside the skip window.
+    skip_weight: f64,
+    skip_count: u32,
 }
 
 fn fnv1a(s: &str) -> u64 {
@@ -158,6 +184,19 @@ fn server_id(path: &str) -> Option<&str> {
     (matches!(prefix, "jellyfin" | "subsonic" | "ytmusic") && !id.is_empty()).then_some(id)
 }
 
+/// Exact path, a server path whose tag suffix differs, or a bare server id.
+fn resolve_key(
+    by_path: &HashMap<String, usize>,
+    by_id: &HashMap<String, usize>,
+    key: &str,
+) -> Option<usize> {
+    by_path
+        .get(key)
+        .or_else(|| server_id(key).and_then(|id| by_id.get(id)))
+        .or_else(|| by_id.get(key))
+        .copied()
+}
+
 struct Ctx<'a> {
     input: &'a ForYouInput<'a>,
     stats: Vec<Stat>,
@@ -170,6 +209,8 @@ struct Ctx<'a> {
     album_plays: HashMap<&'a str, u64>,
     tracks_by_album: HashMap<&'a str, Vec<usize>>,
     artist_weight: HashMap<String, f64>,
+    /// Normalised artist -> (recency-weighted skips, skips in the window).
+    artist_skips: HashMap<String, (f64, u32)>,
     recent: HashSet<usize>,
     has_events: bool,
 }
@@ -230,13 +271,24 @@ impl<'a> Ctx<'a> {
         let has_events = input.events.is_some_and(|e| !e.is_empty());
         for (t, key) in input.events.unwrap_or(&[]) {
             if input.now.saturating_sub(*t) <= HEAVY_WINDOW_SECS
-                && let Some(&i) = by_path
-                    .get(key.as_str())
-                    .or_else(|| server_id(key).and_then(|id| by_id.get(id)))
-                    .or_else(|| by_id.get(key.as_str()))
+                && let Some(i) = resolve_key(&by_path, &by_id, key)
             {
                 stats[i].recent += 1;
             }
+        }
+        let mut artist_skips: HashMap<String, (f64, u32)> = HashMap::new();
+        for (t, key) in input.skips.unwrap_or(&[]) {
+            let age = input.now.saturating_sub(*t);
+            if age > SKIP_WINDOW_SECS {
+                continue;
+            }
+            let Some(i) = resolve_key(&by_path, &by_id, key) else { continue };
+            let w = 0.5f64.powf(age as f64 / DAY as f64 / HALF_LIFE_DAYS);
+            stats[i].skip_weight += w;
+            stats[i].skip_count += 1;
+            let entry = artist_skips.entry(norm(&tracks[i].artist)).or_insert((0.0, 0));
+            entry.0 += w;
+            entry.1 += 1;
         }
 
         let mut album_plays: HashMap<&str, u64> = HashMap::new();
@@ -255,6 +307,7 @@ impl<'a> Ctx<'a> {
             album_plays,
             tracks_by_album,
             artist_weight,
+            artist_skips,
             recent: HashSet::new(),
             has_events,
         };
@@ -265,11 +318,35 @@ impl<'a> Ctx<'a> {
     /// Exact path, a server path whose tag suffix differs, or a bare server
     /// id (`abc` for `jellyfin:abc:tag`).
     fn resolve_loose(&self, key: &str) -> Option<usize> {
-        self.by_path
-            .get(key)
-            .or_else(|| server_id(key).and_then(|id| self.by_id.get(id)))
-            .or_else(|| self.by_id.get(key))
-            .copied()
+        resolve_key(&self.by_path, &self.by_id, key)
+    }
+
+    /// Skipped often and rarely enough played that it should not be offered.
+    fn track_skipped_out(&self, i: usize) -> bool {
+        let s = &self.stats[i];
+        if s.skip_count < SKIP_MIN_COUNT {
+            return false;
+        }
+        s.skip_weight / (s.skip_weight + s.weight) >= SKIP_EXCLUDE_RATIO
+    }
+
+    /// Recency-weighted share of skips among the artist's plays and skips,
+    /// 0 without enough recent skips.
+    fn artist_skip_ratio(&self, artist: &str) -> f64 {
+        let Some(&(sw, n)) = self.artist_skips.get(artist) else { return 0.0 };
+        if n < SKIP_MIN_COUNT {
+            return 0.0;
+        }
+        let plays = self.artist_weight.get(artist).copied().unwrap_or(0.0);
+        sw / (sw + plays)
+    }
+
+    /// Stable partition: entries of heavily skipped artists go last.
+    fn sink_skipped_artists(&self, idxs: &mut [usize], artist_of: impl Fn(usize) -> String) {
+        if self.artist_skips.is_empty() {
+            return;
+        }
+        idxs.sort_by_key(|&i| self.artist_skip_ratio(&artist_of(i)) >= ARTIST_SINK_RATIO);
     }
 
     fn track_genre(&self, i: usize) -> Option<&str> {
@@ -313,7 +390,9 @@ impl<'a> Ctx<'a> {
             .iter()
             .enumerate()
             .filter_map(|(i, s)| {
-                if self.has_events {
+                if self.track_skipped_out(i) {
+                    None
+                } else if self.has_events {
                     (s.recent > 0).then_some((i, f64::from(s.recent)))
                 } else if s.last > 0 && now.saturating_sub(s.last) <= HEAVY_WINDOW_SECS {
                     Some((i, s.weight))
@@ -348,6 +427,7 @@ impl<'a> Ctx<'a> {
                     && s.last > 0
                     && now.saturating_sub(s.last) >= REDISCOVER_AFTER_SECS
                     && !self.recent.contains(&i)
+                    && !self.track_skipped_out(i)
             })
             .collect();
         c.sort_by(|&a, &b| {
@@ -401,8 +481,11 @@ impl<'a> Ctx<'a> {
         for (i, a) in albums.iter().enumerate() {
             albums_by_artist.entry(norm(&a.artist)).or_default().push(i);
         }
-        let mut ranked: Vec<(&String, f64)> =
-            self.artist_weight.iter().map(|(k, v)| (k, *v)).collect();
+        let mut ranked: Vec<(&String, f64)> = self
+            .artist_weight
+            .iter()
+            .map(|(k, v)| (k, *v * (1.0 - ARTIST_SKIP_PENALTY * self.artist_skip_ratio(k))))
+            .collect();
         ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(b.0)));
 
         let mut out = Vec::new();
@@ -415,11 +498,16 @@ impl<'a> Ctx<'a> {
             if is_generic_artist(name) {
                 continue;
             }
-            let Some(idxs) = by_artist.get(name) else { continue };
+            if self.artist_skip_ratio(name) >= ARTIST_DROP_RATIO {
+                continue;
+            }
+            let Some(all_idxs) = by_artist.get(name) else { continue };
+            let idxs: Vec<usize> =
+                all_idxs.iter().copied().filter(|&i| !self.track_skipped_out(i)).collect();
             if idxs.len() < MIN_SECTION_ITEMS {
                 continue;
             }
-            let genre = self.dominant_genre(idxs);
+            let genre = self.dominant_genre(&idxs);
             if let Some(g) = &genre {
                 if genre_count.get(g).copied().unwrap_or(0) >= MAX_ARTISTS_PER_GENRE {
                     continue;
@@ -479,6 +567,7 @@ impl<'a> Ctx<'a> {
                 continue;
             }
             chosen.sort_by(|&a, &b| self.album_order(a, b));
+            self.sink_skipped_artists(&mut chosen, |a| norm(&albums[a].artist));
             chosen.truncate(MAX_SECTION_ALBUMS);
             let mut tr: Vec<usize> = chosen
                 .iter()
@@ -486,7 +575,9 @@ impl<'a> Ctx<'a> {
                     self.tracks_by_album.get(albums[a].id.as_str()).into_iter().flatten().copied()
                 })
                 .collect();
+            tr.retain(|&i| !self.track_skipped_out(i));
             tr.sort_by(|&a, &b| self.track_least_heard(a, b));
+            self.sink_skipped_artists(&mut tr, |i| norm(&self.input.tracks[i].artist));
             out.push(ForYouSection {
                 kind: ForYouKind::Genre { genre: albums[chosen[0]].genre.trim().into() },
                 tracks: self.pick_tracks(&tr),
@@ -502,7 +593,7 @@ impl<'a> Ctx<'a> {
         let (mut fresh, mut recent): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
         for k in self.input.favorites {
             let Some(i) = self.resolve_loose(k) else { continue };
-            if !seen.insert(i) {
+            if self.track_skipped_out(i) || !seen.insert(i) {
                 continue;
             }
             if self.recent.contains(&i) {
@@ -660,6 +751,7 @@ mod tests {
             recent: &[],
             favorites: &[],
             events: None,
+            skips: None,
             now: NOW,
             seed: 7,
         }
@@ -988,5 +1080,151 @@ mod tests {
         let secs = build(&input(&tracks, &[], &h));
         let heavy = find(&secs, |k| *k == ForYouKind::HeavyRotation).unwrap();
         assert_eq!(heavy.tracks.len(), 5);
+    }
+
+    fn skips_of(items: &[(&str, u64, usize)]) -> Vec<(u64, String)> {
+        items
+            .iter()
+            .flat_map(|(k, days, n)| (0..*n).map(move |_| (NOW - days * DAY, k.to_string())))
+            .collect()
+    }
+
+    fn heavy_paths(secs: &[ForYouSection]) -> Vec<String> {
+        find(secs, |k| *k == ForYouKind::HeavyRotation).map(paths).unwrap_or_default()
+    }
+
+    fn artist_scores(secs: &[ForYouSection]) -> Vec<(String, f64)> {
+        let mut v: Vec<_> = secs
+            .iter()
+            .filter_map(|s| match &s.kind {
+                ForYouKind::MoreFromArtist { artist } => Some((artist.clone(), s.score)),
+                _ => None,
+            })
+            .collect();
+        v.sort_by(|a, b| b.1.total_cmp(&a.1));
+        v
+    }
+
+    #[test]
+    fn skipped_track_is_excluded_everywhere() {
+        let (t, a) = lib(&[("A", "Rock", 6)]);
+        let items: Vec<_> = (0..6).map(|j| (tp(0, j), 1, 1)).collect();
+        let h = hist(&t, &items);
+        let fav: Vec<String> = (0..6).map(|j| tp(0, j)).collect();
+        let sk = skips_of(&[(&tp(0, 0), 1, 3)]);
+        let mut inp = input(&t, &a, &h);
+        inp.favorites = &fav;
+        assert!(heavy_paths(&build(&inp)).contains(&tp(0, 0)));
+        inp.skips = Some(&sk);
+        let secs = build(&inp);
+        for s in &secs {
+            assert!(!paths(s).contains(&tp(0, 0)), "{:?} still has it", s.kind);
+        }
+        assert_eq!(heavy_paths(&secs).len(), 5);
+    }
+
+    #[test]
+    fn single_skip_or_heavy_play_count_does_not_exclude() {
+        let (t, a) = lib(&[("A", "Rock", 6)]);
+        let mut items: Vec<_> = (1..6).map(|j| (tp(0, j), 1, 1)).collect();
+        items.push((tp(0, 0), 30, 1));
+        let h = hist(&t, &items);
+        let one = skips_of(&[(&tp(0, 0), 1, 1)]);
+        let two = skips_of(&[(&tp(0, 0), 1, 2)]);
+        let mut inp = input(&t, &a, &h);
+        inp.skips = Some(&one);
+        assert!(heavy_paths(&build(&inp)).contains(&tp(0, 0)));
+        inp.skips = Some(&two);
+        assert!(heavy_paths(&build(&inp)).contains(&tp(0, 0)));
+        // A lone skip of a barely played track also stays.
+        let lone = skips_of(&[(&tp(0, 1), 1, 1)]);
+        inp.skips = Some(&lone);
+        assert!(heavy_paths(&build(&inp)).contains(&tp(0, 1)));
+    }
+
+    #[test]
+    fn server_key_skips_resolve_like_history() {
+        let tracks = tagged_lib();
+        let h: HashMap<String, PlayRecord> = (1..=6)
+            .map(|i| (format!("jellyfin:id{i}:othertag"), rec(1, 1)))
+            .collect();
+        let mut inp = input(&tracks, &[], &h);
+        assert_eq!(heavy_paths(&build(&inp)).len(), 6);
+        // Differently tagged path and bare id both hit jellyfin:id1:tag1.
+        let sk = skips_of(&[("jellyfin:id1:zzz", 1, 1), ("id1", 1, 1)]);
+        inp.skips = Some(&sk);
+        let heavy = heavy_paths(&build(&inp));
+        assert_eq!(heavy.len(), 5);
+        assert!(!heavy.contains(&"jellyfin:id1:tag1".to_string()));
+    }
+
+    #[test]
+    fn frequently_skipped_artist_loses_rank_then_section() {
+        let (t, a) = lib(&[("A", "Rock", 5), ("B", "Jazz", 5)]);
+        let h = hist(&t, &[(tp(0, 0), 4, 1), (tp(1, 0), 4, 3)]);
+        let base = artist_scores(&build(&input(&t, &a, &h)));
+        assert_eq!(base[0].0, "A");
+
+        // Two skips of an unplayed A track: A's weight shrinks, B overtakes.
+        let some = skips_of(&[(&tp(0, 4), 1, 2)]);
+        let mut inp = input(&t, &a, &h);
+        inp.skips = Some(&some);
+        let secs = build(&inp);
+        let ranked = artist_scores(&secs);
+        assert_eq!(ranked[0].0, "B");
+        assert!(ranked.iter().any(|(n, _)| n == "A"));
+        let a_section = find(&secs, |k| matches!(k, ForYouKind::MoreFromArtist { artist } if artist == "A")).unwrap();
+        assert!(!paths(a_section).contains(&tp(0, 4)), "skipped track is not offered");
+
+        // Skipping nearly everything: the section goes away, B stays.
+        let many = skips_of(&[
+            (&tp(0, 0), 1, 8),
+            (&tp(0, 1), 1, 8),
+            (&tp(0, 2), 1, 8),
+            (&tp(0, 3), 1, 8),
+        ]);
+        inp.skips = Some(&many);
+        let ranked = artist_scores(&build(&inp));
+        assert_eq!(ranked.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), vec!["B"]);
+    }
+
+    #[test]
+    fn genre_sinks_albums_of_skipped_artists() {
+        let (t, a) = lib(&[
+            ("Star", "Rock", 5),
+            ("B", "Rock", 1),
+            ("C", "Rock", 1),
+            ("D", "Rock", 1),
+            ("E", "Rock", 1),
+            ("F", "Rock", 1),
+        ]);
+        let mut items = vec![(tp(0, 0), 20, 1)];
+        items.extend((1..6).map(|i| (tp(i, 0), 1, 1)));
+        let h = hist(&t, &items);
+        let sk = skips_of(&[(&tp(1, 0), 1, 2)]);
+        let mut inp = input(&t, &a, &h);
+        inp.skips = Some(&sk);
+        let secs = build(&inp);
+        let g = find(&secs, |k| matches!(k, ForYouKind::Genre { .. })).unwrap();
+        assert_eq!(g.albums.len(), 5);
+        assert_eq!(g.albums.last().unwrap().artist, "B");
+        assert!(!paths(g).contains(&tp(1, 0)));
+    }
+
+    #[test]
+    fn no_relevant_skips_means_identical_output() {
+        let (t, a) = lib(&[("A", "Rock", 6), ("B", "Jazz", 5)]);
+        let items: Vec<_> = (0..4).map(|j| (tp(0, j), 3, 2)).collect();
+        let h = hist(&t, &items);
+        let fav: Vec<String> = (0..6).map(|j| tp(0, j)).collect();
+        let mut inp = input(&t, &a, &h);
+        inp.favorites = &fav;
+        let base = summary(&build(&inp));
+        let empty: Vec<(u64, String)> = Vec::new();
+        let stale = skips_of(&[(&tp(0, 0), 90, 5), ("/not/in/library.flac", 1, 5)]);
+        for sk in [&empty, &stale] {
+            inp.skips = Some(sk);
+            assert_eq!(summary(&build(&inp)), base);
+        }
     }
 }

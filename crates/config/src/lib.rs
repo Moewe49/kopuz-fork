@@ -1147,6 +1147,10 @@ impl AppConfig {
                 .map(|s| s.key.as_str())
                 .filter(|k| *k != "for_you")
                 .eq(LEGACY_HOME_SECTION_KEYS.iter().copied());
+        // Decided before the loop: a missing hero is appended to the end by it,
+        // which must not drag the personal row down there as well (an empty list
+        // is simply rebuilt in the default order).
+        let had_hero = seen.contains("hero") || self.home_sections.is_empty();
         for key in HOME_SECTION_KEYS {
             if seen.contains(*key) {
                 continue;
@@ -1157,11 +1161,14 @@ impl AppConfig {
             };
             if *key == "for_you" {
                 // Personal row belongs right below the hero.
-                let at = self
-                    .home_sections
-                    .iter()
-                    .position(|s| s.key == "hero")
-                    .map_or(0, |i| i + 1);
+                let at = if had_hero {
+                    self.home_sections
+                        .iter()
+                        .position(|s| s.key == "hero")
+                        .map_or(0, |i| i + 1)
+                } else {
+                    0
+                };
                 self.home_sections.insert(at, section);
             } else {
                 self.home_sections.push(section);
@@ -1589,5 +1596,70 @@ mod tests {
         let listen = c.home_sections.iter().find(|s| s.key == "listen_now").unwrap();
         assert!(!listen.enabled);
         assert!(c.home_sections.iter().any(|s| s.key == "for_you" && s.enabled));
+    }
+
+    #[test]
+    fn empty_list_gets_the_default_order() {
+        let mut c = legacy(&[]);
+        c.migrate_home_sections();
+        assert_eq!(keys(&c), super::HOME_SECTION_KEYS.to_vec());
+        assert!(c.home_sections.iter().all(|s| s.enabled));
+        assert_eq!(c.home_sections_version, super::HOME_SECTIONS_VERSION);
+    }
+
+    #[test]
+    fn duplicate_keys_keep_the_first_entry() {
+        let mut c = legacy(&["hero", "playlists", "hero", "playlists"]);
+        c.home_sections[2].enabled = false;
+        c.home_sections[1].enabled = false;
+        c.migrate_home_sections();
+        let k = keys(&c);
+        assert_eq!(k.iter().filter(|x| **x == "hero").count(), 1);
+        assert_eq!(k.iter().filter(|x| **x == "playlists").count(), 1);
+        assert!(c.home_sections.iter().find(|s| s.key == "hero").unwrap().enabled);
+        assert!(!c.home_sections.iter().find(|s| s.key == "playlists").unwrap().enabled);
+    }
+
+    #[test]
+    fn unknown_keys_are_dropped() {
+        let mut c = legacy(&["hero", "bogus", "playlists", ""]);
+        c.migrate_home_sections();
+        assert!(!keys(&c).iter().any(|k| *k == "bogus" || k.is_empty()));
+        assert_eq!(c.home_sections.len(), super::HOME_SECTION_KEYS.len());
+    }
+
+    #[test]
+    fn missing_hero_puts_for_you_first() {
+        let mut c = legacy(&["playlists", "top_artists"]);
+        c.migrate_home_sections();
+        let k = keys(&c);
+        assert_eq!(k[0], "for_you");
+        assert_eq!(k.iter().filter(|x| **x == "for_you").count(), 1);
+        assert!(k.contains(&"hero"));
+    }
+
+    #[test]
+    fn newer_stored_version_is_left_alone() {
+        let mut c = AppConfig::default();
+        c.home_sections_version = super::HOME_SECTIONS_VERSION + 5;
+        let before = c.home_sections.clone();
+        c.migrate_home_sections();
+        assert_eq!(c.home_sections, before);
+        assert_eq!(c.home_sections_version, super::HOME_SECTIONS_VERSION + 5);
+        // A legacy-ordered list is not reordered either (version says it ran).
+        let mut l = legacy(&[
+            "hero",
+            "continue_listening",
+            "listen_now",
+            "top_artists",
+            "new_releases",
+            "made_for_you",
+            "recently_added",
+            "playlists",
+        ]);
+        l.home_sections_version = super::HOME_SECTIONS_VERSION + 1;
+        l.migrate_home_sections();
+        assert_eq!(keys(&l)[2], "continue_listening");
+        assert_eq!(keys(&l)[3], "listen_now");
     }
 }
