@@ -494,7 +494,9 @@ impl PlayerController {
         ) else {
             return;
         };
-        let was_playing = *self.is_playing.peek();
+        // A track that is still resolving/buffering counts as playing intent:
+        // the user just started it, so the next one should start in its place.
+        let was_playing = *self.is_playing.peek() || *self.is_loading.peek();
 
         self.queue.with_mut(|queue| {
             if rm.physical < queue.len() {
@@ -524,8 +526,10 @@ impl PlayerController {
             self.skip_in_progress.set(false);
             self.current_queue_index.set(0);
             self.clear_current_track_metadata();
+            // Clear ExoPlayer too, so neither resume nor the notification can
+            // bring the removed track back.
             #[cfg(target_os = "android")]
-            crate::android_exo::pause();
+            crate::android_exo::stop();
             return;
         }
 
@@ -543,8 +547,10 @@ impl PlayerController {
             self.is_loading.set(false);
             self.skip_in_progress.set(false);
             self.hydrate_current_track_metadata(rm.current, 0);
+            // ExoPlayer still holds the removed track: clear it and let the
+            // next resume load the track now shown (see `resume`).
             #[cfg(target_os = "android")]
-            crate::android_exo::pause();
+            crate::android_exo::stop_for_reload();
         }
     }
 
@@ -2602,6 +2608,15 @@ impl PlayerController {
     pub fn resume(&mut self) {
         #[cfg(target_os = "android")]
         {
+            // The engine was cleared (current track removed from the queue):
+            // load the track now at the current position instead of resuming.
+            if crate::android_exo::take_needs_reload() {
+                let idx = *self.current_queue_index.peek();
+                if self.get_track_at(idx).is_some() {
+                    self.play_track_no_history(idx);
+                }
+                return;
+            }
             crate::android_exo::resume();
             self.is_playing.set(true);
             return;

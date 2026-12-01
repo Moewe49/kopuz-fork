@@ -1200,6 +1200,7 @@ pub fn play(
 ) {
     QUEUE_GEN.fetch_add(1, Ordering::AcqRel);
     clear_stall_retry();
+    NEEDS_RELOAD.store(false, Ordering::Release);
     {
         let mut m = mirror().lock().unwrap_or_else(|e| e.into_inner());
         let cap = tracks.len().saturating_sub(1);
@@ -1299,4 +1300,20 @@ pub fn stop() {
     PLAYING.store(false, Ordering::Release);
     clear_stall_retry();
     systemint::exo_stop();
+}
+
+/// Set when ExoPlayer was cleared because its current item left the queue while
+/// nothing new was started. The next resume must load the mirror's new current
+/// track instead of resuming (which would bring the removed track back).
+static NEEDS_RELOAD: AtomicBool = AtomicBool::new(false);
+
+/// Stop and remember that the next resume has to load a track first.
+pub fn stop_for_reload() {
+    NEEDS_RELOAD.store(true, Ordering::Release);
+    stop();
+}
+
+/// True (once) when the next resume must start playback via [`play`].
+pub fn take_needs_reload() -> bool {
+    NEEDS_RELOAD.swap(false, Ordering::AcqRel)
 }

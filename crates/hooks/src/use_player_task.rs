@@ -188,7 +188,9 @@ impl SkipWatch {
         }
         if self.path.is_some() && playing {
             self.started = true;
-            self.heard_secs = progress_secs;
+            // Furthest point reached, not the playhead: scrubbing back near the
+            // start after listening a while must not turn the exit into a skip.
+            self.heard_secs = self.heard_secs.max(progress_secs);
             self.dur_secs = dur_secs;
         }
         None
@@ -1170,6 +1172,15 @@ mod skip_watch_tests {
         tick(&mut w, "c", 0, u64::MAX);
         tick(&mut w, "c", 3, u64::MAX);
         assert_eq!(tick(&mut w, "d", 0, 200), None, "radio");
+    }
+
+    #[test]
+    fn scrubbing_back_after_listening_is_not_a_skip() {
+        let mut w = SkipWatch::default();
+        tick(&mut w, "a", 0, 200);
+        tick(&mut w, "a", 150, 200);
+        tick(&mut w, "a", 5, 200);
+        assert_eq!(tick(&mut w, "b", 0, 200), None, "furthest point was 75 %");
     }
 
     #[test]

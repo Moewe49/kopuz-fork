@@ -62,7 +62,8 @@ pub const SKIP_BELOW_PERCENT: u64 = 30;
 /// skip. Callers must not call this for a track that never started.
 pub fn is_skip(heard_secs: u64, dur_secs: u64) -> bool {
     heard_secs < SKIP_BELOW_SECS
-        || (dur_secs > 0 && heard_secs * 100 < dur_secs.saturating_mul(SKIP_BELOW_PERCENT))
+        || (dur_secs > 0
+            && heard_secs.saturating_mul(100) < dur_secs.saturating_mul(SKIP_BELOW_PERCENT))
 }
 
 static LOG_PATH: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
