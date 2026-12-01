@@ -99,7 +99,7 @@ pub fn SoundCloudSearchView(search_query: Signal<String>) -> Element {
                 Some(Ok(tracks)) => rsx! {
                     div { class: "flex flex-col gap-1 max-w-3xl",
                         for (idx, track) in tracks.iter().enumerate() {
-                            SoundCloudRow { key: "{idx}", track: track.clone() }
+                            SoundCloudRow { key: "{idx}-{track.path.display()}", track: track.clone() }
                         }
                     }
                 },

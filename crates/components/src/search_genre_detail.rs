@@ -26,7 +26,7 @@ pub fn SearchGenreDetail(
     mut current_song_progress: Signal<u64>,
     mut queue: Signal<Vec<Track>>,
     mut current_queue_index: Signal<usize>,
-    mut active_menu_track: Signal<Option<std::path::PathBuf>>,
+    mut active_menu_index: Signal<Option<usize>>,
     mut show_playlist_modal: Signal<bool>,
     mut selected_track_for_playlist: Signal<Option<std::path::PathBuf>>,
 ) -> Element {
@@ -189,7 +189,6 @@ pub fn SearchGenreDetail(
                          {
                              let track = track.clone();
                              let track_key = track.path.display().to_string();
-                             let track_menu = track.clone();
                              let track_add = track.clone();
                              let track_queue = track.clone();
                              let track_delete = track.clone();
@@ -202,7 +201,7 @@ pub fn SearchGenreDetail(
                                  && track.album == current_song_album
                                  && track.duration == current_song_duration;
                              let is_currently_playing: bool = matches_current_path || matches_current_metadata;
-                             let is_menu_open = active_menu_track.read().as_ref() == Some(&track.path);
+                             let is_menu_open = *active_menu_index.read() == Some(idx);
                              let item_id: Option<String> = {
                                  let s = track.path.to_string_lossy();
                                  if s.starts_with("jellyfin:") {
@@ -221,7 +220,7 @@ pub fn SearchGenreDetail(
 
                              rsx! {
                                  TrackRow {
-                                     key: "{track_key}",
+                                     key: "{idx}-{track_key}",
                                      track: track.clone(),
                                      cover_url: cover_url.clone(),
                                      row_num: Some(idx + 1),
@@ -230,24 +229,24 @@ pub fn SearchGenreDetail(
                                      is_downloaded: is_downloaded,
                                      is_currently_playing,
                                      on_click_menu: move |_| {
-                                         if active_menu_track.read().as_ref() == Some(&track_menu.path) {
-                                             active_menu_track.set(None);
+                                         if *active_menu_index.read() == Some(idx) {
+                                             active_menu_index.set(None);
                                          } else {
-                                             active_menu_track.set(Some(track_menu.path.clone()));
+                                             active_menu_index.set(Some(idx));
                                          }
                                      },
                                      on_add_to_playlist: move |_| {
                                          selected_track_for_playlist.set(Some(track_add.path.clone()));
                                          show_playlist_modal.set(true);
-                                         active_menu_track.set(None);
+                                         active_menu_index.set(None);
                                      },
                                      on_queue: move |_| {
                                          ctrl.add_to_queue(vec![track_queue.clone()]);
-                                         active_menu_track.set(None);
+                                         active_menu_index.set(None);
                                      },
-                                     on_close_menu: move |_| active_menu_track.set(None),
+                                     on_close_menu: move |_| active_menu_index.set(None),
                                      on_delete: move |_| {
-                                         active_menu_track.set(None);
+                                         active_menu_index.set(None);
                                          if std::fs::remove_file(&track_delete.path).is_ok() {
                                              library.write().remove_track(&track_delete.path);
                                              let lib_path = directories::ProjectDirs::from("com", "temidaradev", "kopuz")
