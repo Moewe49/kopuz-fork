@@ -972,6 +972,7 @@ pub fn JellyfinArtist(
                                         active_menu_track.set(None);
                                     }
                                 },
+                                hide_delete: true,
                                 on_delete_track: move |_| active_menu_track.set(None),
                                 on_download_track: move |idx: usize| {
                                     if let Some(track) = artist_tracks().get(idx) {

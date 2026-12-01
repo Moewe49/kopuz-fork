@@ -470,23 +470,13 @@ pub fn PlaylistDetail(
                     if !is_jellyfin {
                         // Remove only the clicked row: with duplicate entries
                         // `retain` would drop every copy of the track.
-                        let occurrence = tracks
-                            .read()
-                            .iter()
-                            .take(idx)
-                            .filter(|x| x.path == t.path)
-                            .count();
+                        let ui_paths: Vec<PathBuf> =
+                            tracks.read().iter().map(|x| x.path.clone()).collect();
                         let mut store = playlist_store.write();
                         if let Some(playlist) =
                             store.playlists.iter_mut().find(|p| p.id == pid_for_remove)
                         {
-                            if let Some(pos) = playlist
-                                .tracks
-                                .iter()
-                                .enumerate()
-                                .filter(|(_, p)| **p == t.path)
-                                .nth(occurrence)
-                                .map(|(i, _)| i)
+                            if let Some(pos) = store_index_for_row(&playlist.tracks, &ui_paths, idx)
                             {
                                 playlist.tracks.remove(pos);
                             }
@@ -564,13 +554,15 @@ pub fn PlaylistDetail(
             is_reorderable: !active_service_is_ytmusic,
             on_move_up: move |idx: usize| {
                 if idx == 0 || active_service_is_ytmusic { return; }
+                let ui_paths: Vec<PathBuf> =
+                    tracks.read().iter().map(|x| x.path.clone()).collect();
                 tracks.write().swap(idx - 1, idx);
                 if !is_jellyfin {
                     let mut store = playlist_store.write();
                     if let Some(pl) =
                         store.playlists.iter_mut().find(|p| p.id == pid_for_move_up)
                     {
-                        pl.tracks.swap(idx - 1, idx);
+                        swap_store_rows(&mut pl.tracks, &ui_paths, idx - 1, idx);
                     }
                 } else {
                     let track_list = tracks.read().clone();
@@ -631,13 +623,15 @@ pub fn PlaylistDetail(
             on_move_down: move |idx: usize| {
                 let len = tracks.read().len();
                 if idx + 1 >= len || active_service_is_ytmusic { return; }
+                let ui_paths: Vec<PathBuf> =
+                    tracks.read().iter().map(|x| x.path.clone()).collect();
                 tracks.write().swap(idx, idx + 1);
                 if !is_jellyfin {
                     let mut store = playlist_store.write();
                     if let Some(pl) =
                         store.playlists.iter_mut().find(|p| p.id == pid_for_move_down)
                     {
-                        pl.tracks.swap(idx, idx + 1);
+                        swap_store_rows(&mut pl.tracks, &ui_paths, idx, idx + 1);
                     }
                 } else {
                     let track_list = tracks.read().clone();
@@ -790,5 +784,77 @@ pub fn PlaylistDetail(
                 }
             }
         }
+    }
+}
+
+/// Maps a row of the UI list (which omits playlist entries missing from the
+/// library) to its index in the stored playlist, matching the n-th occurrence
+/// of the row's path so duplicates resolve to the clicked copy.
+fn store_index_for_row(
+    store_tracks: &[PathBuf],
+    ui_tracks: &[PathBuf],
+    row: usize,
+) -> Option<usize> {
+    let path = ui_tracks.get(row)?;
+    let nth = ui_tracks[..row].iter().filter(|p| *p == path).count();
+    store_tracks
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| *p == path)
+        .nth(nth)
+        .map(|(i, _)| i)
+}
+
+/// Swaps two UI rows in the stored playlist; no-op if either row can't be mapped.
+fn swap_store_rows(store_tracks: &mut [PathBuf], ui_tracks: &[PathBuf], a: usize, b: usize) {
+    if let (Some(ia), Some(ib)) = (
+        store_index_for_row(store_tracks, ui_tracks, a),
+        store_index_for_row(store_tracks, ui_tracks, b),
+    ) {
+        store_tracks.swap(ia, ib);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(names: &[&str]) -> Vec<PathBuf> {
+        names.iter().map(PathBuf::from).collect()
+    }
+
+    #[test]
+    fn maps_rows_with_missing_paths() {
+        let store = p(&["a", "gone", "b", "c"]);
+        let ui = p(&["a", "b", "c"]);
+        assert_eq!(store_index_for_row(&store, &ui, 0), Some(0));
+        assert_eq!(store_index_for_row(&store, &ui, 1), Some(2));
+        assert_eq!(store_index_for_row(&store, &ui, 2), Some(3));
+    }
+
+    #[test]
+    fn maps_duplicates_by_occurrence() {
+        let store = p(&["a", "x", "a", "a"]);
+        let ui = p(&["a", "x", "a", "a"]);
+        assert_eq!(store_index_for_row(&store, &ui, 2), Some(2));
+        assert_eq!(store_index_for_row(&store, &ui, 3), Some(3));
+        let store = p(&["a", "gone", "a"]);
+        let ui = p(&["a", "a"]);
+        assert_eq!(store_index_for_row(&store, &ui, 1), Some(2));
+    }
+
+    #[test]
+    fn out_of_range_or_unmatched_is_none() {
+        let store = p(&["a"]);
+        assert_eq!(store_index_for_row(&store, &p(&["a"]), 5), None);
+        assert_eq!(store_index_for_row(&store, &p(&["z"]), 0), None);
+    }
+
+    #[test]
+    fn swap_skips_missing_entries() {
+        let mut store = p(&["a", "gone", "b", "c"]);
+        let ui = p(&["a", "b", "c"]);
+        swap_store_rows(&mut store, &ui, 1, 2);
+        assert_eq!(store, p(&["a", "gone", "c", "b"]));
     }
 }

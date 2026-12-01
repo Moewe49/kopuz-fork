@@ -13,6 +13,10 @@ use crate::server::mix_pipeline::{self, MIX_STATE};
 
 type AlbumCard = (String, String, String, Option<String>);
 
+fn normalize_artist_key(value: &str) -> String {
+    value.trim().to_lowercase()
+}
+
 fn is_unknown_artist(value: &str) -> bool {
     let normalized = value.trim().to_lowercase();
     normalized.is_empty() || normalized == "unknown artist"
@@ -526,15 +530,22 @@ pub fn JellyfinHome(
         let lib = library.read();
         let conf = config.read();
         // Most-played artists first; ties keep library order.
-        let mut artist_plays: HashMap<&str, u64> = HashMap::new();
+        // Keyed by the normalised name so "Foo" / "foo" count as one artist.
+        let mut artist_plays: HashMap<String, u64> = HashMap::new();
         for track in &lib.jellyfin_tracks {
             if let Some(rec) = conf.play_history.get(track.path.to_string_lossy().as_ref()) {
-                *artist_plays.entry(track.artist.as_str()).or_insert(0) += rec.plays;
+                *artist_plays.entry(normalize_artist_key(&track.artist)).or_insert(0) +=
+                    rec.plays;
             }
         }
         let mut ranked: Vec<&Track> = lib.jellyfin_tracks.iter().collect();
         ranked.sort_by_key(|t| {
-            std::cmp::Reverse(artist_plays.get(t.artist.as_str()).copied().unwrap_or(0))
+            std::cmp::Reverse(
+                artist_plays
+                    .get(&normalize_artist_key(&t.artist))
+                    .copied()
+                    .unwrap_or(0),
+            )
         });
         let mut unique_artists = std::collections::HashSet::new();
         let mut artist_list = Vec::new();
@@ -555,7 +566,7 @@ pub fn JellyfinHome(
             if is_unknown_artist(&track.artist) {
                 continue;
             }
-            if unique_artists.insert(track.artist.clone()) {
+            if unique_artists.insert(normalize_artist_key(&track.artist)) {
                 let cover_url = track_cover_url(&conf, track);
                 artist_list.push((track.artist.clone(), cover_url));
             }

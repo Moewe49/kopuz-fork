@@ -362,6 +362,7 @@ pub fn ShowcaseModern(props: ShowcaseProps) -> Element {
  None => props.active_track.as_ref() == Some(&track.path),
  },
                                                 is_album: props.is_album,
+                                                hide_delete: props.hide_delete,
                                                 is_selection_mode: props.is_selection_mode,
                                                 is_selected,
                                                 is_downloaded,

@@ -225,6 +225,18 @@ impl YouTubeMusicClient {
         playlists::get_playlist_entries(playlist_id, self.cookies.as_deref().unwrap_or("")).await
     }
 
+    /// Playlist contents plus whether the signed-in user can edit it.
+    pub async fn get_playlist_entries_with_meta(
+        &self,
+        playlist_id: &str,
+    ) -> Result<(Vec<Track>, bool), String> {
+        playlists::get_playlist_entries_with_meta(
+            playlist_id,
+            self.cookies.as_deref().unwrap_or(""),
+        )
+        .await
+    }
+
     pub async fn stream_playlist_entries<F>(
         &self,
         playlist_id: &str,

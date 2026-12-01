@@ -117,6 +117,9 @@ pub struct ShowcaseProps {
     /// Delete the whole playlist (not just its tracks). When set, a trash
     /// button appears in the header. Used by the playlist detail view.
     pub on_delete_playlist: Option<EventHandler<()>>,
+    /// Hide the "Delete" menu entry (pages that have no delete action).
+    #[props(default = false)]
+    pub hide_delete: bool,
     #[props(default = false)]
     pub is_album: bool,
     #[props(default = false)]
