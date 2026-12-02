@@ -13,10 +13,16 @@ Build: put cmake from the VS Build Tools on PATH for the session:
 ## Packages
 | ID | Goal | Files | Acceptance | Status | Worker |
 |----|------|-------|------------|--------|--------|
-| H1 | New Releases + Recently Added rows (goals 1+2) | crates/pages/src/server/home.rs (+ helper module), server/ytmusic as needed | `cargo check --workspace --all-targets`, `cargo test -p pages -p server` green | in progress (workflow) | Sonnet/Opus agent |
-| H2 | Connectivity check without false offline (goal 3) | crates/kopuz/src/main.rs (monitor ~L2711) | `cargo check`, unit test for the decision logic | in progress (workflow) | agent |
-| H3 | Stray line (goal 4) | layout CSS / main.rs root markup | `cargo check`; root cause explained | in progress (workflow) | agent |
-| H4 | Review + merge + release | – | CI green | open | me |
+| H1 | New Releases + Recently Added rows (goals 1+2) | crates/pages/src/server/home.rs (+ helper module), server/ytmusic as needed | `cargo check --workspace --all-targets`, `cargo test -p pages -p server` green | done (merged wf/h1-home-rows-fix); open: YT 'recently added' = first-seen album, not latest like | Sonnet impl+fix, Sonnet/Haiku review |
+| H2 | Connectivity check without false offline (goal 3) | crates/kopuz/src/main.rs (monitor ~L2711) | `cargo check`, `cargo test -p kopuz connectivity` (9) | done (merged wf/h2-offline-fix) | Sonnet impl+fix, Sonnet/Haiku review |
+| H3 | Stray line (goal 4) | layout CSS / main.rs root markup | `cargo check`; Android: collapsed drawer kept 1px border-r -> visibility:hidden; Windows: html overflow-y auto + #main height (hypothesis) | done, needs device check | Sonnet impl+fix, Sonnet/Haiku review |
+| H4 | Merge + acceptance | – | `cargo check --workspace --all-targets` green; tests pages/reader/server/components/kopuz/config/hooks all green | done locally; push/PR/release awaiting user OK | me |
+
+## Device checks still needed
+- YT: New Releases row fills after background fetch (cache `new_releases.json`, 12h TTL, 90min backoff on empty); Explore subtitle parsing unverified.
+- Jellyfin/Subsonic: Recently Added via DateCreated / getAlbumList2 newest.
+- Offline banner no longer appears falsely; after real airplane mode it switches and comes back.
+- Android left line gone; Windows bottom line at 125/150% DPI.
 
 ## Next steps for Qwen
 (only filled in on abort)
