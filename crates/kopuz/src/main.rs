@@ -2708,6 +2708,8 @@ fn App() -> Element {
 
     let mut is_offline = use_signal(|| false);
     use_context_provider(|| is_offline);
+    // The banner markup shadows `is_offline` with a bool; keep a handle for its button.
+    let mut offline_flag = is_offline;
     // Set by the banner's "Keep server mode" button; consumed by the monitor below.
     let mut keep_server_requested = use_signal(|| false);
 
@@ -2728,10 +2730,15 @@ fn App() -> Element {
         loop {
             let delay = state.next_delay();
             let slept_from = std::time::Instant::now();
+            let wall_from = std::time::SystemTime::now();
             utils::sleep(delay).await;
             // A sleep far longer than requested means suspend/doze: the first probes after
-            // waking fail without the internet being gone, so drop them.
-            let resumed = connectivity::is_resume_gap(slept_from.elapsed(), delay);
+            // waking fail without the internet being gone, so drop them. Instant is a
+            // monotonic clock that stops during suspend on Linux/Android, so the wall clock
+            // is what actually reveals the gap there; take the larger of both.
+            let wall_elapsed = wall_from.elapsed().unwrap_or_default();
+            let resumed =
+                connectivity::is_resume_gap(slept_from.elapsed().max(wall_elapsed), delay);
 
             if *keep_server_requested.read() {
                 keep_server_requested.set(false);
@@ -2755,6 +2762,12 @@ fn App() -> Element {
                 if *is_offline.peek() {
                     is_offline.set(false);
                 }
+                // Drop banner/auto flag too, or a later manual switch to Server would
+                // look like an auto-recovery ("Back online") and be forced.
+                if *auto_switched_to_offline.peek() {
+                    auto_switched_to_offline.set(false);
+                    network_banner.set(None);
+                }
                 continue;
             };
 
@@ -2775,7 +2788,11 @@ fn App() -> Element {
                     is_offline.set(false);
                     if *auto_switched_to_offline.read() {
                         auto_switched_to_offline.set(false);
-                        config.write().active_source = config::MusicSource::Server;
+                        // Only undo our own switch; if the user moved to another source
+                        // meanwhile, leave their choice alone.
+                        if config.read().active_source == config::MusicSource::Local {
+                            config.write().active_source = config::MusicSource::Server;
+                        }
                         network_banner.set(Some(false));
                         spawn(async move {
                             utils::sleep(std::time::Duration::from_secs(4)).await;
@@ -3459,6 +3476,8 @@ fn App() -> Element {
                                         config.write().active_source = config::MusicSource::Server;
                                         auto_switched_to_offline.set(false);
                                         keep_server_requested.set(true);
+                                        // Take effect now; the monitor may sleep up to 30s.
+                                        offline_flag.set(false);
                                         network_banner.set(None);
                                     },
                                     "{i18n::t(\"offline_banner_keep_server\")}"
