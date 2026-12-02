@@ -635,3 +635,7 @@ romanize_lyrics_description = Shows a Latin reading under lines in Korean, Japan
 # --- port/libui ---
 library_read_failed = { $entity } could not be loaded
 retry = Retry
+# --- network banner ---
+offline_banner_message = No internet connection — switched to offline mode
+online_banner_message = Back online — switched to server mode
+offline_banner_keep_server = Keep server mode
