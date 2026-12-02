@@ -97,6 +97,9 @@ fn track_cover_url(conf: &AppConfig, track: &Track) -> Option<String> {
     )
 }
 
+/// See the one-off stamping sync in the Home effect.
+static STAMP_SYNC_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 #[component]
 pub fn JellyfinHome(
     library: Signal<Library>,
@@ -271,9 +274,15 @@ pub fn JellyfinHome(
                 && library.read().jellyfin_albums.is_empty()
             {
                 fetch_jellyfin();
-            } else if library.read().album_added.is_empty() && !*is_offline.peek() {
+            } else if library.read().album_added.is_empty()
+                && !library.read().jellyfin_albums.is_empty()
+                && !*is_offline.peek()
+                && !STAMP_SYNC_DONE.swap(true, std::sync::atomic::Ordering::AcqRel)
+            {
                 // A library synced before first-seen times were recorded:
-                // sync once so "Recently added" has something to order by.
+                // sync once per session so "Recently added" has something to
+                // order by. Once per session, because has_fetched is per mount
+                // and an empty result would otherwise re-sync on every visit.
                 fetch_jellyfin();
             } else {
                 has_fetched.set(true);
@@ -390,6 +399,7 @@ pub fn JellyfinHome(
         // Wait for the library: without likes there is no affinity to look up.
         if server.service != MusicService::YtMusic
             || *yt_releases_started.peek()
+            || *is_offline.peek()
             || library.read().jellyfin_tracks.is_empty()
         {
             return;
@@ -403,7 +413,7 @@ pub fn JellyfinHome(
         );
         let affinity = artist_affinity.peek().clone();
         spawn(async move {
-            let items = new_releases_fetch::load_or_refresh(cookies, source, affinity).await;
+            let items = new_releases_fetch::refresh_detached(cookies, source, affinity).await;
             yt_releases.set(items);
         });
     });

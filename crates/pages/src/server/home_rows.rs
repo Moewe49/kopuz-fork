@@ -43,15 +43,16 @@ fn is_usable_album(a: &Album) -> bool {
 /// already stamped keep their time. A new album gets `now`, nudged down by its
 /// rank in `recent` so a batch of new arrivals keeps the source's order.
 ///
-/// On the very first run (empty map) everything already there is not "new":
-/// only albums on the source's recent list get a real stamp, the rest get 0.
+/// Albums not on the recent list always get 0 (known, not recent), on the first
+/// run and later alike, so a bulk import of old albums cannot flood the row.
+/// For YT only the newest like of an album's first appearance is stamped; later
+/// likes of an already-known album do not move it (the row means "newest albums").
 pub fn stamp_albums(
     current: &HashMap<String, u64>,
     all: &[String],
     recent: &[String],
     now: u64,
 ) -> HashMap<String, u64> {
-    let first_run = current.is_empty();
     let rank: HashMap<&str, u64> = recent
         .iter()
         .enumerate()
@@ -63,8 +64,11 @@ pub fn stamp_albums(
             let stamp = match (current.get(key), rank.get(key.as_str())) {
                 (Some(&t), _) => t,
                 (None, Some(&r)) => now.saturating_sub(r),
-                (None, None) if first_run => 0,
-                (None, None) => now,
+                // Known to the library but not on the source's recent list: old
+                // (e.g. a second music library, or albums that just became
+                // visible), never "just added". A genuinely new album is on the
+                // recent list.
+                (None, None) => 0,
             };
             (key.clone(), stamp)
         })
@@ -114,6 +118,9 @@ pub struct Release {
 /// Persisted YT result, so the row is stable between launches.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ReleaseCache {
+    /// Last fetch attempt, successful or not; backs off failed/offline refetches.
+    #[serde(default)]
+    pub attempted_at: u64,
     /// Account the releases were built for; another account's are worse than none.
     pub source: String,
     pub fetched_at: u64,
@@ -124,7 +131,16 @@ pub struct ReleaseCache {
 /// launch, and new releases appear on a scale of days.
 pub const CACHE_TTL_SECS: u64 = 12 * 3600;
 
+/// Wait after a fetch that yielded nothing, so offline launches and repeated
+/// Home visits do not each fire a request burst.
+pub const RETRY_BACKOFF_SECS: u64 = 90 * 60;
+
 impl ReleaseCache {
+    /// True when an attempt for this account was made recently enough to skip.
+    pub fn in_backoff(&self, source: &str, now: u64) -> bool {
+        self.source == source && now.saturating_sub(self.attempted_at) < RETRY_BACKOFF_SECS
+    }
+
     pub fn is_fresh(&self, source: &str, now: u64) -> bool {
         self.source == source
             && !self.items.is_empty()
@@ -217,13 +233,18 @@ pub fn parse_year(subtitle: &str) -> Option<u16> {
     })
 }
 
-/// The artist in an explore-page subtitle ("Single • Artist • 2025"), if it
-/// carries one. Artist-page subtitles have none; the caller knows the artist.
+/// The artist in an explore-page subtitle ("Single • Artist • 2025" or the
+/// yearless "Album • Artist"), if it carries one. Artist-page subtitles
+/// ("Album • 2026") have none; the caller knows the artist.
 pub fn parse_subtitle_artist(subtitle: &str) -> Option<String> {
     let parts: Vec<&str> = subtitle.split('•').map(str::trim).collect();
-    (parts.len() >= 3)
-        .then(|| parts[1].to_string())
-        .filter(|a| !a.is_empty())
+    if parts.len() < 2 {
+        return None;
+    }
+    let candidate = parts[1];
+    // Two parts: the second is the artist unless it is the year.
+    let is_year = parts.len() == 2 && parse_year(candidate).is_some();
+    (!candidate.is_empty() && !is_year).then(|| candidate.to_string())
 }
 
 /// Rank candidates: usable, recent, one per title; best-liked artist first,
@@ -345,11 +366,11 @@ mod tests {
     }
 
     #[test]
-    fn new_album_missing_from_recent_list_counts_as_now() {
+    fn new_album_missing_from_recent_list_is_not_recent() {
         let mut cur = HashMap::new();
         cur.insert("a".to_string(), 5);
         let out = stamp_albums(&cur, &keys(&["a", "z"]), &[], 2000);
-        assert_eq!(out["z"], 2000);
+        assert_eq!(out["z"], 0);
     }
 
     #[test]
@@ -442,6 +463,28 @@ mod tests {
     }
 
     #[test]
+    fn two_part_explore_subtitle_yields_artist_unless_year() {
+        assert_eq!(
+            parse_subtitle_artist("Single • Some Artist").as_deref(),
+            Some("Some Artist")
+        );
+        assert_eq!(parse_subtitle_artist("Album • 2026"), None);
+        assert_eq!(parse_subtitle_artist("Album"), None);
+    }
+
+    #[test]
+    fn backoff_applies_per_source_and_expires() {
+        let c = ReleaseCache {
+            source: "s".into(),
+            attempted_at: 1000,
+            ..Default::default()
+        };
+        assert!(c.in_backoff("s", 1000 + RETRY_BACKOFF_SECS - 1));
+        assert!(!c.in_backoff("s", 1000 + RETRY_BACKOFF_SECS));
+        assert!(!c.in_backoff("other", 1001));
+    }
+
+    #[test]
     fn parses_year_and_artist_from_subtitles() {
         assert_eq!(parse_year("Album • 2026"), Some(2026));
         assert_eq!(parse_year("Single • Some Artist • 2025"), Some(2025));
@@ -504,6 +547,7 @@ mod tests {
             source: "s".into(),
             fetched_at: 1000,
             items: vec![rel("1", "T", "A", 2026)],
+            ..Default::default()
         };
         assert!(c.is_fresh("s", 1000 + CACHE_TTL_SECS - 1));
         assert!(!c.is_fresh("s", 1000 + CACHE_TTL_SECS));

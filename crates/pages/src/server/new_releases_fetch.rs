@@ -9,6 +9,7 @@ use super::home_rows::{
 };
 use super::mix_pipeline::mixes_dir;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// Artists whose own pages are looked up. Each costs a search and a browse, so
@@ -125,6 +126,28 @@ async fn fetch_candidates(
     out
 }
 
+/// Set while a refresh runs, so remounting Home does not start a second one.
+static REFRESHING: AtomicBool = AtomicBool::new(false);
+
+/// Like [`load_or_refresh`], but the work runs on its own task. A Dioxus
+/// `spawn` is dropped with its component, which cancelled the fetch before it
+/// could save; a plain tokio task survives navigation.
+pub async fn refresh_detached(
+    cookies: String,
+    source: String,
+    affinity: HashMap<String, f32>,
+) -> Vec<Release> {
+    if REFRESHING.swap(true, Ordering::AcqRel) {
+        return load_cache().items;
+    }
+    let handle = tokio::spawn(async move {
+        let items = load_or_refresh(cookies, source, affinity).await;
+        REFRESHING.store(false, Ordering::Release);
+        items
+    });
+    handle.await.unwrap_or_default()
+}
+
 /// Return the persisted releases, refetching in the background when they are
 /// older than the TTL. On a failed refetch the old set stays — a stale row
 /// beats an empty one.
@@ -138,18 +161,33 @@ pub async fn load_or_refresh(
     if cached.is_fresh(&source, now) {
         return cached.items;
     }
+    if cached.in_backoff(&source, now) {
+        return cached.items;
+    }
+    // One refresh at a time, and detached from the page: leaving Home must not
+    // cancel a burst that takes many seconds (see `refresh_detached`).
     let yt = YouTubeMusicClient::with_cookies(cookies);
     let now_year = super::home_rows::year_from_secs(now);
     let items = fetch_candidates(&yt, &affinity, now_year).await;
     if items.is_empty() {
-        return if cached.source == source {
+        // Record the failed attempt so offline launches back off instead of
+        // repeating the burst; the old set (same account only) stays visible.
+        let kept = if cached.source == source {
             cached.items
         } else {
             Vec::new()
         };
+        save_cache(&ReleaseCache {
+            source,
+            attempted_at: now,
+            fetched_at: cached.fetched_at,
+            items: kept.clone(),
+        });
+        return kept;
     }
     save_cache(&ReleaseCache {
         source,
+        attempted_at: now,
         fetched_at: now,
         items: items.clone(),
     });

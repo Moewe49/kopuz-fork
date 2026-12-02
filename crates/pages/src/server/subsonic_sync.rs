@@ -24,6 +24,12 @@ fn normalize_album_id(id: &str) -> String {
 /// Stamp first-seen times for the albums now in the library. `recent` is the
 /// source's own newest-first list (see `home_rows::stamp_albums`).
 fn record_album_added(library: &mut Library, recent: &[String]) {
+    // A failed or empty recent-list request would stamp everything 0 and make
+    // the map non-empty, hiding the "never seeded" state. Leave it untouched so
+    // a later sync can seed it properly.
+    if recent.is_empty() {
+        return;
+    }
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
