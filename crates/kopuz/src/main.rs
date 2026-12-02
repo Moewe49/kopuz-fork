@@ -3348,7 +3348,9 @@ fn App() -> Element {
 
         div {
             class: "flex flex-col h-screen text-white select-none overflow-x-hidden {theme_class}",
-            style: "{background_style}",
+            // height:100% (of html/body) overrides h-screen's 100vh, which can be
+            // 1px off the real viewport with fractional DPI scaling on Windows.
+            style: "height: 100%; {background_style}",
             dir: "{dir}",
             "data-platform": if cfg!(target_os = "android") { "android" } else { "desktop" },
             "data-reduce-animations": "{reduce_animations}",

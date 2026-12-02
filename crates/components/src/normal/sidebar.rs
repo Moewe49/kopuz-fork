@@ -279,12 +279,7 @@ pub fn SidebarNormal(props: SidebarProps) -> Element {
         )
     };
     let root_style = if is_android {
-        if *mobile_collapsed.read() {
-            "position: fixed; left: 0; top: 0; z-index: 100; height: 100%; width: 0px;".to_string()
-        } else {
-            "position: fixed; left: 0; top: 0; z-index: 100; height: 100%; width: 280px;"
-                .to_string()
-        }
+        crate::sidebar::android_drawer_style(*mobile_collapsed.read(), "")
     } else {
         format!("width: {current_width}px")
     };
