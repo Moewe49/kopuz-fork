@@ -681,6 +681,30 @@ impl JellyfinClient {
         Ok((albums_resp.items, albums_resp.total_record_count))
     }
 
+    /// Ids of the most recently added albums, newest first.
+    ///
+    /// The main album fetch is name-sorted (stable paging), so it says nothing
+    /// about when an album arrived; the server's own `DateCreated` does.
+    pub async fn get_recent_album_ids(
+        &self,
+        parent_id: &str,
+        limit: usize,
+    ) -> Result<Vec<String>, String> {
+        let user_id = self.user_id()?;
+        let path = format!("/Users/{}/Items", user_id);
+        let limit_val = limit.to_string();
+        let query = [
+            ("ParentId", parent_id),
+            ("Recursive", "true"),
+            ("IncludeItemTypes", "MusicAlbum"),
+            ("SortBy", "DateCreated"),
+            ("SortOrder", "Descending"),
+            ("Limit", limit_val.as_str()),
+        ];
+        let resp: AlbumsResponse = self.request_with_query(&path, &query).await?;
+        Ok(resp.items.into_iter().map(|a| a.id).collect())
+    }
+
     pub async fn report_playback_start(&self, item_id: &str) -> Result<(), String> {
         let token = self
             .access_token

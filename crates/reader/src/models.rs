@@ -129,6 +129,12 @@ pub struct Library {
     pub jellyfin_albums: Vec<Album>,
     #[serde(default)]
     pub jellyfin_genres: Vec<(String, String)>,
+    /// When each server album first showed up here (unix seconds), keyed by
+    /// the normalised album id. Backs the home "Recently added" row: the
+    /// library vectors are in sync/name order, which says nothing about
+    /// recency. 0 = known, but already there before we started tracking.
+    #[serde(default)]
+    pub album_added: std::collections::HashMap<String, u64>,
     /// Unix timestamp (seconds) of the last successful YT library sync.
     /// `None` means "never synced" → the Favorites page kicks off an
     /// initial fetch on next mount. Cleared by the manual refresh

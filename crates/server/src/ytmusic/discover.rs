@@ -71,6 +71,20 @@ pub async fn fetch_home(cookies: &str) -> Result<DiscoverHome, String> {
     Ok(parse_initial(&resp))
 }
 
+/// The Explore page. Its "New albums & singles" carousel is YT's own list of
+/// fresh releases; the other shelves (moods, charts) parse to non-album tiles
+/// that callers filter out. Used by the home "New releases" row.
+pub async fn fetch_explore(cookies: &str) -> Result<DiscoverHome, String> {
+    let body = build_browse_body(Some("FEmusic_explore"));
+    let resp = post(
+        &format!("{ORIGIN_YOUTUBE_MUSIC}/youtubei/v1/browse?prettyPrint=false"),
+        &body,
+        cookies,
+    )
+    .await?;
+    Ok(parse_initial(&resp))
+}
+
 /// Verified against /tmp/yt-album-MPREb_*.json via yttools/album-probe.
 ///
 /// YT InnerTube returns polymorphic arrays where each entry is keyed by

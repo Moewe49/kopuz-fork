@@ -1,3 +1,4 @@
+use super::home_rows::{RECENT_LIST_SIZE, album_key, stamp_albums};
 use ::server::jellyfin::JellyfinClient;
 use ::server::subsonic::SubsonicClient;
 use config::{AppConfig, MusicService};
@@ -20,7 +21,31 @@ fn normalize_album_id(id: &str) -> String {
     }
 }
 
+/// Stamp first-seen times for the albums now in the library. `recent` is the
+/// source's own newest-first list (see `home_rows::stamp_albums`).
+fn record_album_added(library: &mut Library, recent: &[String]) {
+    // A failed or empty recent-list request would stamp everything 0 and make
+    // the map non-empty, hiding the "never seeded" state. Leave it untouched so
+    // a later sync can seed it properly.
+    if recent.is_empty() {
+        return;
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let all: Vec<String> = library
+        .jellyfin_albums
+        .iter()
+        .map(|a| album_key(&a.id))
+        .collect();
+    let recent: Vec<String> = recent.iter().map(|k| album_key(k)).collect();
+    library.album_added = stamp_albums(&library.album_added, &all, &recent, now);
+}
+
 pub struct SubsonicLibraryData {
+    /// Newest-first album ids from the server's own "recent" list.
+    pub recent_ids: Vec<String>,
     pub albums: Vec<Album>,
     pub tracks: Vec<Track>,
     pub genres: Vec<(String, String)>,
@@ -92,8 +117,13 @@ async fn sync_inner(
             let mut out_albums = Vec::new();
             let mut out_tracks = Vec::new();
             let mut out_genres = Vec::new();
+            let mut recent_ids = Vec::new();
             let libs = remote.get_music_libraries().await?;
             for lib in libs {
+                // Best effort: without it new albums are simply stamped "now".
+                if let Ok(ids) = remote.get_recent_album_ids(&lib.id, RECENT_LIST_SIZE).await {
+                    recent_ids.extend(ids.into_iter().map(|id| format!("jellyfin:{id}")));
+                }
                 let mut album_start_index = 0;
                 let album_limit = 500;
                 loop {
@@ -299,11 +329,13 @@ async fn sync_inner(
             } else {
                 lib_write.server_artist_images.extend(artist_images);
             }
+            record_album_added(&mut lib_write, &recent_ids);
             info!("Jellyfin sync completed successfully.");
         }
         MusicService::Subsonic | MusicService::Custom => {
             info!("Fetching Subsonic/Custom library...");
             let SubsonicLibraryData {
+                recent_ids,
                 albums,
                 tracks,
                 genres,
@@ -372,6 +404,7 @@ async fn sync_inner(
             if !genres.is_empty() {
                 lib_write.jellyfin_genres = genres;
             }
+            record_album_added(&mut lib_write, &recent_ids);
             info!("Subsonic/Custom sync completed successfully.");
         }
         MusicService::YtMusic => {
@@ -437,6 +470,9 @@ async fn sync_inner(
                 }
             }
 
+            // Liked songs come back newest-like first, so the album order is
+            // the "recently added" order.
+            let recent_ids: Vec<String> = albums.iter().map(|a| a.id.clone()).collect();
             let mut lib_write = library.write();
             if clear_first {
                 lib_write.jellyfin_albums.clear();
@@ -456,6 +492,7 @@ async fn sync_inner(
                     lib_write.jellyfin_tracks.push(track);
                 }
             }
+            record_album_added(&mut lib_write, &recent_ids);
             info!(
                 "YouTube Music library sync completed: {} tracks, {} albums.",
                 lib_write.jellyfin_tracks.len(),
@@ -625,7 +662,16 @@ pub async fn fetch_subsonic_library(
         .collect();
     genres_out.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
 
+    let recent_ids = remote
+        .get_newest_album_ids(RECENT_LIST_SIZE)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|id| format!("{provider_prefix}:{id}"))
+        .collect();
+
     Ok(SubsonicLibraryData {
+        recent_ids,
         albums: albums_out,
         tracks: tracks_out,
         genres: genres_out,

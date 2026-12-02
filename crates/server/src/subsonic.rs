@@ -257,6 +257,20 @@ impl SubsonicClient {
         Ok(data.album_list2.album)
     }
 
+    /// Ids of the most recently added albums, newest first (`type=newest`).
+    pub async fn get_newest_album_ids(&self, size: usize) -> Result<Vec<String>, String> {
+        let data = self
+            .call::<GetAlbumList2Data>(
+                "getAlbumList2.view",
+                vec![
+                    ("type".to_string(), "newest".to_string()),
+                    ("size".to_string(), size.to_string()),
+                ],
+            )
+            .await?;
+        Ok(data.album_list2.album.into_iter().map(|a| a.id).collect())
+    }
+
     pub async fn get_album_songs(&self, album_id: &str) -> Result<Vec<SubsonicSong>, String> {
         let data = self
             .call::<GetAlbumData>(
