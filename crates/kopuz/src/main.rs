@@ -45,6 +45,7 @@ mod yt_webview_login;
 #[cfg(not(target_arch = "wasm32"))]
 mod pot_minter_script;
 // Android PoToken minter driver (headless System WebView via JNI).
+mod connectivity;
 #[cfg(target_os = "android")]
 mod pot_minter_android;
 mod queue_state;
@@ -2707,6 +2708,8 @@ fn App() -> Element {
 
     let mut is_offline = use_signal(|| false);
     use_context_provider(|| is_offline);
+    // Set by the banner's "Keep server mode" button; consumed by the monitor below.
+    let mut keep_server_requested = use_signal(|| false);
 
     // Network connectivity monitor — only active in server mode and on non-wasm targets
     #[cfg(not(target_arch = "wasm32"))]
@@ -2717,66 +2720,72 @@ fn App() -> Element {
             }
             utils::sleep(std::time::Duration::from_millis(500)).await;
         }
-        let mut was_reachable = true;
-        let mut consecutive_failures: u8 = 0;
+        let mut state = connectivity::Connectivity::default();
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(8))
             .build();
         let Ok(client) = client else { return };
         loop {
-            utils::sleep(std::time::Duration::from_secs(30)).await;
+            let delay = state.next_delay();
+            let slept_from = std::time::Instant::now();
+            utils::sleep(delay).await;
+            // A sleep far longer than requested means suspend/doze: the first probes after
+            // waking fail without the internet being gone, so drop them.
+            let resumed = connectivity::is_resume_gap(slept_from.elapsed(), delay);
 
-            let server_url = {
+            if *keep_server_requested.read() {
+                keep_server_requested.set(false);
+                state.keep_server();
+                is_offline.set(false);
+            }
+
+            // Probe while in server mode, and also after our own auto-switch to Local —
+            // otherwise nothing would ever notice that the internet is back.
+            let target = {
                 let conf = config.read();
-                if conf.active_source != config::MusicSource::Server {
-                    was_reachable = true;
-                    consecutive_failures = 0;
-                    continue;
-                }
-                conf.server.as_ref().map(|s| s.url.clone())
+                let monitoring = conf.active_source == config::MusicSource::Server
+                    || *auto_switched_to_offline.read();
+                conf.server
+                    .as_ref()
+                    .filter(|_| monitoring)
+                    .map(|s| (s.url.clone(), s.service))
             };
-
-            let Some(base_url) = server_url else {
-                was_reachable = true;
-                consecutive_failures = 0;
+            let Some((base_url, service)) = target else {
+                state.reset();
+                if *is_offline.peek() {
+                    is_offline.set(false);
+                }
                 continue;
             };
 
-            let ping_url = format!("{}/System/Ping", base_url.trim_end_matches('/'));
-            let reachable = client
-                .get(&ping_url)
-                .send()
-                .await
-                .map(|r| r.status().as_u16() < 500)
-                .unwrap_or(false);
-
-            if reachable {
-                consecutive_failures = 0;
-            } else {
-                consecutive_failures = consecutive_failures.saturating_add(1);
+            if resumed {
+                state.discard_pending();
+                continue;
             }
 
-            if !reachable && consecutive_failures >= 2 && was_reachable {
-                was_reachable = false;
-                is_offline.set(true);
-                auto_switched_to_offline.set(true);
-                config.write().active_source = config::MusicSource::Local;
-                network_banner.set(Some(true));
-            } else if reachable && !was_reachable {
-                was_reachable = true;
-                consecutive_failures = 0;
-                is_offline.set(false);
-                if *auto_switched_to_offline.read() {
-                    auto_switched_to_offline.set(false);
-                    config.write().active_source = config::MusicSource::Server;
-                    network_banner.set(Some(false));
-                    spawn(async move {
-                        utils::sleep(std::time::Duration::from_secs(4)).await;
-                        if network_banner.read().as_ref() == Some(&false) {
-                            network_banner.set(None);
-                        }
-                    });
+            let online = device_has_internet(&client, &base_url, service).await;
+            match state.record(online) {
+                connectivity::Transition::WentOffline => {
+                    is_offline.set(true);
+                    auto_switched_to_offline.set(true);
+                    config.write().active_source = config::MusicSource::Local;
+                    network_banner.set(Some(true));
                 }
+                connectivity::Transition::CameOnline => {
+                    is_offline.set(false);
+                    if *auto_switched_to_offline.read() {
+                        auto_switched_to_offline.set(false);
+                        config.write().active_source = config::MusicSource::Server;
+                        network_banner.set(Some(false));
+                        spawn(async move {
+                            utils::sleep(std::time::Duration::from_secs(4)).await;
+                            if network_banner.read().as_ref() == Some(&false) {
+                                network_banner.set(None);
+                            }
+                        });
+                    }
+                }
+                connectivity::Transition::None => {}
             }
         }
     });
@@ -3438,9 +3447,9 @@ fn App() -> Element {
                             i { class: if is_offline { "fa-solid fa-wifi-slash text-xs" } else { "fa-solid fa-wifi text-xs" } }
                             span {
                                 if is_offline {
-                                    "No internet connection — switched to offline mode"
+                                    "{i18n::t(\"offline_banner_message\")}"
                                 } else {
-                                    "Back online — switched to server mode"
+                                    "{i18n::t(\"online_banner_message\")}"
                                 }
                             }
                             if is_offline {
@@ -3448,9 +3457,11 @@ fn App() -> Element {
                                     class: "ml-2 text-xs underline opacity-70 hover:opacity-100 transition-opacity",
                                     onclick: move |_| {
                                         config.write().active_source = config::MusicSource::Server;
+                                        auto_switched_to_offline.set(false);
+                                        keep_server_requested.set(true);
                                         network_banner.set(None);
                                     },
-                                    "Keep server mode"
+                                    "{i18n::t(\"offline_banner_keep_server\")}"
                                 }
                             }
                         }
@@ -4011,6 +4022,55 @@ fn App() -> Element {
             }
         }
     }
+}
+
+/// Probe URL per service. Jellyfin has `/System/Ping`; Subsonic-style servers
+/// `/rest/ping.view`; YouTube Music has no server of ours, so its public host stands in.
+#[cfg(not(target_arch = "wasm32"))]
+fn probe_url(base_url: &str, service: config::MusicService) -> String {
+    let base = base_url.trim_end_matches('/');
+    match service {
+        config::MusicService::Jellyfin => format!("{base}/System/Ping"),
+        config::MusicService::Subsonic => format!("{base}/rest/ping.view"),
+        config::MusicService::Custom => base.to_string(),
+        config::MusicService::YtMusic => "https://music.youtube.com/".to_string(),
+    }
+}
+
+/// Well-known connectivity checks, independent of the music server.
+#[cfg(not(target_arch = "wasm32"))]
+const CONNECTIVITY_CHECK_URLS: [&str; 2] = [
+    "https://www.google.com/generate_204",
+    "https://cp.cloudflare.com/generate_204",
+];
+
+/// Any HTTP response means the request left the device; only transport errors
+/// (DNS, connect, timeout) count as "no response".
+#[cfg(not(target_arch = "wasm32"))]
+async fn got_http_response(client: &reqwest::Client, url: &str) -> bool {
+    match client.get(url).send().await {
+        Ok(r) => connectivity::status_means_online(r.status().as_u16()),
+        Err(_) => false,
+    }
+}
+
+/// The device counts as online if the music server answers OR an independent
+/// connectivity endpoint does, so a down/slow server never looks like "no internet".
+#[cfg(not(target_arch = "wasm32"))]
+async fn device_has_internet(
+    client: &reqwest::Client,
+    base_url: &str,
+    service: config::MusicService,
+) -> bool {
+    if got_http_response(client, &probe_url(base_url, service)).await {
+        return true;
+    }
+    for url in CONNECTIVITY_CHECK_URLS {
+        if got_http_response(client, url).await {
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(all(test, not(target_arch = "wasm32"), target_os = "windows"))]
