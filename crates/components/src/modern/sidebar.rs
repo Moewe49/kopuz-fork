@@ -151,11 +151,10 @@ pub fn SidebarModern(props: SidebarProps) -> Element {
         "h-full flex flex-col shrink-0 select-none relative border-r border-white/5"
     };
     let root_style = if is_android {
-        if *mobile_collapsed.read() {
-            "position: fixed; left: 0; top: 0; z-index: 100; height: 100%; width: 0px; background: rgba(10,10,10,0.97);".to_string()
-        } else {
-            "position: fixed; left: 0; top: 0; z-index: 100; height: 100%; width: 280px; background: rgba(10,10,10,0.97);".to_string()
-        }
+        crate::sidebar::android_drawer_style(
+            *mobile_collapsed.read(),
+            " background: rgba(10,10,10,0.97);",
+        )
     } else {
         format!("width: {current_width}px; background: rgba(0,0,0,0.5);")
     };
