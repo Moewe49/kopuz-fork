@@ -283,6 +283,12 @@ body {
    overflow-y compute to auto, so a 1px height mismatch (100vh vs. the real
    viewport at fractional DPI scaling) briefly showed a scrollbar/strip at the
    bottom edge until the window was resized. */
+/* Dioxus mounts into <div id="main"> (auto height); without this the root's
+   height:100% would collapse to its content instead of the viewport. */
+#main {
+    height: 100%;
+}
+
 html,
 body {
     overflow: hidden;
