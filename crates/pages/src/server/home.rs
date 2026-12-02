@@ -9,9 +9,18 @@ use std::collections::HashMap;
 
 use crate::for_you_view::{self, ForYouRow};
 use crate::server::discover::ShelfRow;
+use crate::server::home_rows::{self, Release};
 use crate::server::mix_pipeline::{self, MIX_STATE};
+use crate::server::new_releases_fetch;
 
 type AlbumCard = (String, String, String, Option<String>);
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
 
 fn normalize_artist_key(value: &str) -> String {
     value.trim().to_lowercase()
@@ -262,6 +271,10 @@ pub fn JellyfinHome(
                 && library.read().jellyfin_albums.is_empty()
             {
                 fetch_jellyfin();
+            } else if library.read().album_added.is_empty() && !*is_offline.peek() {
+                // A library synced before first-seen times were recorded:
+                // sync once so "Recently added" has something to order by.
+                fetch_jellyfin();
             } else {
                 has_fetched.set(true);
             }
@@ -339,66 +352,138 @@ pub fn JellyfinHome(
         shuffled
     });
 
+    // Who the listener likes: likes plus plays, per artist. Drives which new
+    // releases are worth showing (and, on YT, whose pages are looked up).
+    let artist_affinity = use_memo(move || -> HashMap<String, f32> {
+        let lib = library.read();
+        let conf = config.read();
+        let favs: std::collections::HashSet<String> = favorites_store
+            .read()
+            .jellyfin_favorites
+            .iter()
+            .cloned()
+            .collect();
+        let liked = lib
+            .jellyfin_tracks
+            .iter()
+            .filter(|t| {
+                server_track_id(&t.path.to_string_lossy()).is_some_and(|id| favs.contains(&id))
+            })
+            .map(|t| t.artist.as_str());
+        let plays = conf
+            .play_history
+            .values()
+            .map(|r| (r.artist.as_str(), r.plays));
+        home_rows::artist_affinity(liked, plays)
+    });
+
+    // YT's fresh releases, persisted with a TTL (see `new_releases_fetch`).
+    // Loaded off the UI thread; the artist lookups behind it are paced and
+    // capped, and only run when the stored set is older than the TTL.
+    let mut yt_releases = use_signal(Vec::<Release>::new);
+    let mut yt_releases_started = use_signal(|| false);
+    use_effect(move || {
+        let conf = config.read();
+        let Some(server) = conf.server.as_ref() else {
+            return;
+        };
+        // Wait for the library: without likes there is no affinity to look up.
+        if server.service != MusicService::YtMusic
+            || *yt_releases_started.peek()
+            || library.read().jellyfin_tracks.is_empty()
+        {
+            return;
+        }
+        yt_releases_started.set(true);
+        let cookies = server.access_token.clone().unwrap_or_default();
+        let source = format!(
+            "{}|{}",
+            server.url,
+            server.user_id.clone().unwrap_or_default()
+        );
+        let affinity = artist_affinity.peek().clone();
+        spawn(async move {
+            let items = new_releases_fetch::load_or_refresh(cookies, source, affinity).await;
+            yt_releases.set(items);
+        });
+    });
+
     let new_releases = use_memo(move || -> Vec<AlbumCard> {
         let lib = library.read();
         let conf = config.read();
-        let mut albums = lib.jellyfin_albums.clone();
-        albums.sort_by(|a, b| b.year.cmp(&a.year));
-        let mut unique = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        for album in albums {
-            if is_unknown_album(&album.title) || is_unknown_artist(&album.artist) {
-                continue;
-            }
-            if seen.insert(album.title.trim().to_lowercase()) {
-                unique.push(album);
-            }
-            if unique.len() >= 12 {
-                break;
-            }
-        }
-        unique
+        let affinity = artist_affinity.read();
+        let is_yt = conf
+            .server
+            .as_ref()
+            .is_some_and(|s| s.service == MusicService::YtMusic);
+        // YT albums carry no year in the library, so the row comes from the
+        // browse results; Jellyfin/Subsonic albums are filtered by year.
+        let candidates = if is_yt {
+            yt_releases.read().clone()
+        } else {
+            home_rows::library_candidates(&lib.jellyfin_albums, |a| album_cover_url(&conf, a))
+        };
+        let now_year = home_rows::year_from_secs(now_secs());
+        home_rows::rank_releases(candidates, &affinity, now_year, home_rows::ROW_LIMIT)
             .into_iter()
-            .map(|album| {
-                let cover = album_cover_url(&conf, &album);
-                (
-                    album.id.clone(),
-                    album.title.clone(),
-                    album.artist.clone(),
-                    cover,
-                )
-            })
+            .map(|r| (r.id, r.title, r.artist, r.cover))
             .collect()
     });
 
+    // YT release tiles are album browse ids (`MPRE…`), which only exist on
+    // YouTube: they open through the discover path like the For You tiles, and
+    // play by fetching the album's tracks. Library ids take the normal path.
+    let on_select_release = EventHandler::new(move |id: String| {
+        if id.starts_with("MPRE") {
+            let title = new_releases
+                .peek()
+                .iter()
+                .find(|c| c.0 == id)
+                .map(|c| c.1.clone())
+                .unwrap_or_default();
+            on_select_discover_playlist.call((id, title));
+        } else {
+            on_select_album.call(id);
+        }
+    });
+    let on_play_release = EventHandler::new(move |id: String| {
+        if !id.starts_with("MPRE") {
+            on_play_album.call(id);
+            return;
+        }
+        let cookies = config
+            .peek()
+            .server
+            .as_ref()
+            .and_then(|s| s.access_token.clone())
+            .unwrap_or_default();
+        spawn(async move {
+            let yt = server::ytmusic::YouTubeMusicClient::with_cookies(cookies);
+            if let Ok(tracks) = yt.fetch_album_tracks(&id).await
+                && !tracks.is_empty()
+            {
+                let mut ctrl = ctrl;
+                ctrl.play_queue_linear(tracks);
+            }
+        });
+    });
+
+    // Newest additions by first-seen time (see `home_rows::stamp_albums`),
+    // not by library order, which is name or sync order.
     let recently_added = use_memo(move || -> Vec<AlbumCard> {
         let lib = library.read();
         let conf = config.read();
-        let mut unique = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        for album in lib.jellyfin_albums.iter().rev() {
-            if is_unknown_album(&album.title) || is_unknown_artist(&album.artist) {
-                continue;
-            }
-            if seen.insert(album.title.trim().to_lowercase()) {
-                unique.push(album.clone());
-            }
-            if unique.len() >= 12 {
-                break;
-            }
-        }
-        unique
-            .into_iter()
-            .map(|album| {
-                let cover = album_cover_url(&conf, &album);
-                (
-                    album.id.clone(),
-                    album.title.clone(),
-                    album.artist.clone(),
-                    cover,
-                )
-            })
-            .collect()
+        home_rows::select_recently_added(
+            &lib.jellyfin_albums,
+            &lib.album_added,
+            home_rows::ROW_LIMIT,
+        )
+        .into_iter()
+        .map(|album| {
+            let cover = album_cover_url(&conf, &album);
+            (album.id, album.title, album.artist, cover)
+        })
+        .collect()
     });
 
     let continue_listening = use_memo(move || {
@@ -534,8 +619,9 @@ pub fn JellyfinHome(
         let mut artist_plays: HashMap<String, u64> = HashMap::new();
         for track in &lib.jellyfin_tracks {
             if let Some(rec) = conf.play_history.get(track.path.to_string_lossy().as_ref()) {
-                *artist_plays.entry(normalize_artist_key(&track.artist)).or_insert(0) +=
-                    rec.plays;
+                *artist_plays
+                    .entry(normalize_artist_key(&track.artist))
+                    .or_insert(0) += rec.plays;
             }
         }
         let mut ranked: Vec<&Track> = lib.jellyfin_tracks.iter().collect();
@@ -758,6 +844,8 @@ pub fn JellyfinHome(
                                     for_you_rows(),
                                     jellyfin_artists(),
                                     new_releases(),
+                                    on_select_release,
+                                    on_play_release,
                                     made_for_you(),
                                     mix_cards(),
                                     recently_added(),
@@ -798,6 +886,8 @@ fn render_server_section(
     for_you_rows: Vec<ForYouRow>,
     artists: Vec<(String, Option<String>)>,
     new_releases: Vec<AlbumCard>,
+    on_select_release: EventHandler<String>,
+    on_play_release: EventHandler<String>,
     made_for_you: (String, Vec<AlbumCard>),
     // Generated mixes, as cards. When there are any they take over the
     // "Made for you" slot from the genre shelf — see the arm below.
@@ -857,8 +947,8 @@ fn render_server_section(
             i18n::t("albums").to_string(),
             is_modern,
             new_releases,
-            on_select_album,
-            on_play_album,
+            on_select_release,
+            on_play_release,
             scroll_container,
         ),
         "made_for_you" => {
