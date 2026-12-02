@@ -531,6 +531,10 @@ impl YouTubeMusicClient {
         discover::fetch_home(self.cookies.as_deref().unwrap_or("")).await
     }
 
+    pub async fn discover_explore(&self) -> Result<discover::DiscoverHome, String> {
+        discover::fetch_explore(self.cookies.as_deref().unwrap_or("")).await
+    }
+
     pub async fn discover_continuation(
         &self,
         token: &str,
