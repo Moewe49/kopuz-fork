@@ -8,26 +8,37 @@ Erledigte Pakete stehen nur als Einzeiler unten; Details im Commit (`git show <h
 
 ## Offene Pakete
 
-### P15 – No-op-Neubindungen entfernen (worker-pc, direkt)
-- Finden: grep-Tool mit Regex `^\s*let ([a-z_][a-z0-9_]*) = ;` in crates/ (NICHT crates/reader). Nur Zeilen OHNE `mut`.
-- Jede gefundene Zeile `let x = x;` ersatzlos loeschen (ist ein No-op). `let mut x = x;` NICHT anfassen.
-- Ausserdem in denselben Dateien `feld: feld,` (gleicher Name links/rechts in Struct-Literalen/Props) -> `feld,`.
-- Kein `cargo fix`/`--fix`/`fmt`. Danach betroffene Crates pruefen.
-- Abnahme: `cargo check -p pages -p components -p hooks -p kopuz` gruen UND `cargo test -p pages -p components -p hooks` gruen.
-  Dann nur die geaenderten Dateien committen: `perf: P15 remove no-op rebindings`.
+### P17a – pages: Config-Borrow nicht ueber await halten (worker-pc)
+- Stellen: crates/pages/src/server/album.rs:423,491  artist.rs:411,487,589,662  favorites.rs:421,473  library.rs:312,392  search.rs:108,160
+- Muster an jeder Stelle (Zeilennummer = Zeile mit `let conf = config.peek();`):
+  `let conf = config.peek();` + naechste Zeile `if let Some(server) = &conf.server {`
+  -> `let server = config.peek().server.clone();` + `if let Some(server) = &server {`
+  Wird `conf.` im selben Block noch anders benutzt: genau dieses Feld ebenfalls vorher klonen
+  (`let x = config.peek().x.clone();`), NIE die ganze Config klonen.
+  Grund: der peek()-Borrow wird sonst ueber `.await` gehalten (.clippy.toml verbietet das; Panic-Risiko bei Writes).
+- Kein `--fix`, kein `fmt`.
+- Abnahme: `cargo clippy -p pages -- -A clippy::all -W clippy::await_holding_invalid_type` zeigt 0 "disallowed type" in crates/pages
+  UND `cargo test -p pages` gruen. Commit nur dieser 5 Dateien: `fix: P17a no config borrow across await (pages)`.
 
-### P16 – reader: doppelte Cover-Suche zusammenfassen (worker-fw, direkt)
-- Datei: crates/reader/src/metadata.rs. Die zwei identischen Closures `track_path.parent().and_then(|parent| { stem ... ["jpg","jpeg","png","webp"] ... find_folder_cover(parent) })`
-  (~Z.202-214 in `read` und ~Z.574-586 in `read_with_symphonia`) in EINE private Fn
-  `fn sidecar_or_folder_cover(track_path: &Path) -> Option<PathBuf>` mit demselben Rumpf auslagern; beide Stellen rufen sie auf.
-- Test in metadata.rs `#[cfg(test)]` (KEIN tempfile; Vorbild crates/reader/src/utils.rs:133 `std::env::temp_dir()` + eindeutiger Name, am Ende aufraeumen): Ordner mit `song.flac` und `song.jpg` -> liefert Pfad zu `song.jpg`.
-- Abnahme: `cargo test -p reader` gruen. Dann nur metadata.rs committen: `refactor: P16 dedupe cover lookup in reader`.
+### P17b – components: Config-Borrow nicht ueber await halten (worker-fw)
+- Stellen: crates/components/src/playlist_detail.rs:401,487,562,630
+- Muster an jeder Stelle (Zeilennummer = Zeile mit `let conf = config.peek();`):
+  `let conf = config.peek();` + naechste Zeile `if let Some(server) = &conf.server {`
+  -> `let server = config.peek().server.clone();` + `if let Some(server) = &server {`
+  Wird `conf.` im selben Block noch anders benutzt: genau dieses Feld ebenfalls vorher klonen
+  (`let x = config.peek().x.clone();`), NIE die ganze Config klonen.
+  Grund: der peek()-Borrow wird sonst ueber `.await` gehalten (.clippy.toml verbietet das; Panic-Risiko bei Writes).
+- Kein `--fix`, kein `fmt`.
+- Abnahme: `cargo clippy -p components -- -A clippy::all -W clippy::await_holding_invalid_type` zeigt 0 "disallowed type"
+  UND `cargo test -p components` gruen. Commit nur playlist_detail.rs: `fix: P17b no config borrow across await (components)`.
 
 ## Erledigt
 | ID | Inhalt | Commit |
 |----|--------|--------|
 | P11 | pages: redundante Klone entfernt, 0 redundant_clone-Warnungen (27 Dateien) | 406d592e |
 | P12+P13 | components: redundante Klone + 5-Linten-Vereinfachungen (32 Dateien) | 2de53383 |
+| P15 | 13 No-op-Neubindungen `let x = x;` geloescht | 5ee2632b |
+| P16 | reader: doppelte Sidecar-/Ordner-Cover-Suche in eine Fn, 1 Test | 02879882 |
 | P14 | scanner: sort_by_cached_key statt sort_by mit Allokation | a099bab5 |
 | P1 | artist-Seiten: Cover-Lookup per HashMap statt O(n^2), sort_by_cached_key | d898e4d8 |
 | P2 | showcase: Sortierung ueber Indizes ohne Track-Klone, Keys einmal lowercased, 5 Tests | 081e793d |
@@ -46,6 +57,10 @@ Erledigte Pakete stehen nur als Einzeiler unten; Details im Commit (`git show <h
 | O1 | P1-P4 | Runden (paarweise) | 15:45 min | 52 / 68 / 16 % | 4/4 gruen; Review: 1 Regression -> P4b |
 | O2 | P4b,P5,P6 (/fortsetzen) | Runden | 16:40 min | 81 / 12 / 12 % | 3/3 gruen; 1 leere Worker-Antwort -> Retry |
 | O3 | P7-P10 (/fortsetzen) | Warteschlangen | 10:30 min | 90 / 46 / 7 % | 4/4 gruen, 0 Korrekturen |
+| O4 | P11-P14 clippy --fix (/fortsetzen) | Warteschlangen | ~36 min | – | 4/4 gruen nach Selbstheilung: P11-Worker setzte fremde components-Dateien zurueck -> P12/P13 neu |
+| D1 | P16 direkt worker-fw | ohne Orchestrator | ~7 min | – | gruen |
+| D2 | P15 direkt worker-pc, Auftrag "finde selbst" | ohne Orchestrator | >25 min abgebr. | – | 0 Aenderungen (CRLF/BOM-Analyse, Compaction) |
+| D3 | P15 direkt worker-pc, exakte Zeilenliste | ohne Orchestrator | 3:30 min | – | gruen |
 
 ## Naechste Schritte fuer Qwen
 (wird bei Abbruch gefuellt)
