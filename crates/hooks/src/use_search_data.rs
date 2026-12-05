@@ -20,6 +20,18 @@ pub struct SearchData {
     pub search_query: Signal<String>,
 }
 
+/// Case-insensitive substring test; `needle_lc` must already be lowercase.
+/// ASCII text is compared without allocating; anything else falls back to
+/// `to_lowercase()` so Unicode case folding stays exactly as before.
+fn contains_ci(haystack: &str, needle_lc: &str) -> bool {
+    if haystack.is_ascii() && needle_lc.is_ascii() {
+        let (h, n) = (haystack.as_bytes(), needle_lc.as_bytes());
+        n.is_empty() || h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
+    } else {
+        haystack.to_lowercase().contains(needle_lc)
+    }
+}
+
 fn search_local(
     query: &str,
     tracks: Vec<Track>,
@@ -35,12 +47,12 @@ fn search_local(
     let result_tracks: TrackRes = tracks
         .iter()
         .filter(|t| {
-            t.title.to_lowercase().contains(query)
-                || t.artist.to_lowercase().contains(query)
-                || t.album.to_lowercase().contains(query)
+            contains_ci(&t.title, query)
+                || contains_ci(&t.artist, query)
+                || contains_ci(&t.album, query)
                 || album_map
                     .get(&t.album_id)
-                    .map(|a| a.genre.to_lowercase().contains(query))
+                    .map(|a| contains_ci(&a.genre, query))
                     .unwrap_or(false)
         })
         .take(100)
@@ -57,9 +69,9 @@ fn search_local(
     let result_albums: AlbumRes = albums
         .iter()
         .filter(|a| {
-            (a.title.to_lowercase().contains(query)
-                || a.artist.to_lowercase().contains(query)
-                || a.genre.to_lowercase().contains(query))
+            (contains_ci(&a.title, query)
+                || contains_ci(&a.artist, query)
+                || contains_ci(&a.genre, query))
                 && seen.insert(a.title.trim().to_lowercase())
         })
         .take(30)
@@ -88,9 +100,9 @@ fn search_server(
     let result_tracks: TrackRes = tracks
         .iter()
         .filter(|t| {
-            t.title.to_lowercase().contains(query)
-                || t.artist.to_lowercase().contains(query)
-                || t.album.to_lowercase().contains(query)
+            contains_ci(&t.title, query)
+                || contains_ci(&t.artist, query)
+                || contains_ci(&t.album, query)
         })
         .take(100)
         .map(|t| {
@@ -142,9 +154,9 @@ fn search_server(
     let result_albums: AlbumRes = albums
         .iter()
         .filter(|a| {
-            (a.title.to_lowercase().contains(query)
-                || a.artist.to_lowercase().contains(query)
-                || a.genre.to_lowercase().contains(query))
+            (contains_ci(&a.title, query)
+                || contains_ci(&a.artist, query)
+                || contains_ci(&a.genre, query))
                 && seen.insert(a.title.trim().to_lowercase())
         })
         .take(30)
@@ -459,5 +471,23 @@ pub fn use_search_data(
         tracks,
         sections,
         search_query,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::contains_ci;
+
+    #[test]
+    fn contains_ci_matches() {
+        assert!(contains_ci("Hello World", "world"));
+        assert!(contains_ci("abc", ""));
+        assert!(contains_ci("Ärger", "ärg"));
+    }
+
+    #[test]
+    fn contains_ci_no_match() {
+        assert!(!contains_ci("abc", "abd"));
+        assert!(!contains_ci("ab", "abc"));
     }
 }
