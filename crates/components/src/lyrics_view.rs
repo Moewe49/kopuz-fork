@@ -350,7 +350,6 @@ fn LyricsOffsetPill(config: Signal<AppConfig>, track_key: String, layout: Layout
         }
     };
     let reset = {
-        let track_key = track_key;
         move |_| config.write().set_track_lyrics_offset(&track_key, 0)
     };
     let earlier = i18n::t("lyrics_offset_earlier");

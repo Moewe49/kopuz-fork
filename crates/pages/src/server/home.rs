@@ -1695,7 +1695,6 @@ fn render_playlists(
                                 key: "{id}",
                                 class: "flex-none w-40 md:w-48 group cursor-pointer",
                                 onclick: {
-                                    let id = id;
                                     move |_| on_select_playlist.call(id.clone())
                                 },
                                 div { class: "aspect-square rounded-2xl bg-white/5 mb-4 overflow-hidden transition-all duration-500 relative",

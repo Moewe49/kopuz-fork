@@ -796,8 +796,6 @@ fn SongCard(track: Track) -> Element {
                 hover_armed.set(false);
             },
             onclick: {
-                let track = track;
-                let video_id = video_id;
                 move |_| {
                     if show_loading {
                         return;

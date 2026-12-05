@@ -889,7 +889,6 @@ fn render_continue_listening(
                                         class: "absolute right-2 bottom-2 w-10 h-10 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all translate-y-2 group-hover:translate-y-0",
                                         style: "background: var(--color-indigo-500);",
                                         onclick: {
-                                            let track = track;
                                             move |evt: Event<MouseData>| {
                                                 evt.stop_propagation();
                                                 match album_id_play.clone() {
@@ -1235,7 +1234,6 @@ fn render_playlists(
                                 key: "{id}",
                                 class: "flex-none w-40 md:w-48 group cursor-pointer",
                                 onclick: {
-                                    let id = id;
                                     move |_| on_select_playlist.call(id.clone())
                                 },
                                 div { class: "aspect-square rounded-2xl bg-white/5 mb-4 overflow-hidden transition-all duration-500 relative gpu-hover",

@@ -1548,7 +1548,6 @@ impl PlayerController {
                                     let cover_url = cover_url.clone();
                                     let track = track.clone();
                                     let mut player = player;
-                                    let play_generation = play_generation;
 
                                     spawn(async move {
                                         // One file per cover URL (purged at startup), so

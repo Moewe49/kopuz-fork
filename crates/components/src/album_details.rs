@@ -54,8 +54,6 @@ pub fn AlbumDetails(
         let aid = aid.clone();
         let rollback_cover = current_cover.clone();
         let delete_cover = current_cover;
-        let cover_cache = cover_cache;
-        let lib_path = lib_path;
         Some(rsx! {
             button {
                 class: "inline-flex items-center justify-center h-9 w-9 rounded-full text-sm font-medium transition-colors border border-white/12 hover:bg-white/10",
@@ -68,7 +66,6 @@ pub fn AlbumDetails(
                     let rollback_cover = rollback_cover.clone();
                     let cover_cache = cover_cache.clone();
                     let lib_path = lib_path.clone();
-                    let current_manual = current_manual;
                     spawn(async move {
                         let old_cover = delete_cover;
                         {

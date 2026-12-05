@@ -3045,7 +3045,6 @@ fn App() -> Element {
 
         #[cfg(not(target_arch = "wasm32"))]
         spawn(async move {
-            let configured_dirs = configured_dirs;
             let scannable_dirs: Vec<PathBuf> = configured_dirs
                 .iter()
                 .filter(|d| d.exists())
