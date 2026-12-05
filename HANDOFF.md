@@ -7,7 +7,21 @@ Abnahme immer pro Crate (`cargo test -p <crate>`), nie die ganze Workspace-Suite
 Erledigte Pakete stehen nur als Einzeiler unten; Details im Commit (`git show <hash>`).
 
 ## Offene Pakete
-(keine)
+
+### P11 – pages: redundante Klone entfernen (Queue worker-pc)
+- Befehl: `cargo clippy --fix --lib -p pages --tests --allow-dirty --allow-staged -- -A clippy::all -W clippy::redundant_clone`
+- Danach: `cargo clippy -p pages --tests -- -A clippy::all -W clippy::redundant_clone` muss 0 Warnungen fuer pages zeigen
+  (Rest von Hand nach Vorschlag "remove this" beheben). Nur Dateien unter crates/pages aendern.
+- Abnahme: `cargo check -p pages` gruen UND `cargo test -p pages` gruen. Melden: `git diff --stat crates/pages | tail -1`.
+
+### P12 – components: redundante Klone entfernen (Queue worker-fw, 1/2)
+- Wie P11, aber `-p components` und nur Dateien unter crates/components.
+- Abnahme: `cargo check -p components` gruen UND `cargo test -p components` gruen. Melden: diff --stat-Summe.
+
+### P13 – components: einfache Clippy-Vereinfachungen (Queue worker-fw, 2/2, nach P12)
+- Befehl: `cargo clippy --fix --lib -p components --tests --allow-dirty --allow-staged -- -A clippy::all -W clippy::collapsible_if -W clippy::redundant_closure -W clippy::map_identity -W clippy::manual_clamp -W clippy::unnecessary_unwrap`
+- Nur automatisch angewendete Aenderungen behalten; nichts von Hand umbauen. Nur crates/components.
+- Abnahme: `cargo check -p components` gruen UND `cargo test -p components` gruen.
 
 ## Erledigt
 | ID | Inhalt | Commit |
