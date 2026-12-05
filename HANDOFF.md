@@ -1,4 +1,4 @@
-# HANDOFF – perf/qwen-orchestrator-run (Lauf 5)
+# HANDOFF – perf/qwen-round2 (Lauf 6, baut auf perf/qwen-orchestrator-run / PR #6 auf)
 
 Ziel: lokales Qwen-Setup (OpenCode-Orchestrator, worker-pc/fw) an diesem Fork testen und verbessern; nebenbei
 Fork schneller/kuerzer machen. Claude nur Uebersicht + Zusammenfuehrung.
@@ -10,7 +10,18 @@ Stand 2026-12-06: 18 perf/fix/refactor-Commits, 69 Dateien, `cargo check --works
 
 ## Offene Pakete
 
-(keine)
+### P21 – embed: Vektor-Store nicht im async-Executor laden (worker-pc, direkt)
+- Datei: crates/embed/src/job.rs, Fn `analyse` (~Z.139-141). Vorbild: dieselbe Datei Z.191 (`tokio::task::block_in_place`).
+- `let mut store = VectorStore::load(&paths.store, N_STYLES).map_err(|e| format!("vector store: {e}"))?;` ->
+  `let mut store = tokio::task::block_in_place(|| VectorStore::load(&paths.store, N_STYLES)).map_err(|e| format!("vector store: {e}"))?;`
+  und die naechste Zeile `let mut labels = server::mixes::load_labels(&paths.labels);` ebenso in `tokio::task::block_in_place(|| ...)`.
+- Abnahme: `cargo check -p embed --features job` gruen UND `cargo test -p embed --features job` gruen.
+  Commit nur job.rs: `perf: P21 load vector store off the async executor`.
+
+### P22 – pages: automatische Clippy-Vereinfachungen (worker-fw, direkt)
+- Befehl genau so: `cargo clippy --fix --lib -p pages --allow-dirty --allow-staged -- -A clippy::all -A unused_variables -W clippy::collapsible_if -W clippy::redundant_closure`
+- Nur Aenderungen unter crates/pages behalten (`git status` pruefen; fremde Dateien NICHT zuruecksetzen, nur melden).
+- Abnahme: `cargo check -p pages` gruen UND `cargo test -p pages` gruen. Commit nur crates/pages: `refactor: P22 clippy collapsible_if/redundant_closure (pages)`.
 
 ## Erledigt
 | ID | Inhalt | Commit |
