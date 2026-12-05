@@ -1,7 +1,6 @@
 use config::AppConfig;
 use dioxus::prelude::*;
 use reader::{Library, Track};
-use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -52,26 +51,37 @@ pub fn sorted_track_pairs<T: Clone>(
     tracks: &[(Track, T)],
     sort_state: SortState,
 ) -> Vec<(Track, T)> {
-    let tracks_for_sorting: Vec<Track> = tracks.iter().map(|(track, _)| track.clone()).collect();
-    sorted_track_indices(&tracks_for_sorting, sort_state)
+    sort_indices(tracks.len(), |i| &tracks[i].0, sort_state)
         .into_iter()
         .map(|idx| tracks[idx].clone())
         .collect()
 }
 
 pub fn sorted_track_indices(tracks: &[Track], sort_state: SortState) -> Vec<usize> {
-    let mut indices: Vec<usize> = (0..tracks.len()).collect();
+    sort_indices(tracks.len(), |i| &tracks[i], sort_state)
+}
+
+fn sort_indices<'a>(
+    len: usize,
+    get: impl Fn(usize) -> &'a Track,
+    sort_state: SortState,
+) -> Vec<usize> {
+    let mut indices: Vec<usize> = (0..len).collect();
 
     if let Some((field, direction)) = sort_state {
+        // Lowercase keys computed once per track, indexed by track index.
+        let keys: Vec<String> = match field {
+            SortField::Title => (0..len).map(|i| get(i).title.to_lowercase()).collect(),
+            SortField::Artist => (0..len).map(|i| get(i).artist.to_lowercase()).collect(),
+            SortField::Album => (0..len).map(|i| get(i).album.to_lowercase()).collect(),
+            SortField::Duration => Vec::new(),
+        };
         indices.sort_by(|&left_idx, &right_idx| {
-            let left = &tracks[left_idx];
-            let right = &tracks[right_idx];
-
             let primary = match field {
-                SortField::Title => compare_text(&left.title, &right.title),
-                SortField::Artist => compare_text(&left.artist, &right.artist),
-                SortField::Album => compare_text(&left.album, &right.album),
-                SortField::Duration => left.duration.cmp(&right.duration),
+                SortField::Title | SortField::Artist | SortField::Album => {
+                    keys[left_idx].cmp(&keys[right_idx])
+                }
+                SortField::Duration => get(left_idx).duration.cmp(&get(right_idx).duration),
             };
             let directional = match direction {
                 SortDirection::Asc => primary,
@@ -82,10 +92,6 @@ pub fn sorted_track_indices(tracks: &[Track], sort_state: SortState) -> Vec<usiz
     }
 
     indices
-}
-
-fn compare_text(left: &str, right: &str) -> Ordering {
-    left.to_lowercase().cmp(&right.to_lowercase())
 }
 
 #[derive(Props, Clone, PartialEq)]
@@ -155,5 +161,85 @@ pub fn Showcase(props: ShowcaseProps) -> Element {
         config::UiStyle::Normal => rsx! {
             crate::normal::showcase::ShowcaseNormal { ..props }
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track(title: &str) -> Track {
+        Track {
+            path: PathBuf::from(format!("{title}.flac")),
+            album_id: "album-1".to_string(),
+            title: title.to_string(),
+            artist: "artist".to_string(),
+            album: "album".to_string(),
+            duration: 100,
+            khz: 44,
+            bitrate: 320,
+            bit_depth: 16,
+            format: "FLAC".to_string(),
+            track_number: Some(1),
+            disc_number: Some(1),
+            musicbrainz_release_id: None,
+            musicbrainz_recording_id: None,
+            musicbrainz_track_id: None,
+            playlist_item_id: None,
+            artists: Vec::new(),
+            replay_gain: config::ReplayGainInfo::default(),
+        }
+    }
+
+    #[test]
+    fn sort_indices_title_asc_is_case_insensitive() {
+        let tracks = vec![track("b"), track("A"), track("c")];
+        let state = Some((SortField::Title, SortDirection::Asc));
+        assert_eq!(sorted_track_indices(&tracks, state), vec![1, 0, 2]);
+    }
+
+    #[test]
+    fn sort_indices_title_desc() {
+        let tracks = vec![track("b"), track("A"), track("c")];
+        let state = Some((SortField::Title, SortDirection::Desc));
+        assert_eq!(sorted_track_indices(&tracks, state), vec![2, 0, 1]);
+    }
+
+    #[test]
+    fn sort_indices_none_keeps_original_order() {
+        let tracks = vec![track("b"), track("A"), track("c")];
+        assert_eq!(sorted_track_indices(&tracks, None), vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn sort_indices_equal_titles_keep_original_order() {
+        let tracks = vec![track("x"), track("X")];
+        let state = Some((SortField::Title, SortDirection::Asc));
+        assert_eq!(sorted_track_indices(&tracks, state), vec![0, 1]);
+    }
+
+    #[test]
+    fn sorted_track_pairs_matches_title_asc_order() {
+        let pairs = vec![
+            (track("b"), 10u32),
+            (track("A"), 20),
+            (track("c"), 30),
+        ];
+        let state = Some((SortField::Title, SortDirection::Asc));
+        let sorted = sorted_track_pairs(&pairs, state);
+        assert_eq!(
+            sorted
+                .iter()
+                .map(|(t, _)| t.title.as_str())
+                .collect::<Vec<_>>(),
+            vec!["A", "b", "c"]
+        );
+        assert_eq!(
+            sorted
+                .into_iter()
+                .map(|(_, payload)| payload)
+                .collect::<Vec<_>>(),
+            vec![20, 10, 30]
+        );
     }
 }
