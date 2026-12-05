@@ -273,7 +273,7 @@ pub fn JellyfinFavorites(
 
     let currently_playing_path = {
         let idx = *ctrl.current_queue_index.read();
-        ctrl.get_track_at(idx).map(|track| track.path.clone())
+        ctrl.get_track_at(idx).map(|track| track.path)
     };
 
     let displayed_tracks_for_selection = sorted_displayed_tracks.clone();
@@ -316,15 +316,15 @@ pub fn JellyfinFavorites(
                 false
             };
             let is_downloading = download_queue.read().items.iter().any(|i| i.id == item_id && matches!(i.status, DownloadStatus::Queued | DownloadStatus::Downloading));
-            let item_id_dl = item_id.clone();
+            let item_id_dl = item_id;
             let track_title = track.title.clone();
             let track_artist = track.artist.clone();
 
             rsx! {
                 TrackRow {
                     key: "{track_key}",
-                    track: track.clone(),
-                    cover_url: cover_url.clone(),
+                    track: track,
+                    cover_url: cover_url,
                     row_num: Some(idx + 1),
                     is_menu_open,
                     is_album: false,
@@ -415,7 +415,7 @@ pub fn JellyfinFavorites(
                         }
 
                         if !selected_paths.is_empty() {
-                                let pid = playlist_id.clone();
+                                let pid = playlist_id;
                             spawn(async move {
                                 let mut tally = components::playlist_add::PlaylistAddTally::for_server(&playlist_store.peek(), &pid);
                                 let conf = config.peek();
@@ -468,7 +468,7 @@ pub fn JellyfinFavorites(
                         }
 
                         if !selected_paths.is_empty() {
-                            let playlist_name = name.clone();
+                            let playlist_name = name;
                             spawn(async move {
                                 let conf = config.peek();
                                 if let Some(server) = &conf.server {

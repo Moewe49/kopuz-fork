@@ -113,11 +113,11 @@ pub fn JellyfinPlaylists(
         // on an explicit trigger or refresh nonce (manual or periodic auto).
         if server_key == last_server_key && has_cached && trigger == 0 && yt_nonce == 0 {
             // Update the key so we don't keep hitting this branch, but don't fetch
-            last_fetch_key.set(fetch_key.clone());
+            last_fetch_key.set(fetch_key);
             return;
         }
 
-        last_fetch_key.set(fetch_key.clone());
+        last_fetch_key.set(fetch_key);
 
         let request_id = *fetch_request_id.read() + 1;
         fetch_request_id.set(request_id);
@@ -575,7 +575,7 @@ pub fn JellyfinPlaylists(
                                         let playlist_name_dl = playlist.name.clone();
                                         let playlist_id_dl2 = playlist.id.clone();
                                         let known_ids = {
-                                            let mut ids = playlist.tracks.clone();
+                                            let mut ids = playlist.tracks;
                                             ids.extend(sc_requests.iter().map(|(id, _, _)| id.clone()));
                                             ids
                                         };

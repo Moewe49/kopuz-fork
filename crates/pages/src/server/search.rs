@@ -101,8 +101,8 @@ pub fn JellyfinSearch(
                     on_close: move |_| show_playlist_modal.set(false),
                     on_add_to_playlist: move |playlist_id: String| {
                         if let Some(path) = selected_track_for_playlist.read().clone() {
-                            let path_clone = path.clone();
-                            let pid = playlist_id.clone();
+                            let path_clone = path;
+                            let pid = playlist_id;
                             spawn(async move {
                                 let mut tally = components::playlist_add::PlaylistAddTally::for_server(&playlist_store.peek(), &pid);
                                 let conf = config.peek();
@@ -154,8 +154,8 @@ pub fn JellyfinSearch(
                     },
                     on_create_playlist: move |name: String| {
                         if let Some(path) = selected_track_for_playlist.read().clone() {
-                            let path_clone = path.clone();
-                            let playlist_name = name.clone();
+                            let path_clone = path;
+                            let playlist_name = name;
                             spawn(async move {
                                 let conf = config.peek();
                                 if let Some(server) = &conf.server {
@@ -217,7 +217,7 @@ pub fn JellyfinSearch(
                 SearchGenreDetail {
                     genre: genre.clone(),
                     genre_tracks: genre_tracks.read().clone(),
-                    genres: (data.genres)().clone(),
+                    genres: (data.genres)(),
                     on_back: move |_| selected_genre.set(None),
                     library,
                     playlist_store,
@@ -237,7 +237,7 @@ pub fn JellyfinSearch(
             } else {
                 SearchBar { search_query: data.search_query }
 
-                if let Some((tracks, albums)) = tracks_ready.clone() {
+                if let Some((tracks, albums)) = tracks_ready {
                     // One scroll: songs at the top, then the playlist / album /
                     // artist shelves right below in the SAME scroll (passed as
                     // extra_below). Scrolling down reaches everything — no more
@@ -277,7 +277,7 @@ pub fn JellyfinSearch(
                                     for (title_key, items) in [
                                         ("playlists", yt_sections.playlists.clone()),
                                         ("albums", yt_sections.albums.clone()),
-                                        ("artists", yt_sections.artists.clone()),
+                                        ("artists", yt_sections.artists),
                                     ] {
                                         if !items.is_empty() {
                                             ShelfRow {
@@ -302,7 +302,7 @@ pub fn JellyfinSearch(
                     }
                 } else {
                     SearchGenres {
-                        genres: (data.genres)().clone(),
+                        genres: (data.genres)(),
                         on_select_genre: move |genre| selected_genre.set(Some(genre)),
                     }
                 }

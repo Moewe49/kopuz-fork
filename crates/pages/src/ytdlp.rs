@@ -615,7 +615,7 @@ pub fn YtdlpPage(config: Signal<AppConfig>, mut trigger_rescan: Signal<usize>) -
                     } else {
                         "text-slate-400 hover:text-white p-2 rounded-lg hover:bg-white/5 transition-colors"
                     },
-                    title: i18n::t("ytdlp_options").to_string(),
+                    title: i18n::t("ytdlp_options"),
                     onclick: move |_| show_opts.set(!show_opts()),
                     i { class: "fa-solid fa-sliders" }
                 }
@@ -677,7 +677,7 @@ pub fn YtdlpPage(config: Signal<AppConfig>, mut trigger_rescan: Signal<usize>) -
                 }
                 button {
                     class: "text-slate-400 hover:text-white transition-colors px-2 py-2 rounded-lg hover:bg-white/5 shrink-0",
-                    title: i18n::t("ytdlp_pick_folder").to_string(),
+                    title: i18n::t("ytdlp_pick_folder"),
                     onclick: move |_| {
                         spawn(async move {
                             if let Some(folder) = rfd::AsyncFileDialog::new().pick_folder().await {

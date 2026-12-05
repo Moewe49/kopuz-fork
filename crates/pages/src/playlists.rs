@@ -86,7 +86,7 @@ pub fn PlaylistsPage(
                     }
                 });
             } else {
-                error.set(Some(i18n::t("error_server_not_configured").to_string()));
+                error.set(Some(i18n::t("error_server_not_configured")));
             }
         } else {
             let mut store = playlist_store.write();
@@ -408,7 +408,7 @@ pub fn PlaylistsPage(
                         if !is_server {
                             button {
                                 class: "text-white/60 flex items-center hover:text-white transition-colors p-3 rounded-full hover:bg-white/10",
-                                title: i18n::t("new_folder").to_string(),
+                                title: i18n::t("new_folder"),
                                 onclick: move |_| {
                                     let new_id = uuid::Uuid::new_v4().to_string();
                                     playlist_store
@@ -416,7 +416,7 @@ pub fn PlaylistsPage(
                                         .folders
                                         .push(reader::PlaylistFolder {
                                             id: new_id,
-                                            name: i18n::t("new_folder").to_string(),
+                                            name: i18n::t("new_folder"),
                                             playlist_ids: vec![],
                                         });
                                 },
@@ -435,8 +435,8 @@ pub fn PlaylistsPage(
                         }
                         button {
                             class: "text-white/60 flex items-center hover:text-white transition-colors p-3 rounded-full hover:bg-white/10",
-                            title: i18n::t("add_playlist").to_string(),
-                            aria_label: i18n::t("add_playlist").to_string(),
+                            title: i18n::t("add_playlist"),
+                            aria_label: i18n::t("add_playlist"),
                             onclick: move |_| {
                                 error.set(None);
                                 show_add_playlist.set(true);

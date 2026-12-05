@@ -112,7 +112,7 @@ pub fn LocalSearch(
                 SearchGenreDetail {
                     genre: genre.clone(),
                     genre_tracks: genre_tracks.read().clone(),
-                    genres: (data.genres)().clone(),
+                    genres: (data.genres)(),
                     on_back: move |_| selected_genre.set(None),
                     library,
                     playlist_store,
@@ -165,7 +165,7 @@ pub fn LocalSearch(
                     }
                 } else {
                     SearchGenres {
-                        genres: (data.genres)().clone(),
+                        genres: (data.genres)(),
                         on_select_genre: move |genre| selected_genre.set(Some(genre)),
                     }
                 }

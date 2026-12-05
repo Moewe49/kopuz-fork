@@ -35,7 +35,7 @@ fn section_label(key: &str) -> String {
         "playlists" => "home_section_playlists",
         _ => return key.to_string(),
     };
-    i18n::t(i18n_key).to_string()
+    i18n::t(i18n_key)
 }
 
 #[component]
@@ -416,7 +416,7 @@ pub fn LocalHome(
                                             if key == "listen_now" {
                                                 button {
                                                     class: "px-3 h-7 rounded-md bg-white/5 hover:bg-white/15 text-white/70 hover:text-white text-xs font-semibold transition-colors",
-                                                    title: i18n::t("listen_now_layout").to_string(),
+                                                    title: i18n::t("listen_now_layout"),
                                                     onclick: move |_| {
                                                         let mut conf = config.write();
                                                         conf.listen_now_style = match conf.listen_now_style {
@@ -425,12 +425,12 @@ pub fn LocalHome(
                                                         };
                                                     },
                                                     i { class: if listen_now_style == ListenNowStyle::Cards { "fa-solid fa-grip-horizontal mr-1" } else { "fa-solid fa-list mr-1" } }
-                                                    if listen_now_style == ListenNowStyle::Cards { {i18n::t("layout_cards").to_string()} } else { {i18n::t("layout_list").to_string()} }
+                                                    if listen_now_style == ListenNowStyle::Cards { {i18n::t("layout_cards")} } else { {i18n::t("layout_list")} }
                                                 }
                                             }
                                             button {
                                                 class: "w-7 h-7 rounded-md bg-white/5 hover:bg-white/15 text-white/70 hover:text-white transition-colors",
-                                                title: i18n::t("move_up").to_string(),
+                                                title: i18n::t("move_up"),
                                                 disabled: idx == 0,
                                                 onclick: move |_| {
                                                     let mut conf = config.write();
@@ -442,7 +442,7 @@ pub fn LocalHome(
                                             }
                                             button {
                                                 class: "w-7 h-7 rounded-md bg-white/5 hover:bg-white/15 text-white/70 hover:text-white transition-colors",
-                                                title: i18n::t("move_down").to_string(),
+                                                title: i18n::t("move_down"),
                                                 disabled: idx + 1 >= total,
                                                 onclick: move |_| {
                                                     let mut conf = config.write();
@@ -465,7 +465,7 @@ pub fn LocalHome(
                                                     }
                                                 },
                                                 i { class: if enabled { "fa-solid fa-eye mr-1" } else { "fa-solid fa-eye-slash mr-1" } }
-                                                if enabled { {i18n::t("hide_section").to_string()} } else { {i18n::t("show_section").to_string()} }
+                                                if enabled { {i18n::t("hide_section")} } else { {i18n::t("show_section")} }
                                             }
                                         }
                                     }
@@ -572,8 +572,8 @@ fn render_local_section(
         "top_artists" => render_top_artists(is_modern, artists, on_search_artist, scroll_container),
         "new_releases" => render_albums_row(
             "albums-scroll",
-            i18n::t("new_releases").to_string(),
-            i18n::t("albums").to_string(),
+            i18n::t("new_releases"),
+            i18n::t("albums"),
             is_modern,
             new_release_albums,
             on_select_album,
@@ -592,8 +592,8 @@ fn render_local_section(
         ),
         "recently_added" => render_albums_row(
             "recently-added-scroll",
-            i18n::t("recently_added").to_string(),
-            i18n::t("library").to_string(),
+            i18n::t("recently_added"),
+            i18n::t("library"),
             is_modern,
             recently_added,
             on_select_album,
@@ -860,7 +860,7 @@ fn render_continue_listening(
                         let artist = track.artist.clone();
                         let key = track.path.to_string_lossy().to_string();
                         let album_id_click = album_id_opt.clone();
-                        let album_id_play = album_id_opt.clone();
+                        let album_id_play = album_id_opt;
                         let subtitle_tooltip = format!("{} — {}", artist, album_title);
                         rsx! {
                             div {
@@ -889,7 +889,7 @@ fn render_continue_listening(
                                         class: "absolute right-2 bottom-2 w-10 h-10 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all translate-y-2 group-hover:translate-y-0",
                                         style: "background: var(--color-indigo-500);",
                                         onclick: {
-                                            let track = track.clone();
+                                            let track = track;
                                             move |evt: Event<MouseData>| {
                                                 evt.stop_propagation();
                                                 match album_id_play.clone() {
@@ -992,7 +992,7 @@ fn render_listen_now(
                                 div {
                                     class: "w-8 h-8 rounded-full bg-white/10 flex items-center justify-center hover:bg-white/20 transition-colors",
                                     onclick: {
-                                        let id = album.id.clone();
+                                        let id = album.id;
                                         move |evt| {
                                             evt.stop_propagation();
                                             on_play_album.call(id.clone());
@@ -1157,13 +1157,13 @@ fn render_made_for_you(
         return rsx! { div {} };
     }
     let eyebrow = if genre.is_empty() {
-        i18n::t("music").to_string()
+        i18n::t("music")
     } else {
         genre
     };
     render_albums_row(
         "made-for-you-scroll",
-        i18n::t("made_for_you").to_string(),
+        i18n::t("made_for_you"),
         eyebrow,
         is_modern,
         albums,
@@ -1211,7 +1211,7 @@ fn render_playlists(
                 for (id, name, track_count, first_track) in recent_playlists {
                     {
                         let track_count_text = if track_count == 1 {
-                            i18n::t("track_count_singular").to_string()
+                            i18n::t("track_count_singular")
                         } else {
                             i18n::t_with("track_count", &[("count", track_count.to_string())])
                         };
@@ -1235,7 +1235,7 @@ fn render_playlists(
                                 key: "{id}",
                                 class: "flex-none w-40 md:w-48 group cursor-pointer",
                                 onclick: {
-                                    let id = id.clone();
+                                    let id = id;
                                     move |_| on_select_playlist.call(id.clone())
                                 },
                                 div { class: "aspect-square rounded-2xl bg-white/5 mb-4 overflow-hidden transition-all duration-500 relative gpu-hover",

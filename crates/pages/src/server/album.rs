@@ -89,7 +89,7 @@ pub fn JellyfinAlbum(
                 (
                     album.id.clone(),
                     album.title.clone(),
-                    album.artist.clone(),
+                    album.artist,
                     cover_url,
                 )
             })
@@ -98,9 +98,9 @@ pub fn JellyfinAlbum(
 
     let mut ctrl = use_context::<hooks::use_player_controller::PlayerController>();
 
-    let add_all_to_queue_text = i18n::t("add_all_to_queue").to_string();
-    let add_all_to_playlist_text = i18n::t("add_all_to_playlist").to_string();
-    let remove_from_cache_text = i18n::t("remove_from_cache").to_string();
+    let add_all_to_queue_text = i18n::t("add_all_to_queue");
+    let add_all_to_playlist_text = i18n::t("add_all_to_playlist");
+    let remove_from_cache_text = i18n::t("remove_from_cache");
 
     let album_menu_actions = vec![
         MenuAction::new(add_all_to_queue_text.as_str(), "fa-solid fa-list-ul"),
@@ -144,7 +144,7 @@ pub fn JellyfinAlbum(
                                     class: if is_open { "group relative z-50 p-4 bg-white/5 rounded-xl hover:bg-white/10 transition-colors" } else { "group relative p-4 bg-white/5 rounded-xl hover:bg-white/10 transition-colors" },
                                     style: if is_open { "content-visibility: visible; contain: none; contain-intrinsic-size: 0 230px;" } else { "content-visibility: auto; contain-intrinsic-size: 0 230px;" },
                                     oncontextmenu: {
-                                        let id = id_for_menu.clone();
+                                        let id = id_for_menu;
                                         move |evt| {
                                             evt.prevent_default();
                                             open_album_menu.set(Some(id.clone()));
@@ -185,7 +185,7 @@ pub fn JellyfinAlbum(
                                             button_class: "opacity-0 group-hover:opacity-100 focus:opacity-100 bg-black/40".to_string(),
                                             anchor: "right".to_string(),
                                             on_action: {
-                                                let id = id_for_action.clone();
+                                                let id = id_for_action;
                                                 move |idx: usize| {
                                                     open_album_menu.set(None);
                                                     match idx {
@@ -341,8 +341,8 @@ pub fn JellyfinAlbumDetails(
     let total_seconds: u64 = album_tracks().iter().map(|(t, _)| t.duration).sum();
     let duration_min = total_seconds / 60;
 
-    let songs_text = i18n::t("songs").to_string();
-    let min_text = i18n::t("min").to_string();
+    let songs_text = i18n::t("songs");
+    let min_text = i18n::t("min");
 
     let cover_url = {
         let conf = config.read();
@@ -417,7 +417,7 @@ pub fn JellyfinAlbumDetails(
                         }
 
                         if !selected_paths.is_empty() {
-                            let pid = playlist_id.clone();
+                            let pid = playlist_id;
                             spawn(async move {
                                 let mut tally = components::playlist_add::PlaylistAddTally::for_server(&playlist_store.peek(), &pid);
                                 let conf = config.peek();
@@ -486,7 +486,7 @@ pub fn JellyfinAlbumDetails(
                         }
 
                         if !selected_paths.is_empty() {
-                            let playlist_name = name.clone();
+                            let playlist_name = name;
                             spawn(async move {
                                 let conf = config.peek();
                                 if let Some(server) = &conf.server {
@@ -751,9 +751,9 @@ pub fn JellyfinAlbumDetails(
                             button {
                                 class: format!("w-14 h-14 rounded-full flex items-center justify-center {}", if *ctrl.shuffle.read() { "text-white" } else { "text-slate-400 hover:text-white" }),
                                 title: if *ctrl.shuffle.read() {
-                                    i18n::t("shuffle_on").to_string()
+                                    i18n::t("shuffle_on")
                                 } else {
-                                    i18n::t("shuffle_off").to_string()
+                                    i18n::t("shuffle_off")
                                 },
                                 onclick: move |_| ctrl.toggle_shuffle(),
                                 i { class: "fa-solid fa-shuffle text-xl ml-1" }
@@ -840,7 +840,7 @@ pub fn JellyfinAlbumDetails(
                 if album_tracks().is_empty() && failure.is_some() {
                     LoadFailed {
                         entity: i18n::t("tracks"),
-                        message: failure.clone().unwrap_or_default(),
+                        message: failure.unwrap_or_default(),
                         busy: syncing,
                         on_retry: move |_| {
                             spawn(async move {
@@ -900,14 +900,14 @@ pub fn JellyfinAlbumDetails(
                                 false
                             };
                             let is_downloading = download_queue.read().items.iter().any(|i| i.id == item_id && matches!(i.status, DownloadStatus::Queued | DownloadStatus::Downloading));
-                            let item_id_dl = item_id.clone();
+                            let item_id_dl = item_id;
                             let track_title = track.title.clone();
                             let track_artist = track.artist.clone();
 
                             rsx! {
                                 TrackRow {
                                     key: "{track_key}",
-                                    track: track.clone(),
+                                    track: track,
                                     cover_url: track_cover_url,
                                     row_num: Some(idx + 1),
                                     is_menu_open,

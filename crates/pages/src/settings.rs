@@ -211,12 +211,12 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
     let handle_add_registry = move |_| {
         let url = registry_url().trim().to_string();
         if url.is_empty() {
-            registry_error.set(Some(i18n::t("radio_registry_empty_path").to_string()));
+            registry_error.set(Some(i18n::t("radio_registry_empty_path")));
             return;
         }
 
         if config.read().radio_registries.iter().any(|r| r.url == url) {
-            registry_error.set(Some(i18n::t("radio_registry_exists").to_string()));
+            registry_error.set(Some(i18n::t("radio_registry_exists")));
             return;
         }
 
@@ -359,7 +359,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                     persist_yt_session(config, error, c, browser, false);
                     yt_login_open.set(false);
                 }
-                Ok(_) => error.set(Some(i18n::t("yt_login_not_done").to_string())),
+                Ok(_) => error.set(Some(i18n::t("yt_login_not_done"))),
                 Err(e) => error.set(Some(format!("Reading the session failed: {e}"))),
             }
             yt_login_busy.set(false);
@@ -378,7 +378,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
         let is_ytmusic = selected_service == MusicService::YtMusic;
 
         if !is_ytmusic && !server_url().starts_with("http") {
-            error.set(Some(i18n::t("invalid_server_url").to_string()));
+            error.set(Some(i18n::t("invalid_server_url")));
             return;
         }
 
@@ -556,7 +556,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
 
     let handle_login = move |_| {
         if username().is_empty() || password().is_empty() {
-            login_error.set(Some(i18n::t("username_and_password_required").to_string()));
+            login_error.set(Some(i18n::t("username_and_password_required")));
             return;
         }
 
@@ -590,7 +590,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                     Err(e) => {
                         login_error.set(Some(i18n::t_with(
                             "login_failed",
-                            &[("error", e.to_string())],
+                            &[("error", e)],
                         )));
                     }
                 }
@@ -613,7 +613,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
 
                     div { class: "space-y-4",
                         SettingItem {
-                            title: i18n::t("language").to_string(),
+                            title: i18n::t("language"),
                             control: rsx! {
                                 LanguageSelector {
                                     current_language: config.read().language.clone(),
@@ -626,7 +626,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                         }
 
                         SettingItem {
-                            title: i18n::t("appearance").to_string(),
+                            title: i18n::t("appearance"),
                             control: rsx! {
                                 ThemeSelector {
                                     current_theme: config.read().theme.clone(),
@@ -639,7 +639,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
 
                         if !cfg!(target_arch = "wasm32") {
                             SettingItem {
-                                title: i18n::t("music_directory").to_string(),
+                                title: i18n::t("music_directory"),
                                     control: rsx! {
                                     MultiDirectoryPicker {
                                         current_paths: config.read().music_directory.clone(),
@@ -714,7 +714,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                         }
 
                         SettingItem {
-                            title: i18n::t("media_servers").to_string(),
+                            title: i18n::t("media_servers"),
                             control: rsx! {
                                 ServerSettings {
                                     active: config.read().server.clone(),
@@ -746,7 +746,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                             }
                         }
                         SettingItem {
-                            title: i18n::t("reduce_animations").to_string(),
+                            title: i18n::t("reduce_animations"),
                             control: rsx! {
                                 ToggleSetting {
                                     enabled: config.read().reduce_animations,
@@ -757,7 +757,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                         // port/audio
                         if !cfg!(target_os = "android") {
                             SettingItem {
-                                title: i18n::t("show_quality_column").to_string(),
+                                title: i18n::t("show_quality_column"),
                                 control: rsx! {
                                     ToggleSetting {
                                         enabled: config.read().show_quality_column,
@@ -767,7 +767,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                             }
                         }
                         SettingItem {
-                            title: i18n::t("show_audio_quality").to_string(),
+                            title: i18n::t("show_audio_quality"),
                             control: rsx! {
                                 ToggleSetting {
                                     enabled: config.read().show_audio_quality,
@@ -776,7 +776,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                             }
                         }
                         SettingItem {
-                            title: i18n::t("autoradio_setting").to_string(),
+                            title: i18n::t("autoradio_setting"),
                             control: rsx! {
                                 ToggleSetting {
                                     enabled: config.read().autoradio,
@@ -792,7 +792,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                         RelaySetting { config }
                         if !cfg!(target_arch = "wasm32") {
                             SettingItem {
-                                title: i18n::t("auto_check_updates").to_string(),
+                                title: i18n::t("auto_check_updates"),
                                 control: rsx! {
                                     ToggleSetting {
                                         enabled: config.read().auto_check_updates,
@@ -803,7 +803,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                         }
                         if !cfg!(target_arch = "wasm32") {
                             SettingItem {
-                                title: i18n::t("show_source_toggle").to_string(),
+                                title: i18n::t("show_source_toggle"),
                                     control: rsx! {
                                     ToggleSetting {
                                         enabled: config.read().show_source_toggle,
@@ -814,7 +814,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                         }
                         // port/sidebar
                         SettingItem {
-                            title: i18n::t("show_sidebar_playlists").to_string(),
+                            title: i18n::t("show_sidebar_playlists"),
                             control: rsx! {
                                 ToggleSetting {
                                     enabled: config.read().show_sidebar_playlists,
@@ -824,7 +824,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                         }
                         if config.read().show_sidebar_playlists {
                             SettingItem {
-                                title: i18n::t("sidebar_playlist_covers").to_string(),
+                                title: i18n::t("sidebar_playlist_covers"),
                                 control: rsx! {
                                     ToggleSetting {
                                         enabled: config.read().sidebar_playlist_covers,
@@ -835,7 +835,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                         }
                         if cfg!(any(target_os = "linux", target_os = "windows")) {
                             SettingItem {
-                                title: i18n::t("titlebar_mode").to_string(),
+                                title: i18n::t("titlebar_mode"),
                                 control: rsx! {
                                     {
                                         let current_mode = config.read().titlebar_mode;
@@ -871,7 +871,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                             }
                         }
                         SettingItem {
-                            title: i18n::t("ui_style").to_string(),
+                            title: i18n::t("ui_style"),
                             control: rsx! {
                                 {
                                     let current_style = config.read().ui_style;
@@ -900,7 +900,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                             }
                         }
                         SettingItem {
-                            title: i18n::t("player_bar_position").to_string(),
+                            title: i18n::t("player_bar_position"),
                             control: rsx! {
                                 {
                                     let current_position = config.read().player_bar_position;
@@ -929,7 +929,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                             }
                         }
                         SettingItem {
-                            title: i18n::t("back_behavior").to_string(),
+                            title: i18n::t("back_behavior"),
                             control: rsx! {
                                 BackBehaviorSelector {
                                     current: config.read().back_behavior,
@@ -947,7 +947,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                     class: "space-y-4",
                                     if !cfg!(target_os = "android") {
                                         SettingItem {
-                                            title: i18n::t("discord_presence").to_string(),
+                                            title: i18n::t("discord_presence"),
                                             control: rsx! {
                                                 DiscordPresenceSettings {
                                                     enabled: config.read().discord_presence.unwrap_or(true),
@@ -956,7 +956,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                             }
                                         }
                                         SettingItem {
-                                            title: i18n::t("discord_presence_paused").to_string(),
+                                            title: i18n::t("discord_presence_paused"),
                                             control: rsx! {
                                                 DiscordPresencePausedSettings {
                                                     enabled: config.read().discord_presence_paused.unwrap_or(true),
@@ -968,12 +968,12 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                         // does or doesn't show (Discord not running vs. a privacy
                                         // setting), instead of failing silently.
                                         SettingItem {
-                                            title: i18n::t("discord_test").to_string(),
+                                            title: i18n::t("discord_test"),
                                             control: rsx! {
                                                 button {
                                                     class: "text-xs text-white px-3 py-1 rounded bg-white/10 hover:bg-white/20 transition-colors",
                                                     onclick: {
-                                                        let presence = discord_presence.clone();
+                                                        let presence = discord_presence;
                                                         move |_| {
                                                             let result = match &presence {
                                                                 Some(p) => p.test(),
@@ -1004,7 +1004,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                         }
                                     }
                                     SettingItem {
-                                        title: i18n::t("listenbrainz").to_string(),
+                                        title: i18n::t("listenbrainz"),
                                         control: rsx! {
                                             MusicBrainzSettings {
                                                 current: config.read().musicbrainz_token.clone(),
@@ -1015,7 +1015,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                         }
                                     }
                                     SettingItem {
-                                        title: i18n::t("lastfm").to_string(),
+                                        title: i18n::t("lastfm"),
                                         control: rsx! {
                                             LastFmSettings {
                                                 api_key: config.read().lastfm_api_key.clone(),
@@ -1050,7 +1050,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                         }
                         div { class: "space-y-4",
                             SettingItem {
-                                title: i18n::t("download_quality").to_string(),
+                                title: i18n::t("download_quality"),
                                 control: rsx! {
                                     select {
                                         class: "bg-stone-800 text-white rounded-lg px-3 py-2 text-sm border border-white/10 focus:outline-none focus:border-indigo-500",
@@ -1084,7 +1084,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                     }
                     div { class: "space-y-4",
                         SettingItem {
-                            title: i18n::t("auto_fetch_covers").to_string(),
+                            title: i18n::t("auto_fetch_covers"),
                             control: rsx! {
                                 ToggleSetting {
                                     enabled: config.read().auto_fetch_covers,
@@ -1093,7 +1093,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                             }
                         }
                         SettingItem {
-                            title: i18n::t("prefer_local_lyrics").to_string(),
+                            title: i18n::t("prefer_local_lyrics"),
                             control: rsx! {
                                 ToggleSetting {
                                     enabled: config.read().prefer_local_lyrics,
@@ -1103,7 +1103,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                         }
                         // port/lyrics
                         SettingItem {
-                            title: i18n::t("prefer_word_synced_lyrics").to_string(),
+                            title: i18n::t("prefer_word_synced_lyrics"),
                             control: rsx! {
                                 ToggleSetting {
                                     enabled: config.read().prefer_word_synced_lyrics,
@@ -1113,7 +1113,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                         }
                         p { class: "text-xs text-white/50 -mt-2", "{i18n::t(\"prefer_word_synced_lyrics_description\")}" }
                         SettingItem {
-                            title: i18n::t("romanize_lyrics").to_string(),
+                            title: i18n::t("romanize_lyrics"),
                             control: rsx! {
                                 ToggleSetting {
                                     enabled: config.read().romanize_lyrics,
@@ -1123,7 +1123,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                         }
                         p { class: "text-xs text-white/50 -mt-2", "{i18n::t(\"romanize_lyrics_description\")}" }
                         SettingItem {
-                            title: i18n::t("lyrics_offset").to_string(),
+                            title: i18n::t("lyrics_offset"),
                             control: rsx! {
                                 div { class: "flex items-center gap-3 min-w-[220px]",
                                     input {
@@ -1165,7 +1165,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                             }
                         }
                         SettingItem {
-                            title: i18n::t("cover_fetch_strategy").to_string(),
+                            title: i18n::t("cover_fetch_strategy"),
                             control: rsx! {
                                 {
                                     let current = config.read().cover_fetch_strategy;
@@ -1206,7 +1206,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                             }
                         }
                         SettingItem {
-                            title: i18n::t("artist_photo_source").to_string(),
+                            title: i18n::t("artist_photo_source"),
                             control: rsx! {
                                 {
                                     let current = config.read().artist_photo_source;
@@ -1245,7 +1245,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
 
                     div { class: "space-y-4",
                         SettingItem {
-                            title: i18n::t("crossfade").to_string(),
+                            title: i18n::t("crossfade"),
                             control: rsx! {
                                 div { class: "flex items-center gap-3 min-w-[220px]",
                                     input {
@@ -1270,7 +1270,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                             }
                         }
                         SettingItem {
-                            title: i18n::t("volume_scroll_step").to_string(),
+                            title: i18n::t("volume_scroll_step"),
                             control: rsx! {
                                 div { class: "flex items-center gap-3 min-w-[220px]",
                                     input {
@@ -1296,7 +1296,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                             }
                         }
                         SettingItem {
-                            title: i18n::t("channel_mode").to_string(),
+                            title: i18n::t("channel_mode"),
                             control: rsx! {
                                 ChannelModeSelector {
                                     current: config.read().channel_mode,
@@ -1309,7 +1309,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                         }
                         // port/audio: ReplayGain / volume normalization
                         SettingItem {
-                            title: i18n::t("replay_gain").to_string(),
+                            title: i18n::t("replay_gain"),
                             control: rsx! {
                                 ReplayGainModeSelector {
                                     current: config.read().replay_gain.mode,
@@ -1324,7 +1324,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                         }
                         if config.read().replay_gain.mode != config::ReplayGainMode::Off {
                             SettingItem {
-                                title: i18n::t("replay_gain_prevent_clipping").to_string(),
+                                title: i18n::t("replay_gain_prevent_clipping"),
                                 control: rsx! {
                                     ToggleSetting {
                                         enabled: config.read().replay_gain.prevent_clipping,
@@ -1338,7 +1338,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                 }
                             }
                             SettingItem {
-                                title: i18n::t("replay_gain_preamp").to_string(),
+                                title: i18n::t("replay_gain_preamp"),
                                 control: rsx! {
                                     GainSlider {
                                         value: config.read().replay_gain.preamp_db,
@@ -1352,7 +1352,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                 }
                             }
                             SettingItem {
-                                title: i18n::t("replay_gain_fallback").to_string(),
+                                title: i18n::t("replay_gain_fallback"),
                                 control: rsx! {
                                     GainSlider {
                                         value: config.read().replay_gain.fallback_gain_db,
@@ -1388,7 +1388,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
 
                 if let Some((del_id, del_name)) = pending_delete_server() {
                     crate::local::album::ConfirmDialog {
-                        title: i18n::t("delete_saved_server").to_string(),
+                        title: i18n::t("delete_saved_server"),
                         message: i18n::t_with("delete_saved_server_confirm", &[("name", del_name)]),
                         on_cancel: move |_| pending_delete_server.set(None),
                         on_confirm: move |_| {
@@ -1431,7 +1431,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                             .server
                             .as_ref()
                             .map(|server| server.service.display_name().to_string())
-                            .unwrap_or_else(|| i18n::t("server").to_string()),
+                            .unwrap_or_else(|| i18n::t("server")),
                         error: login_error,
                         loading: is_loading,
                         on_close: move |_| {

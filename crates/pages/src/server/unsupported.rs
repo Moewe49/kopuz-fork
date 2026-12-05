@@ -6,7 +6,7 @@ pub fn UnsupportedServerView(service_name: String, feature: &'static str) -> Ele
         i18n::t_with("unsupported_provider", &[("service", service_name.clone())]);
     let unsupported_desc = i18n::t_with(
         "unsupported_provider_desc",
-        &[("service", service_name.clone())],
+        &[("service", service_name)],
     );
 
     rsx! {

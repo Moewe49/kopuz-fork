@@ -109,8 +109,8 @@ pub fn Album(
                                         }
                                     };
                                     if is_server {
-                                        let pid = playlist_id.clone();
-                                        let paths = tracks.clone();
+                                        let pid = playlist_id;
+                                        let paths = tracks;
                                         let server_vals = {
                                             let conf = config.peek();
                                             conf.server
@@ -225,8 +225,8 @@ pub fn Album(
                                         }
                                     };
                                     if is_server {
-                                        let playlist_name = name.clone();
-                                        let paths = tracks.clone();
+                                        let playlist_name = name;
+                                        let paths = tracks;
                                         let server_vals = {
                                             let conf = config.peek();
                                             conf.server

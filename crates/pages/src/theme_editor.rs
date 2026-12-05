@@ -43,19 +43,19 @@ fn default_vars_map() -> HashMap<String, String> {
 
 fn get_color_label(key: &str) -> String {
     match key {
-        "bg" => i18n::t("bg").to_string(),
-        "raised" => i18n::t("raised").to_string(),
-        "surface" => i18n::t("surface").to_string(),
-        "text" => i18n::t("text").to_string(),
-        "text-muted" => i18n::t("text-muted").to_string(),
-        "accent" => i18n::t("accent").to_string(),
-        "accent-soft" => i18n::t("accent-soft").to_string(),
-        "accent-alt" => i18n::t("accent-alt").to_string(),
-        "accent-deep" => i18n::t("accent-deep").to_string(),
-        "highlight" => i18n::t("highlight").to_string(),
-        "highlight-dark" => i18n::t("highlight-dark").to_string(),
-        "progress" => i18n::t("progress").to_string(),
-        "danger" => i18n::t("danger").to_string(),
+        "bg" => i18n::t("bg"),
+        "raised" => i18n::t("raised"),
+        "surface" => i18n::t("surface"),
+        "text" => i18n::t("text"),
+        "text-muted" => i18n::t("text-muted"),
+        "accent" => i18n::t("accent"),
+        "accent-soft" => i18n::t("accent-soft"),
+        "accent-alt" => i18n::t("accent-alt"),
+        "accent-deep" => i18n::t("accent-deep"),
+        "highlight" => i18n::t("highlight"),
+        "highlight-dark" => i18n::t("highlight-dark"),
+        "progress" => i18n::t("progress"),
+        "danger" => i18n::t("danger"),
         _ => String::new(),
     }
 }
@@ -215,7 +215,7 @@ pub fn ThemeEditorPage(config: Signal<AppConfig>, #[props(default)] embedded: bo
                                 let hex_input_label = format!("{label} hex");
                                 let picker_key = key_str.clone();
                                 let text_key = key_str.clone();
-                                let blur_key = key_str.clone();
+                                let blur_key = key_str;
                                 rsx! {
                                     div { class: "flex items-center justify-between gap-4",
                                         span { class: "text-sm text-white/70", "{label}" }

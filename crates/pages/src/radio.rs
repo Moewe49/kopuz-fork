@@ -29,7 +29,7 @@ pub fn Radio(props: RadioProps) -> Element {
 
     // Search / filter
     let mut filter = use_signal(|| String::new());
-    let debounce_gen = use_hook(|| Arc::new(AtomicU64::new(0))).clone();
+    let debounce_gen = use_hook(|| Arc::new(AtomicU64::new(0)));
 
     // Expanded stations set for stream overflow
     let mut expanded_stations = use_signal(|| std::collections::HashSet::<String>::new());
@@ -85,7 +85,6 @@ pub fn Radio(props: RadioProps) -> Element {
                             class: "w-full py-1.5 pr-3 rounded-lg text-xs text-white focus:outline-none transition-colors",
                             style: "padding-left: 2.25rem; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.08);",
                             oninput: {
-                                let debounce_gen = debounce_gen.clone();
                                 move |evt| {
                                     let value = evt.value();
                                     let tick = debounce_gen.fetch_add(1, Ordering::Relaxed) + 1;
@@ -130,7 +129,6 @@ pub fn Radio(props: RadioProps) -> Element {
                             placeholder: "{i18n::t(\"radio_filter_stations\")}",
                             class: "w-full bg-white/5 border border-white/10 rounded-full py-2.5 pl-12 pr-4 text-sm text-white focus:outline-none focus:border-white/20 transition-colors",
                             oninput: {
-                                let debounce_gen = debounce_gen.clone();
                                 move |evt| {
                                     let value = evt.value();
                                     let tick = debounce_gen.fetch_add(1, Ordering::Relaxed) + 1;

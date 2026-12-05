@@ -327,7 +327,7 @@ pub fn JellyfinArtist(
             if name.is_empty() && jellyfin_artists().is_empty() && sync_error.is_some() {
                 LoadFailed {
                     entity: i18n::t("artists"),
-                    message: sync_error.clone().unwrap_or_default(),
+                    message: sync_error.unwrap_or_default(),
                     busy: syncing,
                     on_retry: retry,
                 }
@@ -405,7 +405,7 @@ pub fn JellyfinArtist(
                                 }
 
                                 if !selected_paths.is_empty() {
-                                    let pid = playlist_id.clone();
+                                    let pid = playlist_id;
                                     spawn(async move {
                                         let mut tally = components::playlist_add::PlaylistAddTally::for_server(&playlist_store.peek(), &pid);
                                         let conf = config.peek();
@@ -482,7 +482,7 @@ pub fn JellyfinArtist(
                                 }
 
                                 if !selected_paths.is_empty() {
-                                    let playlist_name = name.clone();
+                                    let playlist_name = name;
                                     spawn(async move {
                                         let conf = config.peek();
                                         if let Some(server) = &conf.server {
@@ -583,7 +583,7 @@ pub fn JellyfinArtist(
                                         let lib = library.read();
                                         let paths = tracks_for_album(&lib, &album_id);
                                         drop(lib);
-                                        let pid = playlist_id.clone();
+                                        let pid = playlist_id;
                                         spawn(async move {
                                             let mut tally = components::playlist_add::PlaylistAddTally::for_server(&playlist_store.peek(), &pid);
                                             let conf = config.peek();
@@ -715,7 +715,7 @@ pub fn JellyfinArtist(
                         if artist_albums().is_empty() && sync_error.is_some() {
                             LoadFailed {
                                 entity: i18n::t("albums"),
-                                message: sync_error.clone().unwrap_or_default(),
+                                message: sync_error.unwrap_or_default(),
                                 busy: syncing,
                                 on_retry: retry,
                             }
@@ -723,7 +723,7 @@ pub fn JellyfinArtist(
                             p { class: "text-slate-500", "{i18n::t(\"no_albums_found\")}" }
                         } else {
                             {
-                                let add_all_to_playlist_text = i18n::t("add_all_to_playlist").to_string();
+                                let add_all_to_playlist_text = i18n::t("add_all_to_playlist");
                                 let download_album_text = "Download Album".to_string();
                                 rsx! {
                                     div { class: "grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-6",
@@ -736,8 +736,7 @@ pub fn JellyfinArtist(
                                                 let is_downloaded = {
                                                     let lib = library.peek();
                                                     let conf = config.read();
-                                                    let aid = album.id.clone();
-                                                    let tracks: Vec<_> = lib.jellyfin_tracks.iter().filter(|t| t.album_id == aid).collect();
+                                                    let tracks: Vec<_> = lib.jellyfin_tracks.iter().filter(|t| t.album_id == album.id).collect();
                                                     !tracks.is_empty() && tracks.iter().all(|t| {
                                                         let s = t.path.to_string_lossy();
                                                         let tid = s.split(':').nth(1).unwrap_or(&s);
@@ -777,7 +776,7 @@ pub fn JellyfinArtist(
                                                         style: "content-visibility: auto; contain-intrinsic-size: 0 230px;",
                                                         onclick: move |_| on_navigate.call(id_for_navigate.clone()),
                                                         oncontextmenu: {
-                                                            let id = id_for_menu.clone();
+                                                            let id = id_for_menu;
                                                             move |evt| {
                                                                 evt.prevent_default();
                                                                 open_album_menu.set(Some(id.clone()));
@@ -808,7 +807,7 @@ pub fn JellyfinArtist(
 
                                                         div { class: "absolute bottom-3 right-3",
                                                             DotsMenu {
-                                                                actions: album_menu_actions.clone(),
+                                                                actions: album_menu_actions,
                                                                 is_open,
                                                                 on_open: {
                                                                     let id = id_for_menu.clone();
@@ -818,7 +817,7 @@ pub fn JellyfinArtist(
                                                                 button_class: "opacity-0 group-hover:opacity-100 focus:opacity-100 bg-black/40".to_string(),
                                                                 anchor: "right".to_string(),
                                                                 on_action: {
-                                                                    let id = id_for_action.clone();
+                                                                    let id = id_for_action;
                                                                     move |idx: usize| {
                                                                         open_album_menu.set(None);
                                                                         if idx == 0 {
@@ -871,7 +870,7 @@ pub fn JellyfinArtist(
                         if artist_tracks().is_empty() && sync_error.is_some() {
                             LoadFailed {
                                 entity: i18n::t("tracks"),
-                                message: sync_error.clone().unwrap_or_default(),
+                                message: sync_error.unwrap_or_default(),
                                 busy: syncing,
                                 on_retry: retry,
                             }
@@ -883,7 +882,7 @@ pub fn JellyfinArtist(
                             }
                         } else {
                             components::showcase::Showcase {
-                                name: name.clone(),
+                                name: name,
                                 description: String::new(),
                                 cover_url: artist_cover(),
                                 tracks: artist_tracks(),
@@ -950,7 +949,7 @@ pub fn JellyfinArtist(
                                   },
                                 on_play: move |idx: usize| {
                                     let tracks = artist_tracks();
-                                    queue.set(tracks.clone());
+                                    queue.set(tracks);
                                     current_queue_index.set(idx);
                                     ctrl.play_track(idx);
                                 },

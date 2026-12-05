@@ -49,7 +49,7 @@ fn section_label(key: &str) -> String {
         "playlists" => "home_section_playlists",
         _ => return key.to_string(),
     };
-    i18n::t(i18n_key).to_string()
+    i18n::t(i18n_key)
 }
 
 fn server_track_id(path: &str) -> Option<String> {
@@ -343,7 +343,7 @@ pub fn JellyfinHome(
                 (
                     album.id.clone(),
                     album.title.clone(),
-                    album.artist.clone(),
+                    album.artist,
                     cover,
                 )
             })
@@ -356,7 +356,7 @@ pub fn JellyfinHome(
             return Vec::new();
         }
         let mut rng = rng();
-        let mut shuffled = albums.clone();
+        let mut shuffled = albums;
         shuffled.shuffle(&mut rng);
         shuffled
     });
@@ -613,7 +613,7 @@ pub fn JellyfinHome(
                 (
                     album.id.clone(),
                     album.title.clone(),
-                    album.artist.clone(),
+                    album.artist,
                     cover,
                 )
             })
@@ -785,7 +785,7 @@ pub fn JellyfinHome(
                                             if key == "listen_now" {
                                                 button {
                                                     class: "px-3 h-7 rounded-md bg-white/5 hover:bg-white/15 text-white/70 hover:text-white text-xs font-semibold transition-colors",
-                                                    title: i18n::t("listen_now_layout").to_string(),
+                                                    title: i18n::t("listen_now_layout"),
                                                     onclick: move |_| {
                                                         let mut conf = config.write();
                                                         conf.listen_now_style = match conf.listen_now_style {
@@ -794,12 +794,12 @@ pub fn JellyfinHome(
                                                         };
                                                     },
                                                     i { class: if listen_now_style == ListenNowStyle::Cards { "fa-solid fa-grip-horizontal mr-1" } else { "fa-solid fa-list mr-1" } }
-                                                    if listen_now_style == ListenNowStyle::Cards { {i18n::t("layout_cards").to_string()} } else { {i18n::t("layout_list").to_string()} }
+                                                    if listen_now_style == ListenNowStyle::Cards { {i18n::t("layout_cards")} } else { {i18n::t("layout_list")} }
                                                 }
                                             }
                                             button {
                                                 class: "w-7 h-7 rounded-md bg-white/5 hover:bg-white/15 text-white/70 hover:text-white transition-colors",
-                                                title: i18n::t("move_up").to_string(),
+                                                title: i18n::t("move_up"),
                                                 disabled: idx == 0,
                                                 onclick: move |_| {
                                                     let mut conf = config.write();
@@ -811,7 +811,7 @@ pub fn JellyfinHome(
                                             }
                                             button {
                                                 class: "w-7 h-7 rounded-md bg-white/5 hover:bg-white/15 text-white/70 hover:text-white transition-colors",
-                                                title: i18n::t("move_down").to_string(),
+                                                title: i18n::t("move_down"),
                                                 disabled: idx + 1 >= total,
                                                 onclick: move |_| {
                                                     let mut conf = config.write();
@@ -834,7 +834,7 @@ pub fn JellyfinHome(
                                                     }
                                                 },
                                                 i { class: if enabled { "fa-solid fa-eye mr-1" } else { "fa-solid fa-eye-slash mr-1" } }
-                                                if enabled { {i18n::t("hide_section").to_string()} } else { {i18n::t("show_section").to_string()} }
+                                                if enabled { {i18n::t("hide_section")} } else { {i18n::t("show_section")} }
                                             }
                                         }
                                     }
@@ -953,8 +953,8 @@ fn render_server_section(
         "top_artists" => render_top_artists(is_modern, artists, on_search_artist, scroll_container),
         "new_releases" => render_albums_row(
             "jelly-albums-scroll",
-            i18n::t("new_releases").to_string(),
-            i18n::t("albums").to_string(),
+            i18n::t("new_releases"),
+            i18n::t("albums"),
             is_modern,
             new_releases,
             on_select_release,
@@ -971,8 +971,8 @@ fn render_server_section(
             if !mixes.is_empty() {
                 return render_albums_row_with(
                     "jelly-mixes-scroll",
-                    i18n::t("made_for_you").to_string(),
-                    i18n::t("music").to_string(),
+                    i18n::t("made_for_you"),
+                    i18n::t("music"),
                     is_modern,
                     mixes,
                     // Tile opens the tracklist, the hover button plays — the
@@ -992,13 +992,13 @@ fn render_server_section(
             }
             let (genre, albums) = made_for_you;
             let eyebrow = if genre.is_empty() {
-                i18n::t("music").to_string()
+                i18n::t("music")
             } else {
                 genre
             };
             render_albums_row(
                 "jelly-made-for-you-scroll",
-                i18n::t("made_for_you").to_string(),
+                i18n::t("made_for_you"),
                 eyebrow,
                 is_modern,
                 albums,
@@ -1009,8 +1009,8 @@ fn render_server_section(
         }
         "recently_added" => render_albums_row(
             "jelly-recently-added-scroll",
-            i18n::t("recently_added").to_string(),
-            i18n::t("library").to_string(),
+            i18n::t("recently_added"),
+            i18n::t("library"),
             is_modern,
             recently_added,
             on_select_album,
@@ -1109,7 +1109,7 @@ fn ServerHeroBanner(
             if !show_empty_state {
                 if let Some((_, _album_opt, entry_cover)) = hero_entry.as_ref() {
                     div { class: "absolute inset-0",
-                        if let Some(url) = hero_cover.clone().or(entry_cover.clone()) {
+                        if let Some(url) = hero_cover.or(entry_cover.clone()) {
                             img { src: "{url}", class: "w-full h-full object-cover", decoding: "async" }
                         }
                         div { class: "absolute inset-0 bg-gradient-to-r from-black/90 via-black/40 to-transparent" }
@@ -1324,7 +1324,7 @@ fn render_continue_listening(
                         // and YT singles often have no album, which used to make
                         // the tile do nothing (it required an album id).
                         let track_click = track.clone();
-                        let track_play = track.clone();
+                        let track_play = track;
                         let subtitle_tooltip = format!("{} — {}", artist, album_title);
                         rsx! {
                             div {
@@ -1402,7 +1402,7 @@ fn render_listen_now(
                                     class: "absolute right-2 bottom-2 w-9 h-9 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all translate-y-2 group-hover:translate-y-0",
                                     style: "background: var(--color-indigo-500);",
                                     onclick: {
-                                        let id = album_id.clone();
+                                        let id = album_id;
                                         move |evt| { evt.stop_propagation(); on_play_album.call(id.clone()); }
                                     },
                                     i { class: "fa-solid fa-play text-white text-xs ml-0.5" }
@@ -1440,7 +1440,7 @@ fn render_listen_now(
                                 div {
                                     class: "w-8 h-8 rounded-full bg-white/10 flex items-center justify-center hover:bg-white/20 transition-colors",
                                     onclick: {
-                                        let id = album_id.clone();
+                                        let id = album_id;
                                         move |evt| {
                                             evt.stop_propagation();
                                             on_play_album.call(id.clone());
@@ -1606,7 +1606,7 @@ fn render_albums_row_with(
                                 // invisible and unreachable.
                                 style: if cfg!(target_os = "android") { "opacity: 1; translate: 0 0;" } else { "" },
                                 onclick: {
-                                    let id = album_id.clone();
+                                    let id = album_id;
                                     move |evt| {
                                         evt.stop_propagation();
                                         on_play_album.call(id.clone());
@@ -1695,7 +1695,7 @@ fn render_playlists(
                                 key: "{id}",
                                 class: "flex-none w-40 md:w-48 group cursor-pointer",
                                 onclick: {
-                                    let id = id.clone();
+                                    let id = id;
                                     move |_| on_select_playlist.call(id.clone())
                                 },
                                 div { class: "aspect-square rounded-2xl bg-white/5 mb-4 overflow-hidden transition-all duration-500 relative",

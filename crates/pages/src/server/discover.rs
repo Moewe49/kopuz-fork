@@ -198,7 +198,7 @@ pub fn ShelfRow(
 ) -> Element {
     if shelf.is_song_list {
         return rsx! { SongListShelf {
-            shelf: shelf.clone(),
+            shelf: shelf,
             on_select_playlist: on_select_playlist,
         } };
     }
@@ -322,7 +322,7 @@ fn SongListShelf(
                                 rsx! {
                                     TrackRow {
                                         key: "{idx}",
-                                        track: track.clone(),
+                                        track: track,
                                         cover_url,
                                         row_num: Some(idx + 1),
                                         is_menu_open,
@@ -384,7 +384,7 @@ fn DiscoverTile(
     let cache = use_context::<DiscoverPrefetchCache>().0;
     match item {
         DiscoverItem::Song(track) => {
-            rsx! { SongCard { track: track.clone() } }
+            rsx! { SongCard { track: track } }
         }
         DiscoverItem::Playlist {
             playlist_id,
@@ -441,11 +441,11 @@ fn DiscoverTile(
             name,
             thumbnail,
         } => {
-            let cid = channel_id.clone();
+            let cid = channel_id;
             let name_for_click = name.clone();
             rsx! {
                 Card {
-                    title: name.clone(),
+                    title: name,
                     subtitle: String::new(),
                     thumbnail: thumbnail,
                     rounded_full: true,
@@ -627,7 +627,7 @@ fn Card(
     let is_loading = *ctrl.is_loading.read();
     let show_loading = is_this_source && is_loading;
     let show_pause = is_this_source && is_playing && !is_loading;
-    let prefetch_id = source_id.clone();
+    let prefetch_id = source_id;
     rsx! {
         div {
             class: "shrink-0 w-44 text-left cursor-pointer transition-transform duration-200 ease-out hover:scale-[1.03] hover:-translate-y-0.5 group",
@@ -796,8 +796,8 @@ fn SongCard(track: Track) -> Element {
                 hover_armed.set(false);
             },
             onclick: {
-                let track = track.clone();
-                let video_id = video_id.clone();
+                let track = track;
+                let video_id = video_id;
                 move |_| {
                     if show_loading {
                         return;
@@ -1102,7 +1102,7 @@ pub fn DiscoverPlaylistDetail(
     rsx! {
         components::track_list_page::TrackListPage {
             on_remove_from_playlist: on_remove,
-            eyebrow: i18n::t("playlist").to_string(),
+            eyebrow: i18n::t("playlist"),
             title: header_title,
             tracks: all.clone(),
             loading: *loading.read(),

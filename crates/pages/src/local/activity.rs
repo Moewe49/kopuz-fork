@@ -190,7 +190,7 @@ pub fn LocalLogs(library: Signal<Library>, config: Signal<AppConfig>) -> Element
                                                         "{track.title}"
                                                         i {
                                                             class: "fa-solid fa-hard-drive text-[10px] text-slate-500",
-                                                            title: i18n::t("local").to_string(),
+                                                            title: i18n::t("local"),
                                                         }
                                                     }
                                                     div {
