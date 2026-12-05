@@ -7,30 +7,14 @@ Abnahme immer pro Crate (`cargo test -p <crate>`), nie die ganze Workspace-Suite
 Erledigte Pakete stehen nur als Einzeiler unten; Details im Commit (`git show <hash>`).
 
 ## Offene Pakete
-
-### P11 – pages: redundante Klone entfernen (Queue worker-pc)
-- Befehl: `cargo clippy --fix --lib -p pages --tests --allow-dirty --allow-staged -- -A clippy::all -W clippy::redundant_clone`
-- Danach: `cargo clippy -p pages --tests -- -A clippy::all -W clippy::redundant_clone` muss 0 Warnungen fuer pages zeigen
-  (Rest von Hand nach Vorschlag "remove this" beheben). Nur Dateien unter crates/pages aendern.
-- Abnahme: `cargo check -p pages` gruen UND `cargo test -p pages` gruen. Melden: `git diff --stat crates/pages | tail -1`.
-
-### P12 – components: redundante Klone entfernen (Queue worker-fw, 1/2)
-- Wie P11, aber `-p components` und nur Dateien unter crates/components.
-- Abnahme: `cargo check -p components` gruen UND `cargo test -p components` gruen. Melden: diff --stat-Summe.
-
-### P13 – components: einfache Clippy-Vereinfachungen (Queue worker-fw, 2/2, nach P12)
-- Befehl: `cargo clippy --fix --lib -p components --tests --allow-dirty --allow-staged -- -A clippy::all -W clippy::collapsible_if -W clippy::redundant_closure -W clippy::map_identity -W clippy::manual_clamp -W clippy::unnecessary_unwrap`
-- Nur automatisch angewendete Aenderungen behalten; nichts von Hand umbauen. Nur crates/components.
-- Abnahme: `cargo check -p components` gruen UND `cargo test -p components` gruen.
-
-### P14 – scanner: Ordner-Sortierung ohne Allokation pro Vergleich (Queue worker-pc, nach P11)
-- Datei: crates/reader/src/scanner.rs (~Z.170).
-- `out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));` -> `out.sort_by_cached_key(|a| a.name.to_lowercase());`
-- Abnahme: `cargo test -p reader` gruen.
+(keine)
 
 ## Erledigt
 | ID | Inhalt | Commit |
 |----|--------|--------|
+| P11 | pages: redundante Klone entfernt, 0 redundant_clone-Warnungen (27 Dateien) | 406d592e |
+| P12+P13 | components: redundante Klone + 5-Linten-Vereinfachungen (32 Dateien) | 2de53383 |
+| P14 | scanner: sort_by_cached_key statt sort_by mit Allokation | a099bab5 |
 | P1 | artist-Seiten: Cover-Lookup per HashMap statt O(n^2), sort_by_cached_key | d898e4d8 |
 | P2 | showcase: Sortierung ueber Indizes ohne Track-Klone, Keys einmal lowercased, 5 Tests | 081e793d |
 | P3 | musicbrainz: OnceLock-HTTP-Client | 15478044 |
