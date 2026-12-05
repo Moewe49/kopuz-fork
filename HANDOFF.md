@@ -51,9 +51,34 @@ Build: cmake der VS Build Tools auf PATH (siehe Lauf 4). Abnahme immer pro Crate
   Status: fertig (2026-12-05, abgenommen: check gruen, test deps 1/1 gruen; eigener Test managed_bin_dir_is_cached_and_created
   in deps.rs ergaenzt; 1 vorbestehende Warnung in soundcloud/native.rs unbetaetigt).
 
+### P4b – Korrektur P4: Verzeichnis wieder bei jedem Aufruf sicherstellen (worker-pc)
+- Datei: crates/server/src/deps.rs. Grund: nach P4 legt managed_bin_dir() ein zur Laufzeit geloeschtes bin-Verzeichnis
+  nicht mehr an -> yt-dlp/ffmpeg-Installation schlaegt bis zum Neustart fehl.
+- In `DIR.get_or_init(...)` NUR den Pfad aufloesen (ProjectDirs + join("bin")), `create_dir_all` dort entfernen.
+  Danach bei JEDEM Aufruf: `let dir = DIR.get_or_init(...).clone(); let _ = std::fs::create_dir_all(&dir); dir`.
+  Doc-Kommentar entsprechend anpassen. Vorhandenen Test behalten.
+- Abnahme: `cargo test -p server deps` gruen. Status: offen.
+
+### P5 – Activity: Plays einmal berechnen, Referenzen sortieren (worker-fw)
+- Datei: crates/pages/src/local/activity.rs (Memo `track_data`, ~Z.35-63). Keine anderen.
+- Statt `lib.tracks.clone()` + sort_by mit 2x `to_string_lossy().to_string()` je Vergleich:
+  `let mut ranked: Vec<(u64, &Track)> = lib.tracks.iter().map(|t| (plays_of(t), t)).collect();` wobei plays =
+  `conf.listen_counts.get(t.path.to_string_lossy().as_ref()).copied().unwrap_or(0)`;
+  `ranked.sort_by(|(pa, a), (pb, b)| pb.cmp(pa).then_with(|| a.title.cmp(&b.title)));`
+  Danach map auf `(track.clone(), plays, genre, cover_url)` mit dem vorab berechneten plays. Ergebnis-Typ unveraendert.
+- Abnahme: `cargo check -p pages` gruen UND `cargo test -p pages` gruen. Status: offen.
+
+### P6 – Home „Neuerscheinungen“: Alben nicht komplett klonen (worker-pc, nach P4b)
+- Datei: crates/pages/src/local/home.rs (Memo `new_release_albums`, ~Z.126-145). Keine anderen.
+- `let mut albums = lib.albums.clone();` -> `let mut albums: Vec<&_> = lib.albums.iter().collect();` (sort_by unveraendert),
+  in der Schleife `unique_albums.push(album.clone());`. Rueckgabetyp (Vec mit owned Alben) unveraendert.
+- Abnahme: `cargo check -p pages` gruen UND `cargo test -p pages` gruen. Status: offen.
+
 ## Messungen Orchestrator
 | Lauf | Aufgabe | Worker | Dauer | Ergebnis |
 |------|---------|--------|-------|----------|
+| Scout | S1/S2 Kandidaten (Agent plan) | qwen-pc / qwen-fw | 7 min / >11 min (abgebrochen) | 8 Funde / Teilliste; beide liefen in Auto-Compaction |
+| O1 | P1-P4, 2 Runden paarweise | orchestrator(pc) -> worker-pc + worker-fw | 15:45 min (R1 ~10, R2 ~5) | 4/4 gruen, 0 Korrekturen; Claude-Review: 1 Regression (P4) -> P4b |
 
 ## Naechste Schritte fuer Qwen
 (wird bei Abbruch gefuellt)
