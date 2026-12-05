@@ -7,7 +7,21 @@ Abnahme immer pro Crate (`cargo test -p <crate>`), nie die ganze Workspace-Suite
 Erledigte Pakete stehen nur als Einzeiler unten; Details im Commit (`git show <hash>`).
 
 ## Offene Pakete
-(keine)
+
+### P15 – No-op-Neubindungen entfernen (worker-pc, direkt)
+- Finden: grep-Tool mit Regex `^\s*let ([a-z_][a-z0-9_]*) = ;` in crates/ (NICHT crates/reader). Nur Zeilen OHNE `mut`.
+- Jede gefundene Zeile `let x = x;` ersatzlos loeschen (ist ein No-op). `let mut x = x;` NICHT anfassen.
+- Ausserdem in denselben Dateien `feld: feld,` (gleicher Name links/rechts in Struct-Literalen/Props) -> `feld,`.
+- Kein `cargo fix`/`--fix`/`fmt`. Danach betroffene Crates pruefen.
+- Abnahme: `cargo check -p pages -p components -p hooks -p kopuz` gruen UND `cargo test -p pages -p components -p hooks` gruen.
+  Dann nur die geaenderten Dateien committen: `perf: P15 remove no-op rebindings`.
+
+### P16 – reader: doppelte Cover-Suche zusammenfassen (worker-fw, direkt)
+- Datei: crates/reader/src/metadata.rs. Die zwei identischen Closures `track_path.parent().and_then(|parent| { stem ... ["jpg","jpeg","png","webp"] ... find_folder_cover(parent) })`
+  (~Z.202-214 in `read` und ~Z.574-586 in `read_with_symphonia`) in EINE private Fn
+  `fn sidecar_or_folder_cover(track_path: &Path) -> Option<PathBuf>` mit demselben Rumpf auslagern; beide Stellen rufen sie auf.
+- Test in metadata.rs `#[cfg(test)]` (tempfile ist dev-dependency): Ordner mit `song.flac` und `song.jpg` -> liefert Pfad zu `song.jpg`.
+- Abnahme: `cargo test -p reader` gruen. Dann nur metadata.rs committen: `refactor: P16 dedupe cover lookup in reader`.
 
 ## Erledigt
 | ID | Inhalt | Commit |
