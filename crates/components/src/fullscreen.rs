@@ -160,7 +160,7 @@ fn PlaybackControl(mut is_playing: Signal<bool>) -> Element {
             button {
                 class: format!("{} transition-all active:scale-95 relative flex-shrink-0", if *ctrl.shuffle.read() { "text-white" } else { "text-white/50 hover:text-white" }),
                 onclick: move |_| ctrl.toggle_shuffle(),
-                title: if *ctrl.shuffle.read() { i18n::t("shuffle_on").to_string() } else { i18n::t("shuffle_off").to_string() },
+                title: if *ctrl.shuffle.read() { i18n::t("shuffle_on") } else { i18n::t("shuffle_off") },
                 i { class: "fa-solid fa-shuffle text-lg" }
             }
             div {
@@ -197,9 +197,9 @@ fn PlaybackControl(mut is_playing: Signal<bool>) -> Element {
                 ),
                 onclick: move |_| ctrl.toggle_loop(),
                 title: match *ctrl.loop_mode.read() {
-                    LoopMode::None => i18n::t("repeat_off").to_string(),
-                    LoopMode::Queue => i18n::t("repeat_queue").to_string(),
-                    LoopMode::Track => i18n::t("repeat_track").to_string(),
+                    LoopMode::None => i18n::t("repeat_off"),
+                    LoopMode::Queue => i18n::t("repeat_queue"),
+                    LoopMode::Track => i18n::t("repeat_track"),
                 },
                 i { class: "fa-solid fa-repeat text-lg" }
                 match *ctrl.loop_mode.read() {
@@ -331,7 +331,7 @@ fn TrackMetadata(
                     } else {
                         "shrink-0 w-11 h-11 flex items-center justify-center text-white/50 active:scale-90 transition-transform"
                     },
-                    "aria-label": if is_favorite { i18n::t("remove_from_favorites").to_string() } else { i18n::t("add_to_favorites").to_string() },
+                    "aria-label": if is_favorite { i18n::t("remove_from_favorites") } else { i18n::t("add_to_favorites") },
                     onclick: move |evt| {
                         evt.stop_propagation();
                         toggle.call(());
@@ -519,11 +519,11 @@ pub fn Fullscreen(
             ctrl.shuffle_order
                 .read()
                 .iter()
-                .filter_map(|&qi| q.get(qi).cloned().map(|t| t))
+                .filter_map(|&qi| q.get(qi).cloned())
                 .collect::<Vec<_>>()
         } else {
             (0..q.len())
-                .filter_map(|qi| q.get(qi).cloned().map(|t| t))
+                .filter_map(|qi| q.get(qi).cloned())
                 .collect::<Vec<_>>()
         }
     };

@@ -206,7 +206,7 @@ pub fn JellyfinLogs(library: Signal<Library>, config: Signal<AppConfig>) -> Elem
                                                         "{track.title}"
                                                         i {
                                                             class: "fa-solid fa-database text-[10px] text-slate-500",
-                                                            title: i18n::t("server").to_string(),
+                                                            title: i18n::t("server"),
                                                         }
                                                     }
                                                     div {

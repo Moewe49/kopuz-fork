@@ -1233,14 +1233,12 @@ fn sanitize_queue_state(state: PersistedQueueState) -> Option<PersistedQueueStat
     })
 }
 
-fn build_queue_state_snapshot(
+fn queue_state_position(
     queue: &[reader::Track],
     current_queue_index: usize,
     current_song_progress: u64,
     is_playing: bool,
-    shuffle_order: &[usize],
-    shuffle_enabled: bool,
-) -> Option<PersistedQueueState> {
+) -> Option<(usize, u64)> {
     if queue.is_empty() {
         return None;
     }
@@ -1255,6 +1253,20 @@ fn build_queue_state_snapshot(
     } else {
         progress_secs
     };
+
+    Some((current_idx, progress_secs))
+}
+
+fn build_queue_state_snapshot(
+    queue: &[reader::Track],
+    current_queue_index: usize,
+    current_song_progress: u64,
+    is_playing: bool,
+    shuffle_order: &[usize],
+    shuffle_enabled: bool,
+) -> Option<PersistedQueueState> {
+    let (current_idx, progress_secs) =
+        queue_state_position(queue, current_queue_index, current_song_progress, is_playing)?;
 
     Some(PersistedQueueState {
         version: 1,
@@ -1990,8 +2002,9 @@ fn App() -> Element {
                             .collect();
                         plays.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
                         let mut ids = Vec::with_capacity(plays.len());
+                        let mut seen = std::collections::HashSet::new();
                         for (id, _) in plays {
-                            if !ids.contains(&id) {
+                            if seen.insert(id.clone()) {
                                 ids.push(id);
                             }
                         }
@@ -2658,23 +2671,34 @@ fn App() -> Element {
             return;
         }
 
-        let queue_snapshot = queue.read().clone();
-        let shuffle_order_snapshot = ctrl.shuffle_order.read().clone();
-        let shuffle_enabled_snapshot = *ctrl.shuffle.read();
-
-        let queue_state = build_queue_state_snapshot(
-            &queue_snapshot,
-            *current_queue_index.read(),
-            *current_song_progress.read(),
-            *is_playing.read(),
-            &shuffle_order_snapshot,
-            shuffle_enabled_snapshot,
-        );
-
-        if *pending_queue_state_snapshot.peek() != queue_state {
-            pending_queue_state_snapshot.set(queue_state);
-            pending_queue_state_revision.with_mut(|revision| *revision += 1);
+        let queue_ref = queue.read();
+        let shuffle_order_ref = ctrl.shuffle_order.read();
+        let shuffle_enabled = *ctrl.shuffle.read();
+        let index = *current_queue_index.read();
+        let progress = *current_song_progress.read();
+        let playing = *is_playing.read();
+        let unchanged = match (
+            pending_queue_state_snapshot.peek().as_ref(),
+            queue_state_position(&queue_ref, index, progress, playing),
+        ) {
+            (Some(p), Some((idx, secs))) => {
+                p.current_queue_index == idx
+                    && p.progress_secs == secs
+                    && p.shuffle_enabled == shuffle_enabled
+                    && p.shuffle_order[..] == shuffle_order_ref[..]
+                    && p.queue[..] == queue_ref[..]
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        if unchanged {
+            return;
         }
+        let queue_state = build_queue_state_snapshot(&queue_ref, index, progress, playing, &shuffle_order_ref, shuffle_enabled);
+        drop(queue_ref);
+        drop(shuffle_order_ref);
+        pending_queue_state_snapshot.set(queue_state);
+        pending_queue_state_revision.with_mut(|revision| *revision += 1);
     });
 
     use_future(move || {
@@ -3045,7 +3069,6 @@ fn App() -> Element {
 
         #[cfg(not(target_arch = "wasm32"))]
         spawn(async move {
-            let configured_dirs = configured_dirs;
             let scannable_dirs: Vec<PathBuf> = configured_dirs
                 .iter()
                 .filter(|d| d.exists())
@@ -4295,5 +4318,63 @@ mod rollback_tests {
         let exe = dir.join("kopuz.exe");
         let err = verify_or_roll_back(&exe).expect_err("must fail");
         assert!(err.contains("could not be restored"), "unexpected: {err}");
+    }
+}
+
+#[cfg(test)]
+mod queue_state_position_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn track(title: &str) -> reader::Track {
+        reader::Track {
+            path: PathBuf::from(format!("{title}.flac")),
+            album_id: "album-1".to_string(),
+            title: title.to_string(),
+            artist: "artist".to_string(),
+            album: "album".to_string(),
+            duration: 100,
+            khz: 44,
+            bitrate: 320,
+            bit_depth: 16,
+            format: "FLAC".to_string(),
+            track_number: Some(1),
+            disc_number: Some(1),
+            musicbrainz_release_id: None,
+            musicbrainz_recording_id: None,
+            musicbrainz_track_id: None,
+            playlist_item_id: None,
+            artists: Vec::new(),
+            replay_gain: config::ReplayGainInfo::default(),
+        }
+    }
+
+    #[test]
+    fn empty_queue_is_none() {
+        assert_eq!(queue_state_position(&[], 0, 37, true), None);
+    }
+
+    #[test]
+    fn playing_quantizes_progress_to_step() {
+        let queue = vec![track("a")];
+        assert_eq!(queue_state_position(&queue, 0, 37, true), Some((0, 35)));
+    }
+
+    #[test]
+    fn paused_keeps_exact_progress() {
+        let queue = vec![track("a")];
+        assert_eq!(queue_state_position(&queue, 0, 37, false), Some((0, 37)));
+    }
+
+    #[test]
+    fn index_clamps_to_queue_length() {
+        let queue = vec![track("a")];
+        assert_eq!(queue_state_position(&queue, 5, 0, false), Some((0, 0)));
+    }
+
+    #[test]
+    fn progress_clamps_to_track_duration() {
+        let queue = vec![track("a")];
+        assert_eq!(queue_state_position(&queue, 0, 150, true), Some((0, 100)));
     }
 }

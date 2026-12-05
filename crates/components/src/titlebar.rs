@@ -17,9 +17,9 @@ pub fn Titlebar() -> Element {
         if config.read().titlebar_mode != config::TitlebarMode::Custom {
             return rsx! {};
         }
-        let minimize_text = i18n::t("minimize").to_string();
-        let maximize_text = i18n::t("maximize").to_string();
-        let close_text = i18n::t("close").to_string();
+        let minimize_text = i18n::t("minimize");
+        let maximize_text = i18n::t("maximize");
+        let close_text = i18n::t("close");
 
         rsx! {
             div {

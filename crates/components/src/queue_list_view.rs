@@ -161,7 +161,7 @@ pub fn QueueRow(
                 onmousedown: move |evt| evt.stop_propagation(),
                 ondoubleclick: move |evt| evt.stop_propagation(),
                 TrackContextMenu {
-                    track: track.clone(),
+                    track: track,
                     spec: menu_spec,
                     is_open: is_menu_open,
                     on_open: move |_| on_menu_open.call(()),
@@ -875,18 +875,17 @@ pub fn QueueListView(
                                             if queue_reorder_from.read().is_some() {
                                                 is_queue_drag_over.set(true);
                                                 queue_drop_index.set(Some(row_drop_index));
-                                                if let Some(from) = *queue_reorder_from.read() {
-                                                    if rightbar_reorder_move_target(from, row_drop_index, queue_count)
+                                                if let Some(from) = *queue_reorder_from.read()
+                                                    && rightbar_reorder_move_target(from, row_drop_index, queue_count)
                                                         .is_some()
                                                     {
                                                         queue_reorder_did_move.set(true);
                                                     }
-                                                }
                                                 return;
                                             }
                                             let pending = *pending_queue_reorder.read();
-                                            if let Some((from_idx, start_x, start_y)) = pending {
-                                                if from_idx == queue_idx {
+                                            if let Some((from_idx, start_x, start_y)) = pending
+                                                && from_idx == queue_idx {
                                                     let coords = evt.client_coordinates();
                                                     let dx = coords.x - start_x;
                                                     let dy = coords.y - start_y;
@@ -910,7 +909,6 @@ pub fn QueueListView(
                                                         }
                                                     }
                                                 }
-                                            }
                                         },
                                         on_move_up: move |_| {
                                             if let Some(prev_idx) = queue_idx.checked_sub(1) {

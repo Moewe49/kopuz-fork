@@ -181,7 +181,7 @@ pub fn BottombarNormal(
                 }
                 button {
                     class: "{heart_class}",
-                    title: if is_favorite { i18n::t("remove_from_favorites").to_string() } else { i18n::t("add_to_favorites").to_string() },
+                    title: if is_favorite { i18n::t("remove_from_favorites") } else { i18n::t("add_to_favorites") },
                     onclick: move |_| toggle_favorite(ctrl.current_track_snapshot.read().clone(), favorites_store, config),
                     i { class: "{heart_icon}" }
                 }
@@ -193,7 +193,7 @@ pub fn BottombarNormal(
                     class: "flex items-center gap-6",
                     button {
                         class: format!("{} transition-all active:scale-95 relative", if *ctrl.shuffle.read() { "text-white" } else { "text-slate-400 hover:text-white" }),
-                        title: if *ctrl.shuffle.read() { i18n::t("shuffle_on").to_string() } else { i18n::t("shuffle_off").to_string() },
+                        title: if *ctrl.shuffle.read() { i18n::t("shuffle_on") } else { i18n::t("shuffle_off") },
                         onclick: move |_| ctrl.toggle_shuffle(),
                         i { class: "fa-solid fa-shuffle text-sm" }
                     }
@@ -220,9 +220,9 @@ pub fn BottombarNormal(
                             }
                         ),
                         title: match *ctrl.loop_mode.read() {
-                            LoopMode::None => i18n::t("repeat_off").to_string(),
-                            LoopMode::Queue => i18n::t("repeat_queue").to_string(),
-                            LoopMode::Track => i18n::t("repeat_track").to_string(),
+                            LoopMode::None => i18n::t("repeat_off"),
+                            LoopMode::Queue => i18n::t("repeat_queue"),
+                            LoopMode::Track => i18n::t("repeat_track"),
                         },
                         onclick: move |_| ctrl.toggle_loop(),
                         i { class: "fa-solid fa-repeat text-sm" }
@@ -351,7 +351,7 @@ pub fn BottombarNormal(
                 }
                 button {
                     class: "text-slate-400 hover:text-white",
-                    title: i18n::t("share_musicbrainz").to_string(),
+                    title: i18n::t("share_musicbrainz"),
                     onclick: move |_| {
                         if let Some(t) = ctrl.current_track_snapshot.read().clone() {
                             let path = t.path.to_string_lossy();

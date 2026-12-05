@@ -590,7 +590,7 @@ pub async fn fetch_subsonic_library(
             let songs = remote.get_album_songs(&album.id).await.map_err(|e| {
                 i18n::t_with(
                     "error_fetch_songs",
-                    &[("album_id", album.id.clone()), ("error", e.to_string())],
+                    &[("album_id", album.id.clone()), ("error", e)],
                 )
             })?;
 

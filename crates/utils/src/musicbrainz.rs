@@ -30,11 +30,7 @@ async fn search_recording_id(artist: &str, title: &str) -> Option<String> {
         utf8_percent_encode(&query, NON_ALPHANUMERIC)
     );
 
-    let client = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(15))
-        .build()
-        .ok()?;
+    let client = http_client();
     let res = client
         .get(&url)
         .header(
@@ -66,4 +62,19 @@ async fn search_recording_id(artist: &str, title: &str) -> Option<String> {
 
 fn escape_lucene(input: &str) -> String {
     input.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// Shared client with connect and total timeouts so a stalled MusicBrainz
+/// server cannot hang playback UI.
+fn http_client() -> reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(5))
+                .timeout(Duration::from_secs(15))
+                .build()
+                .unwrap_or_default()
+        })
+        .clone()
 }

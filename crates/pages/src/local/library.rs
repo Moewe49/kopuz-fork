@@ -109,8 +109,8 @@ pub fn LocalLibrary(
                         key: "{track_key}",
                         style: "height: {ITEM_HEIGHT}px;",
                         TrackRow {
-                            track: track.clone(),
-                            cover_url: cover_url.clone(),
+                            track: track,
+                            cover_url: cover_url,
                             is_menu_open,
                             is_album: false,
                             is_currently_playing,
@@ -312,7 +312,7 @@ pub fn LocalLibrary(
                 }
                 button {
                     class: "text-white/60 hover:text-white transition-colors p-2 rounded-full hover:bg-white/10",
-                    title: i18n::t("rescan_library").to_string(),
+                    title: i18n::t("rescan_library"),
                     onclick: move |_| on_rescan.call(()),
                     i { class: "fa-solid fa-rotate" }
                 }
@@ -328,11 +328,11 @@ pub fn LocalLibrary(
                         .collect::<std::collections::HashSet<_>>()
                         .len();
                     rsx! {
-                        StatCard { label: i18n::t("tracks").to_string(), value: "{lib.tracks.len()}", icon: "fa-music" }
-                        StatCard { label: i18n::t("albums").to_string(), value: "{album_count}", icon: "fa-compact-disc" }
-                        StatCard { label: i18n::t("artists").to_string(), value: "{(items.artist_count)()}", icon: "fa-user" }
+                        StatCard { label: i18n::t("tracks"), value: "{lib.tracks.len()}", icon: "fa-music" }
+                        StatCard { label: i18n::t("albums"), value: "{album_count}", icon: "fa-compact-disc" }
+                        StatCard { label: i18n::t("artists"), value: "{(items.artist_count)()}", icon: "fa-user" }
                         StatCard {
-                            label: i18n::t("playlists").to_string(),
+                            label: i18n::t("playlists"),
                             value: "{playlist_store.read().playlists.len()}",
                             icon: "fa-list",
                         }

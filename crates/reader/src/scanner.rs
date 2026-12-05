@@ -167,7 +167,7 @@ pub fn playlists_from_download_dir(downloads_dir: &Path) -> Vec<crate::models::P
             cover_path: None,
         });
     }
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out.sort_by_cached_key(|a| a.name.to_lowercase());
     out
 }
 

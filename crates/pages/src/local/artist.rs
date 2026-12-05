@@ -58,12 +58,15 @@ pub fn LocalArtist(
                 .entry(normalize_artist_key(&album.artist))
                 .or_insert_with(|| (album.artist.clone(), album.cover_path.clone()));
         }
+        let album_covers: HashMap<&str, Option<PathBuf>> = lib
+            .albums
+            .iter()
+            .map(|a| (a.id.as_str(), a.cover_path.clone()))
+            .collect();
         for track in &lib.tracks {
-            let cover = lib
-                .albums
-                .iter()
-                .find(|a| a.id == track.album_id)
-                .and_then(|a| a.cover_path.clone());
+            let cover = album_covers
+                .get(track.album_id.as_str())
+                .and_then(|c| c.clone());
             for artist in &track.artists {
                 artist_map
                     .entry(normalize_artist_key(artist))
@@ -90,7 +93,7 @@ pub fn LocalArtist(
             artist_map.insert(normalized, (display_name, Some(image_path.clone())));
         }
         let mut artists: Vec<_> = artist_map.into_values().collect();
-        artists.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+        artists.sort_by_cached_key(|a| a.0.to_lowercase());
         artists
     });
 
@@ -221,7 +224,7 @@ pub fn LocalArtist(
         div {
             if let Some((del_id, del_title)) = pending_delete() {
                 ConfirmDialog {
-                    title: i18n::t("delete_album").to_string(),
+                    title: i18n::t("delete_album"),
                     message: i18n::t_with("delete_album_confirm", &[("name", del_title)]),
                     on_cancel: move |_| pending_delete.set(None),
                     on_confirm: move |_| {
@@ -412,9 +415,9 @@ pub fn LocalArtist(
                             p { class: "text-slate-500", "{i18n::t(\"no_albums_found\")}" }
                         } else {
                             {
-                                let add_all_to_queue_text = i18n::t("add_all_to_queue").to_string();
-                                let add_all_to_playlist_text = i18n::t("add_all_to_playlist").to_string();
-                                let delete_album_text = i18n::t("delete_album").to_string();
+                                let add_all_to_queue_text = i18n::t("add_all_to_queue");
+                                let add_all_to_playlist_text = i18n::t("add_all_to_playlist");
+                                let delete_album_text = i18n::t("delete_album");
 
                                 let album_menu_actions = vec![
                                     MenuAction::new(add_all_to_queue_text.as_str(), "fa-solid fa-list-ul"),
@@ -436,7 +439,7 @@ pub fn LocalArtist(
                                                         class: "group relative p-4 bg-white/5 rounded-xl hover:bg-white/10 transition-colors",
                                                         onclick: move |_| on_navigate.call(album.id.clone()),
                                                         oncontextmenu: {
-                                                            let id = id_for_menu.clone();
+                                                            let id = id_for_menu;
                                                             move |evt| {
                                                                 evt.prevent_default();
                                                                 open_album_menu.set(Some(id.clone()));
@@ -478,8 +481,8 @@ pub fn LocalArtist(
                                                                 button_class: "opacity-0 group-hover:opacity-100 focus:opacity-100 bg-black/40".to_string(),
                                                                 anchor: "right".to_string(),
                                                                 on_action: {
-                                                                    let id = id_for_action.clone();
-                                                                    let title = title_for_action.clone();
+                                                                    let id = id_for_action;
+                                                                    let title = title_for_action;
                                                                     move |idx: usize| {
                                                                         open_album_menu.set(None);
                                                                         match idx {
@@ -528,7 +531,7 @@ pub fn LocalArtist(
                             }
                         } else {
                             components::showcase::Showcase {
-                                name: name.clone(),
+                                name: name,
                                 description: String::new(),
                                 cover_url: artist_cover(),
                                 tracks: artist_tracks(),
@@ -595,7 +598,7 @@ pub fn LocalArtist(
                                    },
                                 on_play: move |idx: usize| {
                                     let tracks = artist_tracks();
-                                    queue.set(tracks.clone());
+                                    queue.set(tracks);
                                     current_queue_index.set(idx);
                                     ctrl.play_track(idx);
                                 },

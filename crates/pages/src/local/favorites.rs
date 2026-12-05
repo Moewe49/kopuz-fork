@@ -1,9 +1,8 @@
-use components::constants::{COLUMNS_MODERN, COLUMNS_NORMAL};
 use components::header::Header;
 use components::metadata_modal::MetadataModal;
 use components::playlist_modal::PlaylistModal;
 use components::selection_bar::SelectionBar;
-use components::showcase::{self, SortField};
+use components::showcase::{self};
 use components::track_row::TrackRow;
 use config::{AppConfig, UiStyle};
 use dioxus::prelude::*;
@@ -87,7 +86,7 @@ pub fn LocalFavorites(
 
     let currently_playing_path = {
         let idx = *ctrl.current_queue_index.read();
-        ctrl.get_track_at(idx).map(|track| track.path.clone())
+        ctrl.get_track_at(idx).map(|track| track.path)
     };
 
     let is_empty = displayed_tracks.is_empty();
@@ -118,8 +117,8 @@ pub fn LocalFavorites(
                         key: "{track_key}",
                         style: "content-visibility: auto; contain-intrinsic-size: 0 60px;",
                         TrackRow {
-                            track: track.clone(),
-                            cover_url: cover_url.clone(),
+                            track: track,
+                            cover_url: cover_url,
                             row_num: Some(idx + 1),
                         is_menu_open,
                             is_album: false,

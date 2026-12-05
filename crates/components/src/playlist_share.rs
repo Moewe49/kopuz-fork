@@ -368,7 +368,7 @@ pub fn PlaylistShareModal(
                             }
                         }
 
-                        if let Some(code) = code.clone() {
+                        if let Some(code) = code {
                             {
                                 let len = code.len();
                                 let fits = len <= CHAT_MESSAGE_LIMIT;
@@ -555,7 +555,7 @@ async fn import_playlist(
     if is_server && is_ytmusic {
         let (token, _) = {
             let conf = config.peek().clone();
-            let server = conf.server.clone().ok_or("no server configured")?;
+            let server = conf.server.ok_or("no server configured")?;
             let token = server.access_token.clone().ok_or("not signed in")?;
             (token, server)
         };
@@ -678,7 +678,7 @@ mod tests {
 
         let sc = SharedTrack {
             path: Some("soundcloud:9f2a".into()),
-            ..bare.clone()
+            ..bare
         };
         assert_eq!(yt_id(&sc), None, "SoundCloud must not be taken for YouTube");
     }

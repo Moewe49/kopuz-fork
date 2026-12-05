@@ -1,31 +1,63 @@
-# HANDOFF – fix/home-rows-offline-line
+# HANDOFF – perf/qwen-orchestrator-run (Lauf 5)
 
-Status as of 2026-12-02 (Lauf 4). Budget at start: GRUEN.
-Build: put cmake from the VS Build Tools on PATH for the session:
-`C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin`
+Ziel: lokales Qwen-Setup (OpenCode-Orchestrator, worker-pc/fw) an diesem Fork testen und verbessern; nebenbei
+Fork schneller/kuerzer machen. Claude nur Uebersicht + Zusammenfuehrung.
+Build: cmake ist ueber ~/.cargo/config.toml `[env] CMAKE` gesetzt – nichts auf PATH legen, nicht danach suchen.
+Abnahme immer pro Crate (`cargo test -p <crate>`), nie die ganze Workspace-Suite.
+Erledigte Pakete stehen nur als Einzeiler unten; Details im Commit (`git show <hash>`).
+Stand 2026-12-06: 18 perf/fix/refactor-Commits, 69 Dateien, `cargo check --workspace --all-targets` gruen,
+467 Tests gruen (pages, components, utils, server, reader, hooks, kopuz, player, config). Branch ist nicht gepusht.
 
-## Goals (user report)
-1. Home "New Releases" shows only the user's own (years-old) likes; should show genuinely new releases the user likes / might like.
-2. Home "Recently Added" shows random albums, not recently added ones.
-3. False "No internet — switched to offline mode" banner; "Keep server mode" brings everything back → connectivity check misfires.
-4. Stray line: Android – vertical line on the left edge; Windows – line at the bottom edge, disappears after resizing the window.
+## Offene Pakete
 
-## Packages
-| ID | Goal | Files | Acceptance | Status | Worker |
-|----|------|-------|------------|--------|--------|
-| H1 | New Releases + Recently Added rows (goals 1+2) | crates/pages/src/server/home.rs (+ helper module), server/ytmusic as needed | `cargo check --workspace --all-targets`, `cargo test -p pages -p server` green | done (merged wf/h1-home-rows-fix); open: YT 'recently added' = first-seen album, not latest like | Sonnet impl+fix, Sonnet/Haiku review |
-| H2 | Connectivity check without false offline (goal 3) | crates/kopuz/src/main.rs (monitor ~L2711) | `cargo check`, `cargo test -p kopuz connectivity` (9) | done (merged wf/h2-offline-fix) | Sonnet impl+fix, Sonnet/Haiku review |
-| H3 | Stray line (goal 4) | layout CSS / main.rs root markup | `cargo check`; Android: collapsed drawer kept 1px border-r -> visibility:hidden; Windows: html overflow-y auto + #main height (hypothesis) | done, needs device check | Sonnet impl+fix, Sonnet/Haiku review |
-| H4 | Merge + acceptance | – | `cargo check --workspace --all-targets` green; tests pages/reader/server/components/kopuz/config/hooks all green | done: PR #5 merged (by user before checks finished -> locale-parity fix cherry-picked to master e1111391); tag v0.7.127; GitHub Actions outage swallowed the pushes, release run dispatched manually + delayed tag run; release v0.7.127 Latest with all 5 assets: https://github.com/Moewe49/kopuz-fork/releases/tag/v0.7.127 | me |
+(keine)
 
-## Notes
-- `gh release list` (GraphQL) showed 3 phantom drafts "v0.7.127" with the same createdAt as the real release; REST API lists no drafts -> likely outage cache artefact. Recheck; delete only if they appear in REST with own ids.
+## Erledigt
+| ID | Inhalt | Commit |
+|----|--------|--------|
+| P20 | hooks: Suche contains_ci ohne Allokation fuer ASCII (13 Stellen, 5 Testfaelle) | 2bcbc275 |
+| P18+P19 | kopuz: Queue-Snapshot nur bei echter Aenderung + Anker-IDs per HashSet (5 Tests) | f91a8e26 |
+| P11 | pages: redundante Klone entfernt, 0 redundant_clone-Warnungen (27 Dateien) | 406d592e |
+| P12+P13 | components: redundante Klone + 5-Linten-Vereinfachungen (32 Dateien) | 2de53383 |
+| P15 | 13 No-op-Neubindungen `let x = x;` geloescht | 5ee2632b |
+| P17a/b | Config-Borrow nicht mehr ueber await gehalten (16 Stellen, pages+components) | 4ea61547, b1b3e75e |
+| P16 | reader: doppelte Sidecar-/Ordner-Cover-Suche in eine Fn, 1 Test | 02879882 |
+| P14 | scanner: sort_by_cached_key statt sort_by mit Allokation | a099bab5 |
+| P1 | artist-Seiten: Cover-Lookup per HashMap statt O(n^2), sort_by_cached_key | d898e4d8 |
+| P2 | showcase: Sortierung ueber Indizes ohne Track-Klone, Keys einmal lowercased, 5 Tests | 081e793d |
+| P3 | musicbrainz: OnceLock-HTTP-Client | 15478044 |
+| P4+P4b | deps: Bin-Pfad gecacht, Verzeichnis weiter bei jedem Aufruf sichergestellt, 1 Test | 2f929443, 6a314396 |
+| P5 | activity: Plays einmal je Track, Sortierung ueber Referenzen | 3d201948 |
+| P6 | home Neuerscheinungen: kein Klon aller Alben | 7a4f15b4 |
+| P7-P9 | server: artist_counts per HashMap + Duplikat seed_artists entfernt, related_artists ohne Linearsuche, pick_anchors ohne String-Klon | 02dc2851 |
+| P10 | Suche: Bibliothek bei leerer Anfrage nicht klonen | d58b6946 |
 
-## Device checks still needed
-- YT: New Releases row fills after background fetch (cache `new_releases.json`, 12h TTL, 90min backoff on empty); Explore subtitle parsing unverified.
-- Jellyfin/Subsonic: Recently Added via DateCreated / getAlbumList2 newest.
-- Offline banner no longer appears falsely; after real airplane mode it switches and comes back.
-- Android left line gone; Windows bottom line at 125/150% DPI.
+## Messungen Orchestrator
+| Lauf | Aufgabe | Modus | Dauer | Auslastung PC/FW/keiner | Ergebnis |
+|------|---------|-------|-------|-------------------------|----------|
+| S1/S2 | Kandidatensuche (Agent plan) | – | 7 min / >11 min abgebr. | – | Compaction bei beiden; 1 Fehlfund |
+| Scout2 | Kandidatensuche (Agent scout) | – | 6,5 min / >16 min abgebr. | – | PC 6 Funde, 0 Fehlfunde; FW zu langsam fuer offene Suche |
+| O1 | P1-P4 | Runden (paarweise) | 15:45 min | 52 / 68 / 16 % | 4/4 gruen; Review: 1 Regression -> P4b |
+| O2 | P4b,P5,P6 (/fortsetzen) | Runden | 16:40 min | 81 / 12 / 12 % | 3/3 gruen; 1 leere Worker-Antwort -> Retry |
+| O3 | P7-P10 (/fortsetzen) | Warteschlangen | 10:30 min | 90 / 46 / 7 % | 4/4 gruen, 0 Korrekturen |
+| O4 | P11-P14 clippy --fix (/fortsetzen) | Warteschlangen | ~36 min | – | 4/4 gruen nach Selbstheilung: P11-Worker setzte fremde components-Dateien zurueck -> P12/P13 neu |
+| D1 | P16 direkt worker-fw | ohne Orchestrator | ~7 min | – | gruen |
+| D2 | P15 direkt worker-pc, Auftrag "finde selbst" | ohne Orchestrator | >25 min abgebr. | – | 0 Aenderungen (CRLF/BOM-Analyse, Compaction) |
+| D3 | P15 direkt worker-pc, exakte Zeilenliste | ohne Orchestrator | 3:30 min | – | gruen |
+| D4 | P17a/P17b direkt, crate-getrennt (pages / components) | ohne Orchestrator | ~11 min | – | 2/2 gruen |
+| Scout3/4 | Agent scout (PC) reader+config+radio+embed / player+hooks+kopuz | – | 7 / 9 min | – | 6 + 5 verifizierte Funde |
+| O5 | P18-P20 (/fortsetzen), inkl. neuer Logik P18 | Warteschlangen | 10:17 min | 73 / 56 / 4 % | 3/3 gruen, 0 Korrekturen |
+| Review | Claude-Workflow, 3 Blickwinkel + Verifikation, ganzer Diff | – | 1,5 min | – | 0 bestaetigte Defekte, 4 widerlegte Randfaelle |
 
-## Next steps for Qwen
-(only filled in on abort)
+## Naechste Schritte fuer Qwen
+Kandidaten aus Scout3/4 – vor dem Start von Claude (oder einem PC-Scout) mit exakten `datei:zeile` + Abnahme in
+"Offene Pakete" ausformulieren lassen (nie "finde selbst" an einen Worker geben):
+1. crates/hooks/src/use_search_data.rs ~Z.427: ganze Library wird vor jeder (nicht-leeren) Suche geklont -> Arc/Memo.
+2. crates/reader/src/metadata.rs ~Z.194 und ~Z.570: `library.albums.iter().find(|a| a.id == album_id)` pro Track beim Scan
+   -> Album-Index (HashMap id -> usize) in Library oder im Scanner.
+3. crates/hooks/src/use_library_items.rs ~Z.54-79: Sortier-Keys (lowercase) bei jeder Library-Aenderung neu berechnet.
+4. crates/embed/src/job.rs ~Z.139: `VectorStore::load` (MB-gross, sync) direkt im async `analyse` -> spawn_blocking.
+5. crates/components/src/track_list_view.rs ~Z.64-71: 8 Klone von `props.tracks` pro Render -> ein Arc.
+6. crates/components/src/normal|modern/showcase.rs: `Path::exists()` je Track im Render (all_downloaded).
+7. Rest-Clippy (nicht automatisch): collapsible_if in pages, `holding ... across await` ist erledigt.
+Nicht machen (geprueft): radio/registry.rs tokio::fs (kein fs-Feature, WASM), reader/scanner.rs existing_paths (ist HashSet).

@@ -143,7 +143,7 @@ pub fn TrackRow(
     let drag_track_mouse = track.clone();
     let drag_track_normal_mouse = track.clone();
     let drag_selected_tracks_mouse = selected_queue_tracks.clone();
-    let drag_selected_tracks_normal_mouse = selected_queue_tracks.clone();
+    let drag_selected_tracks_normal_mouse = selected_queue_tracks;
     let drag_cover_url = cover_url.as_ref().map(|url| url.as_ref().to_string());
     let drag_cover_url_normal = drag_cover_url.clone();
     let mut pending_queue_drag = use_signal(|| None::<(f64, f64)>);
@@ -486,7 +486,7 @@ pub fn TrackRow(
                         class: "text-sm truncate cursor-pointer hover:underline",
                         style: "color: var(--color-white); opacity: 0.45;",
                         onclick: {
-                            let artist = track.artist.clone();
+                            let artist = track.artist;
                             move |evt: MouseEvent| {
                                 evt.stop_propagation();
                                 if !is_selection_mode {
@@ -787,7 +787,7 @@ pub fn TrackRow(
                     class: "text-sm text-slate-500 truncate cursor-pointer hover:underline hover:text-slate-400 transition-colors",
                     style: "color: var(--color-white); opacity: 0.45;",
                     onclick: {
-                        let artist = track.artist.clone();
+                        let artist = track.artist;
                         move |evt: MouseEvent| {
                             evt.stop_propagation();
                             if !is_selection_mode {

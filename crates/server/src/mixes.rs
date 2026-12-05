@@ -21,7 +21,7 @@
 //! needs no audio model, no genre tags and no extra requests — the radios had
 //! to be fetched anyway, since they are the mixes.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use reader::models::Track;
 use serde::{Deserialize, Serialize};
@@ -262,21 +262,17 @@ const NAME_FROM_TOP: usize = 10;
 /// Artists among the first `window` tracks, most frequent first.
 ///
 /// Ties break by name, so regenerating an unchanged mix keeps its title.
-fn artist_counts(tracks: &[Track], window: usize) -> Vec<(String, usize)> {
-    let mut counts: Vec<(String, usize)> = Vec::new();
+pub(crate) fn artist_counts(tracks: &[Track], window: usize) -> Vec<(String, usize)> {
+    let mut counts: HashMap<String, (String, usize)> = HashMap::new();
     for t in tracks.iter().take(window) {
         let name = scrobble::similar::clean_artist(&t.artist);
         if name.is_empty() {
             continue;
         }
-        match counts
-            .iter_mut()
-            .find(|(n, _)| n.eq_ignore_ascii_case(&name))
-        {
-            Some((_, c)) => *c += 1,
-            None => counts.push((name, 1)),
-        }
+        let key = name.to_ascii_lowercase();
+        counts.entry(key).or_insert_with(|| (name.clone(), 0)).1 += 1;
     }
+    let mut counts: Vec<(String, usize)> = counts.into_values().collect();
     counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     counts
 }
@@ -441,9 +437,12 @@ pub fn pick_anchors(plays: &[(String, u64)], likes: &[String], day_seed: u64) ->
     for (id, _) in by_plays.iter().take(TOP_PLAYED_ANCHORS) {
         push(id, &mut out);
     }
-    let mut drawn: Vec<&String> = likes.iter().collect();
-    drawn.sort_by_key(|id| (mix64(hash_str(id) ^ day_seed), (*id).clone()));
-    for id in drawn.into_iter().take(LIKED_ANCHORS) {
+    let mut drawn: Vec<(u64, &String)> = likes
+        .iter()
+        .map(|id| (mix64(hash_str(id) ^ day_seed), id))
+        .collect();
+    drawn.sort();
+    for (_, id) in drawn.into_iter().take(LIKED_ANCHORS) {
         push(id, &mut out);
     }
     for (id, _) in by_plays.iter().skip(TOP_PLAYED_ANCHORS) {

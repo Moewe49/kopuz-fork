@@ -46,7 +46,7 @@ pub fn ShowcaseNormal(props: ShowcaseProps) -> Element {
 
     let currently_playing_path = {
         let idx = *ctrl.current_queue_index.read();
-        ctrl.get_track_at(idx).map(|track| track.path.clone())
+        ctrl.get_track_at(idx).map(|track| track.path)
     };
     let current_song_title = ctrl.current_song_title.read().clone();
     let current_song_artist = ctrl.current_song_artist.read().clone();
@@ -58,7 +58,7 @@ pub fn ShowcaseNormal(props: ShowcaseProps) -> Element {
         .filter(|track| props.selected_tracks.contains(&track.path))
         .cloned()
         .collect();
-    let selected_queue_tracks_arc = std::sync::Arc::new(selected_queue_tracks.clone());
+    let selected_queue_tracks_arc = std::sync::Arc::new(selected_queue_tracks);
 
     let all_downloaded = !props.tracks.is_empty()
         && props.tracks.iter().all(|t| {
@@ -147,9 +147,9 @@ pub fn ShowcaseNormal(props: ShowcaseProps) -> Element {
                         button {
                             class: format!("w-14 h-14 rounded-full flex items-center justify-center {}", if *ctrl.shuffle.read() { "text-white" } else { "text-slate-400 hover:text-white" }),
                             title: if *ctrl.shuffle.read() {
-                                i18n::t("shuffle_on").to_string()
+                                i18n::t("shuffle_on")
                             } else {
-                                i18n::t("shuffle_off").to_string()
+                                i18n::t("shuffle_off")
                             },
                             onclick: move |_| ctrl.toggle_shuffle(),
                             i { class: "fa-solid fa-shuffle text-xl ml-1" }
@@ -190,7 +190,7 @@ pub fn ShowcaseNormal(props: ShowcaseProps) -> Element {
                          if let Some(h) = props.on_delete_playlist {
                              button {
                                  class: "w-12 h-12 rounded-full border border-white/20 hover:border-red-500/50 text-white/70 hover:text-red-300 flex items-center justify-center transition-colors",
-                                 title: i18n::t("delete_playlist").to_string(),
+                                 title: i18n::t("delete_playlist"),
                                  onclick: move |_| h.call(()),
                                  i { class: "fa-solid fa-trash" }
                              }

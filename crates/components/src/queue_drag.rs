@@ -157,11 +157,10 @@ pub fn handle_select_click(
     is_selection_mode: bool,
     on_select: Option<EventHandler<bool>>,
 ) {
-    if is_selection_mode {
-        if let Some(handler) = on_select {
+    if is_selection_mode
+        && let Some(handler) = on_select {
             handler.call(!is_selected);
         }
-    }
 }
 
 // stop dragging from cover url
@@ -194,10 +193,10 @@ pub fn install_native_artwork_drag_prevention() {
 }
 
 pub fn install_rightbar_drag_handlers() {
-    let track_count_singular = serde_json::to_string(&i18n::t("track_count_singular").to_string())
+    let track_count_singular = serde_json::to_string(&i18n::t("track_count_singular"))
         .unwrap_or_else(|_| "\"1 track\"".to_string());
     let track_count_plural = serde_json::to_string(
-        &i18n::t_with("track_count", &[("count", "__COUNT__".to_string())]).to_string(),
+        &i18n::t_with("track_count", &[("count", "__COUNT__".to_string())]),
     )
     .unwrap_or_else(|_| "\"__COUNT__ tracks\"".to_string());
     install_native_artwork_drag_prevention();

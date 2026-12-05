@@ -108,9 +108,9 @@ pub fn LocalAlbum(
     // (album id, title) awaiting delete confirmation.
     let mut pending_delete = use_signal(|| None::<(String, String)>);
 
-    let add_all_to_queue_text = i18n::t("add_all_to_queue").to_string();
-    let add_all_to_playlist_text = i18n::t("add_all_to_playlist").to_string();
-    let delete_album_text = i18n::t("delete_album").to_string();
+    let add_all_to_queue_text = i18n::t("add_all_to_queue");
+    let add_all_to_playlist_text = i18n::t("add_all_to_playlist");
+    let delete_album_text = i18n::t("delete_album");
 
     let album_menu_actions = vec![
         MenuAction::new(add_all_to_queue_text.as_str(), "fa-solid fa-list-ul"),
@@ -122,7 +122,7 @@ pub fn LocalAlbum(
         div {
             if let Some((del_id, del_title)) = pending_delete() {
                 ConfirmDialog {
-                    title: i18n::t("delete_album").to_string(),
+                    title: i18n::t("delete_album"),
                     message: i18n::t_with("delete_album_confirm", &[("name", del_title)]),
                     on_cancel: move |_| pending_delete.set(None),
                     on_confirm: move |_| {
@@ -149,7 +149,7 @@ pub fn LocalAlbum(
                                     class: if is_open { "group relative z-50 p-4 bg-white/5 rounded-xl hover:bg-white/10 transition-colors" } else { "group relative p-4 bg-white/5 rounded-xl hover:bg-white/10 transition-colors" },
                                     style: if is_open { "content-visibility: visible; contain: none; contain-intrinsic-size: 0 230px;" } else { "content-visibility: auto; contain-intrinsic-size: 0 230px;" },
                                     oncontextmenu: {
-                                        let id = id_for_menu.clone();
+                                        let id = id_for_menu;
                                         move |evt| {
                                             evt.prevent_default();
                                             open_album_menu.set(Some(id.clone()));
@@ -159,7 +159,7 @@ pub fn LocalAlbum(
                                     div {
                                         class: "cursor-pointer",
                                         onclick: {
-                                            let id = id_for_nav.clone();
+                                            let id = id_for_nav;
                                             move |_| album_id.set(id.clone())
                                         },
                                         div {
@@ -198,8 +198,8 @@ pub fn LocalAlbum(
                                             button_class: "opacity-0 group-hover:opacity-100 focus:opacity-100 bg-black/40".to_string(),
                                             anchor: "right".to_string(),
                                             on_action: {
-                                                let id = id_for_action.clone();
-                                                let title = title_for_action.clone();
+                                                let id = id_for_action;
+                                                let title = title_for_action;
                                                 move |idx: usize| {
                                                     open_album_menu.set(None);
                                                     match idx {

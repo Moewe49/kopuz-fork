@@ -20,12 +20,22 @@ use std::time::Duration;
 /// every launch.
 const MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
+/// Cached path of [`managed_bin_dir`] — resolved on first use; the directory
+/// itself is ensured to exist on every call.
+static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
 /// `<data>/bin` — where Kopuz keeps the tools it manages itself.
+/// The path (ProjectDirs + `join("bin")`) is resolved once and cached in
+/// [`DIR`]; the directory itself is ensured to exist on every call.
 pub fn managed_bin_dir() -> PathBuf {
-    let base = directories::ProjectDirs::from("com", "temidaradev", "kopuz")
-        .map(|d| d.data_dir().to_path_buf())
-        .unwrap_or_else(|| PathBuf::from("."));
-    let dir = base.join("bin");
+    let dir = DIR
+        .get_or_init(|| {
+            let base = directories::ProjectDirs::from("com", "temidaradev", "kopuz")
+                .map(|d| d.data_dir().to_path_buf())
+                .unwrap_or_else(|| PathBuf::from("."));
+            base.join("bin")
+        })
+        .clone();
     let _ = std::fs::create_dir_all(&dir);
     dir
 }
@@ -272,5 +282,23 @@ fn is_wanted_ffmpeg_file(path: &std::path::Path, base: &str) -> bool {
                 || base.to_ascii_lowercase().ends_with(".dll"))
     } else {
         base == "ffmpeg" || base == "ffprobe"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn managed_bin_dir_is_cached_and_created() {
+        let first = managed_bin_dir();
+        let second = managed_bin_dir();
+        assert_eq!(first, second, "cached path must be identical");
+        assert!(first.is_dir(), "bin dir must exist after first call");
+        assert_eq!(
+            managed_ytdlp_path().parent(),
+            Some(first.as_path()),
+            "yt-dlp path must live in the cached bin dir"
+        );
     }
 }

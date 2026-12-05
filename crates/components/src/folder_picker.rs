@@ -14,7 +14,7 @@ pub fn FolderPickerModal(
     let folders = store.folders.clone();
     drop(store);
 
-    let pid = playlist_id.clone();
+    let pid = playlist_id;
     let pid_keydown = pid.clone();
     let pid_btn = pid.clone();
 
@@ -92,7 +92,7 @@ pub fn FolderPickerModal(
                         button {
                             class: "px-3 py-2 bg-indigo-500 hover:bg-indigo-400 text-white rounded-lg text-sm transition-colors",
                             onclick: {
-                                let pid4 = pid_btn.clone();
+                                let pid4 = pid_btn;
                                 move |_| {
                                     let name = new_folder_name.read().trim().to_string();
                                     if !name.is_empty() {

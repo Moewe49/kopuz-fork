@@ -135,7 +135,7 @@ pub fn toggle_favorite(
                 });
             }
         } else {
-            favorites_store.write().toggle_local(track.path.clone());
+            favorites_store.write().toggle_local(track.path);
         }
     }
 }

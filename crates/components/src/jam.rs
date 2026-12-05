@@ -132,7 +132,7 @@ pub fn JamButton() -> Element {
         use_memo(move || jam.and_then(|j| j.access.read().as_ref().map(relay::jam::encode_join)));
 
     // Open a live jam from what is playing, and copy the invite to hand over.
-    let mut start_live = move |_| {
+    let start_live = move |_| {
         let (Some(jam), Some(ctrl), Some(config)) = (jam, ctrl, config) else {
             return;
         };

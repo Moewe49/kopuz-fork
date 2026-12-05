@@ -32,34 +32,30 @@ pub fn LocalLogs(library: Signal<Library>, config: Signal<AppConfig>) -> Element
             })
             .collect();
 
-        let mut all_tracks = lib.tracks.clone();
+        let mut ranked: Vec<(u64, &Track)> = lib
+            .tracks
+            .iter()
+            .map(|t| {
+                (
+                    conf.listen_counts
+                        .get(t.path.to_string_lossy().as_ref())
+                        .copied()
+                        .unwrap_or(0),
+                    t,
+                )
+            })
+            .collect();
 
-        all_tracks.sort_by(|a, b| {
-            let a_plays = conf
-                .listen_counts
-                .get(&a.path.to_string_lossy().to_string())
-                .copied()
-                .unwrap_or(0);
-            let b_plays = conf
-                .listen_counts
-                .get(&b.path.to_string_lossy().to_string())
-                .copied()
-                .unwrap_or(0);
-
-            match b_plays.cmp(&a_plays) {
-                std::cmp::Ordering::Equal => a.title.cmp(&b.title),
-                other => other,
-            }
+        ranked.sort_by(|(pa, a), (pb, b)| {
+            pb.cmp(pa).then_with(|| a.title.cmp(&b.title))
         });
 
-        all_tracks
+        ranked
             .into_iter()
-            .map(|track| {
-                let track_id = track.path.to_string_lossy().to_string();
-                let plays = conf.listen_counts.get(&track_id).copied().unwrap_or(0);
+            .map(|(plays, track)| {
                 let (genre, cover_url) =
                     album_map.get(&track.album_id).cloned().unwrap_or_default();
-                (track, plays, genre, cover_url)
+                (track.clone(), plays, genre, cover_url)
             })
             .collect::<Vec<(Track, u64, String, Option<CoverUrl>)>>()
     });
@@ -194,7 +190,7 @@ pub fn LocalLogs(library: Signal<Library>, config: Signal<AppConfig>) -> Element
                                                         "{track.title}"
                                                         i {
                                                             class: "fa-solid fa-hard-drive text-[10px] text-slate-500",
-                                                            title: i18n::t("local").to_string(),
+                                                            title: i18n::t("local"),
                                                         }
                                                     }
                                                     div {

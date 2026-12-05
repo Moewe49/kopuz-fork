@@ -83,24 +83,10 @@ pub fn weave(lists: &[Vec<Track>], exclude: &HashSet<String>) -> Vec<Track> {
 /// Frequency across the seeds, not just the last track: a queue that ended on
 /// one guest feature should still be read as the artist it was mostly about.
 fn seed_artists(seeds: &[Track]) -> Vec<String> {
-    let mut counts: Vec<(String, usize)> = Vec::new();
-    for track in seeds {
-        let name = scrobble::similar::clean_artist(&track.artist);
-        if name.is_empty() {
-            continue;
-        }
-        match counts
-            .iter_mut()
-            .find(|(n, _)| n.eq_ignore_ascii_case(&name))
-        {
-            Some((_, c)) => *c += 1,
-            None => counts.push((name, 1)),
-        }
-    }
-    // Ties broken by name so the same queue always expands the same artists —
-    // a blend that differs between two identical runs cannot be reasoned about.
-    counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    counts.into_iter().map(|(n, _)| n).collect()
+    crate::mixes::artist_counts(seeds, seeds.len())
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect()
 }
 
 /// Names of artists related to the seeds, excluding the seeds themselves.
@@ -110,7 +96,7 @@ fn seed_artists(seeds: &[Track]) -> Vec<String> {
 pub async fn related_artists(seeds: &[Track], want: usize) -> Vec<String> {
     let http = crate::ytmusic::innertube::http_client().clone();
     let names = seed_artists(seeds);
-    let known: HashSet<String> = names.iter().map(|n| n.to_lowercase()).collect();
+    let mut known: HashSet<String> = names.iter().map(|n| n.to_lowercase()).collect();
 
     let mut out: Vec<String> = Vec::new();
     for name in names.iter().take(MAX_SEED_ARTISTS) {
@@ -129,9 +115,10 @@ pub async fn related_artists(seeds: &[Track], want: usize) -> Vec<String> {
         };
         for artist in scrobble::similar::similar_artists(&http, &mbid, 40).await {
             let key = artist.name.to_lowercase();
-            if known.contains(&key) || out.iter().any(|n| n.to_lowercase() == key) {
+            if known.contains(&key) {
                 continue;
             }
+            known.insert(key);
             out.push(artist.name);
             if out.len() >= want {
                 break;

@@ -129,15 +129,15 @@ pub fn build_sections(
 
 fn section_title(kind: &ForYouKind) -> String {
     match kind {
-        ForYouKind::HeavyRotation => i18n::t("home_section_for_you_heavy_rotation").to_string(),
-        ForYouKind::Rediscover => i18n::t("home_section_for_you_rediscover").to_string(),
+        ForYouKind::HeavyRotation => i18n::t("home_section_for_you_heavy_rotation"),
+        ForYouKind::Rediscover => i18n::t("home_section_for_you_rediscover"),
         ForYouKind::MoreFromArtist { artist } => {
             i18n::t_with("home_section_for_you_more_from", &[("artist", artist.clone())])
         }
         ForYouKind::Genre { genre } => {
             i18n::t_with("home_section_for_you_genre", &[("genre", genre.clone())])
         }
-        ForYouKind::Favorites => i18n::t("home_section_for_you_favorites").to_string(),
+        ForYouKind::Favorites => i18n::t("home_section_for_you_favorites"),
     }
 }
 
@@ -335,7 +335,7 @@ fn render_row(
                                     class: "absolute right-3 bottom-3 w-10 h-10 bg-white text-black rounded-full flex items-center justify-center translate-y-4 opacity-0 group-hover:translate-y-0 group-hover:opacity-100 transition-all duration-300",
                                     style: PLAY_BTN_STYLE,
                                     onclick: {
-                                        let id = album_id.clone();
+                                        let id = album_id;
                                         move |evt| {
                                             evt.stop_propagation();
                                             on_play_album.call(id.clone());

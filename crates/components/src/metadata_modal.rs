@@ -68,29 +68,29 @@ pub fn MetadataModal(props: MetadataModalProps) -> Element {
         });
     }
 
-    let metadata_text = i18n::t("metadata").to_string();
-    let edit_metadata_text = i18n::t("edit_metadata").to_string();
-    let edit_text = i18n::t("edit").to_string();
-    let title_text = i18n::t("title").to_string();
-    let artist_text = i18n::t("artist").to_string();
-    let album_text = i18n::t("album").to_string();
-    let track_number_text = i18n::t("track_number").to_string();
-    let disc_number_text = i18n::t("disc_number").to_string();
-    let duration_text = i18n::t("duration").to_string();
-    let sample_rate_text = i18n::t("sample_rate").to_string();
-    let bitrate_text = i18n::t("bitrate").to_string();
-    let bit_depth_text = i18n::t("bit_depth").to_string();
-    let format_text = i18n::t("audio_format").to_string();
-    let musicbrainz_release_text = i18n::t("musicbrainz_release").to_string();
-    let musicbrainz_recording_text = i18n::t("musicbrainz_recording").to_string();
-    let musicbrainz_track_text = i18n::t("musicbrainz_track").to_string();
-    let path_text = i18n::t("path").to_string();
-    let add_photo_text = i18n::t("add_photo").to_string();
-    let change_photo_text = i18n::t("change_photo").to_string();
-    let remove_photo_text = i18n::t("remove_photo").to_string();
-    let metadata_edit_warning_text = i18n::t("metadata_edit_warning").to_string();
-    let cancel_text = i18n::t("cancel").to_string();
-    let save_text = i18n::t("save").to_string();
+    let metadata_text = i18n::t("metadata");
+    let edit_metadata_text = i18n::t("edit_metadata");
+    let edit_text = i18n::t("edit");
+    let title_text = i18n::t("title");
+    let artist_text = i18n::t("artist");
+    let album_text = i18n::t("album");
+    let track_number_text = i18n::t("track_number");
+    let disc_number_text = i18n::t("disc_number");
+    let duration_text = i18n::t("duration");
+    let sample_rate_text = i18n::t("sample_rate");
+    let bitrate_text = i18n::t("bitrate");
+    let bit_depth_text = i18n::t("bit_depth");
+    let format_text = i18n::t("audio_format");
+    let musicbrainz_release_text = i18n::t("musicbrainz_release");
+    let musicbrainz_recording_text = i18n::t("musicbrainz_recording");
+    let musicbrainz_track_text = i18n::t("musicbrainz_track");
+    let path_text = i18n::t("path");
+    let add_photo_text = i18n::t("add_photo");
+    let change_photo_text = i18n::t("change_photo");
+    let remove_photo_text = i18n::t("remove_photo");
+    let metadata_edit_warning_text = i18n::t("metadata_edit_warning");
+    let cancel_text = i18n::t("cancel");
+    let save_text = i18n::t("save");
 
     let mut readonly: Vec<(String, String)> = Vec::new();
     let mut push = |label: &str, value: String| {
@@ -292,14 +292,14 @@ pub fn MetadataModal(props: MetadataModalProps) -> Element {
                             "{metadata_edit_warning_text}"
                         }
                     } else {
-                        MetaRow { label: title_text.clone(), value: title.read().clone() }
-                        MetaRow { label: artist_text.clone(), value: artist.read().clone() }
-                        MetaRow { label: album_text.clone(), value: album.read().clone() }
+                        MetaRow { label: title_text, value: title.read().clone() }
+                        MetaRow { label: artist_text, value: artist.read().clone() }
+                        MetaRow { label: album_text, value: album.read().clone() }
                         if !track_no.read().trim().is_empty() {
-                            MetaRow { label: track_number_text.clone(), value: track_no.read().clone() }
+                            MetaRow { label: track_number_text, value: track_no.read().clone() }
                         }
                         if !disc_no.read().trim().is_empty() {
-                            MetaRow { label: disc_number_text.clone(), value: disc_no.read().clone() }
+                            MetaRow { label: disc_number_text, value: disc_no.read().clone() }
                         }
                     }
 

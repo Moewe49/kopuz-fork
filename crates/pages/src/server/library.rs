@@ -34,7 +34,7 @@ pub fn JellyfinLibrary(
         .get(&Route::Library)
         .copied()
         .unwrap_or(0.0);
-    let mut scroll_stat = use_signal(move || saved_scroll);
+    let scroll_stat = use_signal(move || saved_scroll);
     use_effect(move || {
         let curr = sort_order.read().clone();
         if config.peek().sort_order != curr {
@@ -196,7 +196,7 @@ pub fn JellyfinLibrary(
                         DownloadStatus::Queued | DownloadStatus::Downloading
                     )
             });
-            let item_id_dl = item_id.clone();
+            let item_id_dl = item_id;
             let track_title = track.title.clone();
             let track_artist = track.artist.clone();
 
@@ -306,11 +306,12 @@ pub fn JellyfinLibrary(
                         }
 
                         if !selected_paths.is_empty() {
-                            let pid = playlist_id.clone();
+                            let pid = playlist_id;
                             spawn(async move {
                                 let mut tally = components::playlist_add::PlaylistAddTally::for_server(&playlist_store.peek(), &pid);
-                                let conf = config.peek();
-                                if let Some(server) = &conf.server {
+                                let server = config.peek().server.clone();
+                                let device_id = config.peek().device_id.clone();
+                                if let Some(server) = &server {
                                     let Some(token) = server.access_token.as_ref() else { return; };
                                     match server.service {
                                         MusicService::Jellyfin => {
@@ -318,7 +319,7 @@ pub fn JellyfinLibrary(
                                             let remote = JellyfinClient::new(
                                                 &server.url,
                                                 Some(token),
-                                                &conf.device_id,
+                                                &device_id,
                                                 Some(user_id),
                                             );
                                             for path in selected_paths {
@@ -387,10 +388,11 @@ pub fn JellyfinLibrary(
                         }
 
                         if !selected_paths.is_empty() {
-                            let playlist_name = name.clone();
+                            let playlist_name = name;
                             spawn(async move {
-                                let conf = config.peek();
-                                if let Some(server) = &conf.server {
+                                let server = config.peek().server.clone();
+                                let device_id = config.peek().device_id.clone();
+                                if let Some(server) = &server {
                                     let Some(token) = server.access_token.as_ref() else { return; };
                                     let item_ids: Vec<String> = selected_paths
                                         .iter()
@@ -413,7 +415,7 @@ pub fn JellyfinLibrary(
                                                 let remote = JellyfinClient::new(
                                                     &server.url,
                                                     Some(token),
-                                                    &conf.device_id,
+                                                    &device_id,
                                                     Some(user_id),
                                                 );
                                                 let _ = remote
@@ -506,7 +508,7 @@ pub fn JellyfinLibrary(
                 }
                 button {
                     class: "text-white/60 hover:text-white transition-colors p-2 rounded-full hover:bg-white/10",
-                    title: i18n::t("refresh_music_library").to_string(),
+                    title: i18n::t("refresh_music_library"),
                     onclick: move |_| fetch_jellyfin(),
                     i { class: "fa-solid fa-rotate" }
                 }
@@ -529,22 +531,22 @@ pub fn JellyfinLibrary(
                     };
                     rsx! {
                         StatCard {
-                            label: i18n::t("tracks").to_string(),
+                            label: i18n::t("tracks"),
                             value: "{lib.jellyfin_tracks.len()}",
                             icon: "fa-music",
                         }
                         StatCard {
-                            label: i18n::t("albums").to_string(),
+                            label: i18n::t("albums"),
                             value: "{album_count}",
                             icon: "fa-compact-disc",
                         }
                         StatCard {
-                            label: i18n::t("artists").to_string(),
+                            label: i18n::t("artists"),
                             value: "{artist_count}",
                             icon: "fa-user",
                         }
                         StatCard {
-                            label: i18n::t("playlists").to_string(),
+                            label: i18n::t("playlists"),
                             value: "{playlist_store.read().jellyfin_playlists.len()}",
                             icon: "fa-list",
                         }

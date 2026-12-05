@@ -23,7 +23,7 @@ pub struct SearchSourceState(pub Signal<SearchSource>);
 
 #[component]
 pub fn SearchBar(search_query: Signal<String>) -> Element {
-    let debounce_gen = use_hook(|| Arc::new(AtomicU64::new(0))).clone();
+    let debounce_gen = use_hook(|| Arc::new(AtomicU64::new(0)));
     let source_state = try_consume_context::<SearchSourceState>();
     let config = try_consume_context::<Signal<AppConfig>>();
 

@@ -52,9 +52,9 @@ pub fn MixDetail(selected_mix_id: Signal<Option<String>>, on_back: EventHandler<
         components::track_list_page::TrackListPage {
             // Reuses the shelf's own heading, so the page the listener lands on
             // is labelled the same as the tile they clicked.
-            eyebrow: i18n::t("made_for_you").to_string(),
+            eyebrow: i18n::t("made_for_you"),
             title: name,
-            tracks: tracks.clone(),
+            tracks: tracks,
             loading: false,
             error: None,
             on_back: move |_| on_back.call(()),

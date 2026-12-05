@@ -332,7 +332,7 @@ pub fn ServerSettings(
                             .and_then(|s| s.access_token.clone())
                             .is_some();
                     let id_switch = id.clone();
-                    let id_delete = id.clone();
+                    let id_delete = id;
                     rsx! {
                         div { key: "{srv.id}",
                             class: "flex items-center justify-between gap-4 bg-white/5 p-2 rounded w-full",
@@ -514,7 +514,7 @@ pub fn ToggleSetting(enabled: bool, on_change: EventHandler<bool>) -> Element {
 
 #[component]
 pub fn MusicBrainzSettings(current: String, on_save: EventHandler<String>) -> Element {
-    let mut input = use_signal(move || current.clone());
+    let mut input = use_signal(move || current);
 
     rsx! {
         div {
@@ -545,8 +545,8 @@ pub fn LastFmSettings(
     on_api_secret_save: EventHandler<String>,
     on_session_key_save: EventHandler<String>,
 ) -> Element {
-    let mut api_key_input = use_signal(move || api_key.clone());
-    let mut api_secret_input = use_signal(move || api_secret.clone());
+    let mut api_key_input = use_signal(move || api_key);
+    let mut api_secret_input = use_signal(move || api_secret);
 
     rsx! {
         div {
@@ -586,7 +586,6 @@ pub fn LastFmSettings(
                 onclick: move |_| {
                     let api_key = api_key_input();
                     let api_secret = api_secret_input();
-                    let on_session_key_save = on_session_key_save;
 
                     spawn(async move {
                         match lastfm::get_auth_token(&api_key).await {
@@ -1558,7 +1557,7 @@ pub fn AudioAnalysisSetting(config: Signal<config::AppConfig>) -> Element {
 
     // Already-installed is worth showing: it is the difference between "this
     // will download 96 MB" and "this costs nothing more".
-    let installed = use_memo(move || embed::setup::is_installed());
+    let installed = use_memo(embed::setup::is_installed);
 
     let mut start_setup = move || {
         if *busy.peek() {

@@ -47,12 +47,12 @@ pub fn LocalPlaylists(
         vec![]
     };
 
-    let delete_playlist_text = i18n::t("delete_playlist").to_string();
-    let rename_playlist_text = i18n::t("rename_playlist").to_string();
-    let rename_folder_text = i18n::t("rename_folder").to_string();
-    let move_text = i18n::t("move_to_folder").to_string();
-    let remove_folder_text = i18n::t("remove_from_folder").to_string();
-    let delete_folder_text = i18n::t("delete_folder").to_string();
+    let delete_playlist_text = i18n::t("delete_playlist");
+    let rename_playlist_text = i18n::t("rename_playlist");
+    let rename_folder_text = i18n::t("rename_folder");
+    let move_text = i18n::t("move_to_folder");
+    let remove_folder_text = i18n::t("remove_from_folder");
+    let delete_folder_text = i18n::t("delete_folder");
 
     let playlist_actions = vec![
         MenuAction::new(move_text.as_str(), "fa-solid fa-folder-open"),
@@ -93,7 +93,7 @@ pub fn LocalPlaylists(
 
             if let Some(rename_id) = rename_playlist_id.read().clone() {
                 RenameTextModal {
-                    title: rename_playlist_text.clone(),
+                    title: rename_playlist_text,
                     value: rename_playlist_name,
                     on_close: move |_| {
                         rename_playlist_id.set(None);
@@ -120,7 +120,7 @@ pub fn LocalPlaylists(
 
             if let Some(rename_id) = rename_folder_id.read().clone() {
                 RenameTextModal {
-                    title: rename_folder_text.clone(),
+                    title: rename_folder_text,
                     value: rename_folder_name,
                     on_close: move |_| {
                         rename_folder_id.set(None);

@@ -122,8 +122,8 @@ pub fn Rightbar(
         }
     });
 
-    let up_next_text = i18n::t("up_next").to_string();
-    let lyrics_text = i18n::t("lyrics").to_string();
+    let up_next_text = i18n::t("up_next");
+    let lyrics_text = i18n::t("lyrics");
 
     let items = {
         let q = queue.read();
@@ -133,11 +133,11 @@ pub fn Rightbar(
             ctrl.shuffle_order
                 .read()
                 .iter()
-                .filter_map(|&qi| q.get(qi).cloned().map(|t| t))
+                .filter_map(|&qi| q.get(qi).cloned())
                 .collect::<Vec<_>>()
         } else {
             (0..q.len())
-                .filter_map(|qi| q.get(qi).cloned().map(|t| t))
+                .filter_map(|qi| q.get(qi).cloned())
                 .collect::<Vec<_>>()
         }
     };

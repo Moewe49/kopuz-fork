@@ -13,9 +13,9 @@ pub fn SelectionBar(
         return rsx! { "" };
     }
 
-    let delete_text = i18n::t("delete").to_string();
-    let add_to_queue_text = i18n::t("add_to_queue").to_string();
-    let add_to_playlist_text = i18n::t("add_to_playlist").to_string();
+    let delete_text = i18n::t("delete");
+    let add_to_queue_text = i18n::t("add_to_queue");
+    let add_to_playlist_text = i18n::t("add_to_playlist");
 
     rsx! {
         div {
