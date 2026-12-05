@@ -417,10 +417,16 @@ pub fn use_search_data(
             )
         };
         let (tr, al) = {
-            let lib = library.read();
-            match &active_source {
-                MusicSource::Local => (lib.tracks.clone(), lib.albums.clone()),
-                MusicSource::Server => (lib.jellyfin_tracks.clone(), lib.jellyfin_albums.clone()),
+            if query.trim().is_empty() {
+                // Empty query: the async block below returns early anyway,
+                // so skip cloning the whole library.
+                (Vec::new(), Vec::new())
+            } else {
+                let lib = library.read();
+                match &active_source {
+                    MusicSource::Local => (lib.tracks.clone(), lib.albums.clone()),
+                    MusicSource::Server => (lib.jellyfin_tracks.clone(), lib.jellyfin_albums.clone()),
+                }
             }
         };
         async move {
