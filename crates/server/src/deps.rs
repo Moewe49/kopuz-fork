@@ -20,22 +20,24 @@ use std::time::Duration;
 /// every launch.
 const MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
-/// Cached result of [`managed_bin_dir`] — resolved and created on first use.
+/// Cached path of [`managed_bin_dir`] — resolved on first use; the directory
+/// itself is ensured to exist on every call.
 static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 /// `<data>/bin` — where Kopuz keeps the tools it manages itself.
-/// The ProjectDirs lookup and `create_dir_all` happen only on the first call
-/// (cached in [`DIR`]); later calls just clone the cached path.
+/// The path (ProjectDirs + `join("bin")`) is resolved once and cached in
+/// [`DIR`]; the directory itself is ensured to exist on every call.
 pub fn managed_bin_dir() -> PathBuf {
-    DIR.get_or_init(|| {
-        let base = directories::ProjectDirs::from("com", "temidaradev", "kopuz")
-            .map(|d| d.data_dir().to_path_buf())
-            .unwrap_or_else(|| PathBuf::from("."));
-        let dir = base.join("bin");
-        let _ = std::fs::create_dir_all(&dir);
-        dir
-    })
-    .clone()
+    let dir = DIR
+        .get_or_init(|| {
+            let base = directories::ProjectDirs::from("com", "temidaradev", "kopuz")
+                .map(|d| d.data_dir().to_path_buf())
+                .unwrap_or_else(|| PathBuf::from("."));
+            base.join("bin")
+        })
+        .clone();
+    let _ = std::fs::create_dir_all(&dir);
+    dir
 }
 
 /// Path to the Kopuz-managed yt-dlp (may not exist yet).

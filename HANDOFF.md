@@ -57,7 +57,8 @@ Build: cmake der VS Build Tools auf PATH (siehe Lauf 4). Abnahme immer pro Crate
 - In `DIR.get_or_init(...)` NUR den Pfad aufloesen (ProjectDirs + join("bin")), `create_dir_all` dort entfernen.
   Danach bei JEDEM Aufruf: `let dir = DIR.get_or_init(...).clone(); let _ = std::fs::create_dir_all(&dir); dir`.
   Doc-Kommentar entsprechend anpassen. Vorhandenen Test behalten.
-- Abnahme: `cargo test -p server deps` gruen. Status: offen.
+- Abnahme: `cargo test -p server deps` gruen. Status: fertig (2026-12-05, abgenommen: check gruen, test deps 1/1 gruen;
+  Statische-Kommentar ueber DIR mitkorrigiert).
 
 ### P5 – Activity: Plays einmal berechnen, Referenzen sortieren (worker-fw)
 - Datei: crates/pages/src/local/activity.rs (Memo `track_data`, ~Z.35-63). Keine anderen.
