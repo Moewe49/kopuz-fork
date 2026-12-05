@@ -23,6 +23,11 @@ Erledigte Pakete stehen nur als Einzeiler unten; Details im Commit (`git show <h
 - Nur automatisch angewendete Aenderungen behalten; nichts von Hand umbauen. Nur crates/components.
 - Abnahme: `cargo check -p components` gruen UND `cargo test -p components` gruen.
 
+### P14 – scanner: Ordner-Sortierung ohne Allokation pro Vergleich (Queue worker-pc, nach P11)
+- Datei: crates/reader/src/scanner.rs (~Z.170).
+- `out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));` -> `out.sort_by_cached_key(|a| a.name.to_lowercase());`
+- Abnahme: `cargo test -p reader` gruen.
+
 ## Erledigt
 | ID | Inhalt | Commit |
 |----|--------|--------|
