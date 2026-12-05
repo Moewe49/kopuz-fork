@@ -29,7 +29,7 @@ pub fn JellyfinArtist(
     let mut selected_track_for_playlist = use_signal(|| None::<PathBuf>);
 
     let mut is_selection_mode = use_signal(|| false);
-    let mut selected_tracks = use_signal(|| HashSet::<PathBuf>::new());
+    let mut selected_tracks = use_signal(HashSet::<PathBuf>::new);
     let download_queue = use_context::<Signal<DownloadQueue>>();
 
     let sort_order = use_signal(move || config.read().artist_view_order.clone());
@@ -92,8 +92,8 @@ pub fn JellyfinArtist(
                     match client.get_artists().await {
                         Ok(artists) => {
                             for artist in artists {
-                                if let Some(tags) = &artist.image_tags {
-                                    if let Some(tag) = tags.get("Primary") {
+                                if let Some(tags) = &artist.image_tags
+                                    && let Some(tag) = tags.get("Primary") {
                                         let img_url = utils::jellyfin_image::jellyfin_image_url(
                                             &url,
                                             &artist.id,
@@ -104,7 +104,6 @@ pub fn JellyfinArtist(
                                         );
                                         images.insert(artist.name.clone(), img_url);
                                     }
-                                }
                             }
                         }
                         Err(e) => {
@@ -117,13 +116,12 @@ pub fn JellyfinArtist(
                     match client.get_artists().await {
                         Ok(artists) => {
                             for artist in artists {
-                                if let Some(cover_art_id) = &artist.cover_art {
-                                    if let Ok(img_url) =
+                                if let Some(cover_art_id) = &artist.cover_art
+                                    && let Ok(img_url) =
                                         client.cover_art_url(cover_art_id, Some(512))
                                     {
                                         images.insert(artist.name.clone(), img_url);
                                     }
-                                }
                             }
                         }
                         Err(e) => {
@@ -160,11 +158,10 @@ pub fn JellyfinArtist(
         // Custom artist photos override album cover and server-fetched images.
         for name in artist_map.keys().cloned().collect::<Vec<_>>() {
             let norm = name.trim().to_lowercase();
-            if let Some(path) = lib.custom_artist_images.get(&norm) {
-                if let Some(url) = utils::format_artwork_url(Some(path)) {
+            if let Some(path) = lib.custom_artist_images.get(&norm)
+                && let Some(url) = utils::format_artwork_url(Some(path)) {
                     artist_map.insert(name, Some(PathBuf::from(format!("directurl:{}", url))));
                 }
-            }
         }
         let offline = *is_offline.read();
         let conf = config.read();
@@ -227,11 +224,10 @@ pub fn JellyfinArtist(
             return None;
         }
         // Custom artist photo overrides every other source, regardless of config.
-        if let Some(path) = lib.custom_artist_images.get(&artist.trim().to_lowercase()) {
-            if let Some(url) = utils::format_artwork_url(Some(path)) {
+        if let Some(path) = lib.custom_artist_images.get(&artist.trim().to_lowercase())
+            && let Some(url) = utils::format_artwork_url(Some(path)) {
                 return Some(url);
             }
-        }
         if conf.artist_photo_source == ArtistPhotoSource::ArtistPhoto {
             let fetched = fetched_artist_images.read();
             if let Some(url) = fetched.get(artist.as_str()) {

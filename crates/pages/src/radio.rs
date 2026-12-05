@@ -28,11 +28,11 @@ pub fn Radio(props: RadioProps) -> Element {
         .collect();
 
     // Search / filter
-    let mut filter = use_signal(|| String::new());
+    let mut filter = use_signal(String::new);
     let debounce_gen = use_hook(|| Arc::new(AtomicU64::new(0)));
 
     // Expanded stations set for stream overflow
-    let mut expanded_stations = use_signal(|| std::collections::HashSet::<String>::new());
+    let mut expanded_stations = use_signal(std::collections::HashSet::<String>::new);
 
     let query = filter.read().to_lowercase();
     let filtered: Vec<&radio::manifest::StationManifest> = stations

@@ -269,11 +269,10 @@ pub fn LocalHome(
                 } else if is_unknown_artist(&track.artist) {
                     continue;
                 }
-                if let Some(ref a) = album {
-                    if !seen_albums.insert(a.id.clone()) {
+                if let Some(ref a) = album
+                    && !seen_albums.insert(a.id.clone()) {
                         continue;
                     }
-                }
                 out.push(((*track).clone(), album));
                 if out.len() >= 10 {
                     break;
@@ -434,9 +433,8 @@ pub fn LocalHome(
                                                 disabled: idx == 0,
                                                 onclick: move |_| {
                                                     let mut conf = config.write();
-                                                    if let Some(i) = conf.home_sections.iter().position(|s| s.key == key_up) {
-                                                        if i > 0 { conf.home_sections.swap(i, i - 1); }
-                                                    }
+                                                    if let Some(i) = conf.home_sections.iter().position(|s| s.key == key_up)
+                                                        && i > 0 { conf.home_sections.swap(i, i - 1); }
                                                 },
                                                 i { class: "fa-solid fa-chevron-up text-xs" }
                                             }
@@ -446,9 +444,8 @@ pub fn LocalHome(
                                                 disabled: idx + 1 >= total,
                                                 onclick: move |_| {
                                                     let mut conf = config.write();
-                                                    if let Some(i) = conf.home_sections.iter().position(|s| s.key == key_down) {
-                                                        if i + 1 < conf.home_sections.len() { conf.home_sections.swap(i, i + 1); }
-                                                    }
+                                                    if let Some(i) = conf.home_sections.iter().position(|s| s.key == key_down)
+                                                        && i + 1 < conf.home_sections.len() { conf.home_sections.swap(i, i + 1); }
                                                 },
                                                 i { class: "fa-solid fa-chevron-down text-xs" }
                                             }
@@ -672,11 +669,10 @@ fn LocalHeroBanner(
             if !track.title.trim().is_empty() {
                 return track.title.clone();
             }
-            if let Some(album) = album_opt.as_ref() {
-                if !is_unknown_album(&album.title) {
+            if let Some(album) = album_opt.as_ref()
+                && !is_unknown_album(&album.title) {
                     return album.title.clone();
                 }
-            }
             track.title.clone()
         })
         .unwrap_or_default();

@@ -178,8 +178,8 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
     let mut pending_delete_server = use_signal(|| None::<(String, String)>);
     let mut show_login = use_signal(|| false);
 
-    let mut server_name = use_signal(|| String::new());
-    let mut server_url = use_signal(|| String::new());
+    let mut server_name = use_signal(String::new);
+    let mut server_url = use_signal(String::new);
     let mut server_service = use_signal(|| MusicService::Jellyfin);
     let yt_browser = use_signal(|| {
         config
@@ -195,15 +195,15 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
     let yt_auth = use_signal(YtAuthMethod::default_for_platform);
     let mut yt_pasted_cookies = use_signal(String::new);
 
-    let mut username = use_signal(|| String::new());
-    let mut password = use_signal(|| String::new());
+    let mut username = use_signal(String::new);
+    let mut password = use_signal(String::new);
 
     let mut error = use_signal(|| Option::<String>::None);
     let mut login_error = use_signal(|| Option::<String>::None);
     let mut is_loading = use_signal(|| false);
 
     let mut show_add_registry = use_signal(|| false);
-    let mut registry_url = use_signal(|| String::new());
+    let mut registry_url = use_signal(String::new);
     let mut registry_error = use_signal(|| Option::<String>::None);
     let mut registry_loading = use_signal(|| false);
     let mut registry_toggle_error = use_signal(|| Option::<String>::None);

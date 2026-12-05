@@ -46,7 +46,7 @@ pub fn LocalLibrary(
     let mut selected_track_for_playlist = use_signal(|| None::<PathBuf>);
     let mut metadata_track = use_signal(|| None::<reader::models::Track>);
     let mut is_selection_mode = use_signal(|| false);
-    let mut selected_tracks = use_signal(|| HashSet::<PathBuf>::new());
+    let mut selected_tracks = use_signal(HashSet::<PathBuf>::new);
     let displayed_tracks = use_memo(move || (items.all_tracks)());
     let album_covers = use_memo(move || (items.album_covers)());
     let cover_urls_memo = use_memo(move || std::sync::Arc::new(album_covers()));

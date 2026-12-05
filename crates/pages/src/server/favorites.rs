@@ -33,7 +33,7 @@ pub fn JellyfinFavorites(
 
     // Multi-selection state
     let mut is_selection_mode = use_signal(|| false);
-    let mut selected_tracks = use_signal(|| HashSet::<PathBuf>::new());
+    let mut selected_tracks = use_signal(HashSet::<PathBuf>::new);
     let sort_state = use_signal(|| None);
     let mut show_playlist_modal = use_signal(|| false);
     let mut selected_track_for_playlist = use_signal(|| None::<PathBuf>);
@@ -420,8 +420,8 @@ pub fn JellyfinFavorites(
                                 let mut tally = components::playlist_add::PlaylistAddTally::for_server(&playlist_store.peek(), &pid);
                                 let server = config.peek().server.clone();
                                 let device_id = config.peek().device_id.clone();
-                                if let Some(server) = &server {
-                                    if let (Some(token), Some(user_id)) = (&server.access_token, &server.user_id) {
+                                if let Some(server) = &server
+                                    && let (Some(token), Some(user_id)) = (&server.access_token, &server.user_id) {
                                         for path in selected_paths {
                                             let parts: Vec<&str> = path.to_str().unwrap_or_default().split(':').collect();
                                             if parts.len() >= 2 {
@@ -450,7 +450,6 @@ pub fn JellyfinFavorites(
                                             }
                                         }
                                     }
-                                }
                                 tally.report();
                                 tally.sync_store(playlist_store);
                             });
@@ -473,8 +472,8 @@ pub fn JellyfinFavorites(
                             spawn(async move {
                                 let server = config.peek().server.clone();
                                 let device_id = config.peek().device_id.clone();
-                                if let Some(server) = &server {
-                                    if let (Some(token), Some(user_id)) = (&server.access_token, &server.user_id) {
+                                if let Some(server) = &server
+                                    && let (Some(token), Some(user_id)) = (&server.access_token, &server.user_id) {
                                         let item_ids: Vec<String> = selected_paths
                                             .iter()
                                             .filter_map(|p| {
@@ -520,7 +519,6 @@ pub fn JellyfinFavorites(
                                             }
                                         }
                                     }
-                                }
                             });
                         }
                         show_playlist_modal.set(false);

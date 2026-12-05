@@ -190,11 +190,10 @@ async fn sync_inner(
 
                     for item in items {
                         let mut path_str = format!("jellyfin:{}", item.id);
-                        if let Some(tags) = &item.image_tags {
-                            if let Some(tag) = tags.get("Primary") {
+                        if let Some(tags) = &item.image_tags
+                            && let Some(tag) = tags.get("Primary") {
                                 path_str.push_str(&format!(":{}", tag));
                             }
-                        }
 
                         let bitrate_kbps = item.audio_bitrate() / 1000;
                         let bit_depth = item.audio_bit_depth();
@@ -248,8 +247,8 @@ async fn sync_inner(
             let mut artist_images = std::collections::HashMap::new();
             if let Ok(artists) = remote.get_artists().await {
                 for artist in artists {
-                    if let Some(tags) = &artist.image_tags {
-                        if let Some(tag) = tags.get("Primary") {
+                    if let Some(tags) = &artist.image_tags
+                        && let Some(tag) = tags.get("Primary") {
                             let url = utils::jellyfin_image::jellyfin_image_url(
                                 server_url,
                                 &artist.id,
@@ -260,7 +259,6 @@ async fn sync_inner(
                             );
                             artist_images.insert(artist.name, url);
                         }
-                    }
                 }
             }
 
@@ -533,11 +531,10 @@ pub async fn fetch_subsonic_library(
     let mut artist_images = std::collections::HashMap::new();
     if let Ok(artists) = remote.get_artists().await {
         for artist in artists {
-            if let Some(cover_art_id) = &artist.cover_art {
-                if let Ok(url) = remote.cover_art_url(cover_art_id, Some(512)) {
+            if let Some(cover_art_id) = &artist.cover_art
+                && let Ok(url) = remote.cover_art_url(cover_art_id, Some(512)) {
                     artist_images.insert(artist.name, url);
                 }
-            }
         }
     }
 
@@ -599,11 +596,10 @@ pub async fn fetch_subsonic_library(
                     continue;
                 }
 
-                if let Some(genre) = &song.genre {
-                    if !genre.is_empty() {
+                if let Some(genre) = &song.genre
+                    && !genre.is_empty() {
                         genres.insert(genre.clone());
                     }
-                }
 
                 let bitrate_u16 = song.bit_rate.unwrap_or(0).min(u16::MAX as u32) as u16;
 
