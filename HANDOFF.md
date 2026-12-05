@@ -20,7 +20,7 @@ Erledigte Pakete stehen nur als Einzeiler unten; Details im Commit (`git show <h
 - Datei: crates/reader/src/metadata.rs. Die zwei identischen Closures `track_path.parent().and_then(|parent| { stem ... ["jpg","jpeg","png","webp"] ... find_folder_cover(parent) })`
   (~Z.202-214 in `read` und ~Z.574-586 in `read_with_symphonia`) in EINE private Fn
   `fn sidecar_or_folder_cover(track_path: &Path) -> Option<PathBuf>` mit demselben Rumpf auslagern; beide Stellen rufen sie auf.
-- Test in metadata.rs `#[cfg(test)]` (tempfile ist dev-dependency): Ordner mit `song.flac` und `song.jpg` -> liefert Pfad zu `song.jpg`.
+- Test in metadata.rs `#[cfg(test)]` (KEIN tempfile; Vorbild crates/reader/src/utils.rs:133 `std::env::temp_dir()` + eindeutiger Name, am Ende aufraeumen): Ordner mit `song.flac` und `song.jpg` -> liefert Pfad zu `song.jpg`.
 - Abnahme: `cargo test -p reader` gruen. Dann nur metadata.rs committen: `refactor: P16 dedupe cover lookup in reader`.
 
 ## Erledigt
