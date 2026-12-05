@@ -8,77 +8,13 @@ Erledigte Pakete stehen nur als Einzeiler unten; Details im Commit (`git show <h
 
 ## Offene Pakete
 
-### P18 – Queue-Persistenz: keine 2 Queue-Kopien pro Fortschritts-Tick (Queue worker-pc, 1/2)
-- Datei: crates/kopuz/src/main.rs. Grund: der use_effect (~Z.2657, `let queue_snapshot = queue.read().clone();`) laeuft bei
-  JEDEM Progress-Tick (1/s), klont die ganze Queue zweimal und verwirft das Ergebnis meist (Progress ist auf 5 s quantisiert).
-- (1) Neue Fn direkt ueber `fn build_queue_state_snapshot` (~Z.1236):
-  `fn queue_state_position(queue: &[reader::Track], current_queue_index: usize, current_song_progress: u64, is_playing: bool) -> Option<(usize, u64)>`
-  = `None` bei leerer Queue, sonst die bisherigen Zeilen fuer `current_idx` und `progress_secs` (inkl. Quantisierung) -> `Some((current_idx, progress_secs))`.
-  `build_queue_state_snapshot` ruft sie auf (`let (current_idx, progress_secs) = queue_state_position(...)?;`), Rest gleich.
-- (2) Effect-Rumpf nach dem `initial_load_done`-Check ersetzen durch (ALLE Signale zuerst lesen, sonst verliert der Effect Abhaengigkeiten):
-```
-let queue_ref = queue.read();
-let shuffle_order_ref = ctrl.shuffle_order.read();
-let shuffle_enabled = *ctrl.shuffle.read();
-let index = *current_queue_index.read();
-let progress = *current_song_progress.read();
-let playing = *is_playing.read();
-let unchanged = match (
-    pending_queue_state_snapshot.peek().as_ref(),
-    queue_state_position(&queue_ref, index, progress, playing),
-) {
-    (Some(p), Some((idx, secs))) => {
-        p.current_queue_index == idx
-            && p.progress_secs == secs
-            && p.shuffle_enabled == shuffle_enabled
-            && p.shuffle_order[..] == shuffle_order_ref[..]
-            && p.queue[..] == queue_ref[..]
-    }
-    (None, None) => true,
-    _ => false,
-};
-if unchanged {
-    return;
-}
-let queue_state = build_queue_state_snapshot(&queue_ref, index, progress, playing, &shuffle_order_ref, shuffle_enabled);
-drop(queue_ref);
-drop(shuffle_order_ref);
-pending_queue_state_snapshot.set(queue_state);
-pending_queue_state_revision.with_mut(|revision| *revision += 1);
-```
-- (3) Tests am Ende von main.rs in `#[cfg(test)] mod queue_state_position_tests` (Track-Literal mit allen Feldern wie in
-  crates/components/src/showcase.rs Testmodul, `duration: 100`): leer -> None; spielend 37 s -> Some((0, 35));
-  pausiert 37 s -> Some((0, 37)); Index 5 bei 1 Track -> Index 0; spielend 150 s -> Some((0, 100)).
-- Abnahme: `cargo test -p kopuz queue_state_position` gruen UND `cargo check -p kopuz` gruen.
-
-### P19 – Anker-IDs: Dedupe per HashSet statt Vec::contains (Queue worker-pc, 2/2, nach P18)
-- Datei: crates/kopuz/src/main.rs (~Z.1992-1997): Schleife `for (id, _) in plays { if !ids.contains(&id) { ids.push(id); } }` ->
-  `let mut seen = std::collections::HashSet::new(); for (id, _) in plays { if seen.insert(id.clone()) { ids.push(id); } }`
-- Abnahme: `cargo check -p kopuz` gruen.
-
-### P20 – Suche: case-insensitive Vergleich ohne Allokation (worker-fw)
-- Datei: crates/hooks/src/use_search_data.rs. Diese Fn oberhalb von `fn search_local` einfuegen (woertlich):
-```
-/// Case-insensitive substring test; `needle_lc` must already be lowercase.
-/// ASCII text is compared without allocating; anything else falls back to
-/// `to_lowercase()` so Unicode case folding stays exactly as before.
-fn contains_ci(haystack: &str, needle_lc: &str) -> bool {
-    if haystack.is_ascii() && needle_lc.is_ascii() {
-        let (h, n) = (haystack.as_bytes(), needle_lc.as_bytes());
-        n.is_empty() || h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
-    } else {
-        haystack.to_lowercase().contains(needle_lc)
-    }
-}
-```
-- Alle 13 Stellen `X.to_lowercase().contains(query)` (Z.38-43, 60-62, 91-93, 145-147) -> `contains_ci(&X, query)`.
-  Nichts anderes aendern (auch nicht `seen.insert(...)`).
-- Tests in `#[cfg(test)]` am Dateiende: ("Hello World","world") true; ("abc","") true; ("Ärger","ärg") true; ("abc","abd") false; ("ab","abc") false.
-- Abnahme: `cargo test -p hooks contains_ci` gruen UND `cargo check -p hooks` gruen.
+(keine)
 
 ## Erledigt
 | ID | Inhalt | Commit |
 |----|--------|--------|
+| P20 | hooks: Suche contains_ci ohne Allokation fuer ASCII (13 Stellen, 5 Testfaelle) | 2bcbc275 |
+| P18+P19 | kopuz: Queue-Snapshot nur bei echter Aenderung + Anker-IDs per HashSet (5 Tests) | f91a8e26 |
 | P11 | pages: redundante Klone entfernt, 0 redundant_clone-Warnungen (27 Dateien) | 406d592e |
 | P12+P13 | components: redundante Klone + 5-Linten-Vereinfachungen (32 Dateien) | 2de53383 |
 | P15 | 13 No-op-Neubindungen `let x = x;` geloescht | 5ee2632b |
