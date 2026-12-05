@@ -85,12 +85,14 @@ Build: cmake der VS Build Tools auf PATH (siehe Lauf 4). Abnahme immer pro Crate
 - recommend.rs `fn seed_artists` (~Z.85-104): Rumpf ersetzen durch
   `crate::mixes::artist_counts(seeds, seeds.len()).into_iter().map(|(n, _)| n).collect()` (Doc-Kommentar behalten).
 - Abnahme: `cargo test -p server` gruen (bestehende seed_artists-/mixes-Tests muessen unveraendert gruen sein).
+  Status: fertig (2026-12-05, abgenommen: test 134+2 gruen).
 
 ### P8 – related_artists: doppelte Linearsuche entfernen (Queue worker-pc, 2/3, nach P7)
 - Datei: crates/server/src/recommend.rs, `related_artists` (~Z.110-140).
 - `let known` -> `let mut known`; Bedingung `known.contains(&key) || out.iter().any(|n| n.to_lowercase() == key)` ->
   `known.contains(&key)`; direkt vor `out.push(artist.name);` die Zeile `known.insert(key);` einfuegen.
 - Abnahme: `cargo test -p server` gruen.
+  Status: fertig (2026-12-05, abgenommen: test 134+2 gruen).
 
 ### P9 – mixes: Sortierschluessel ohne String-Klon (Queue worker-pc, 3/3, nach P8)
 - Datei: crates/server/src/mixes.rs (~Z.444-448).
@@ -98,12 +100,15 @@ Build: cmake der VS Build Tools auf PATH (siehe Lauf 4). Abnahme immer pro Crate
   -> `let mut drawn: Vec<(u64, &String)> = likes.iter().map(|id| (mix64(hash_str(id) ^ day_seed), id)).collect(); drawn.sort();`
   und Schleife `for (_, id) in drawn.into_iter().take(LIKED_ANCHORS)`. Gleiche Reihenfolge wie vorher.
 - Abnahme: `cargo test -p server` gruen.
+  Status: fertig (2026-12-05, abgenommen: test 134+2 gruen). Hinweis: P7-P9 teilen mixes.rs/recommend.rs, daher ein
+  gemeinsamer Commit fuer alle drei.
 
 ### P10 – Suche: Bibliothek bei leerer Anfrage nicht klonen (Queue worker-fw)
 - Datei: crates/hooks/src/use_search_data.rs (~Z.419-424, `let (tr, al) = { ... }`).
 - Wenn `query.trim().is_empty()`: `(Vec::new(), Vec::new())`, sonst wie bisher klonen. Rest (async-Block, frueher return)
   unveraendert lassen.
 - Abnahme: `cargo check -p hooks` gruen UND `cargo test -p hooks` gruen.
+  Status: fertig (2026-12-05, abgenommen: check gruen, test 32/32 gruen).
 
 ## Messungen Orchestrator
 | Lauf | Aufgabe | Worker | Dauer | Ergebnis |
@@ -113,6 +118,7 @@ Build: cmake der VS Build Tools auf PATH (siehe Lauf 4). Abnahme immer pro Crate
 | O1 | P1-P4, 2 Runden paarweise | orchestrator(pc) -> worker-pc + worker-fw | 15:45 min (R1 ~10, R2 ~5) | 4/4 gruen, 0 Korrekturen; Claude-Review: 1 Regression (P4) -> P4b; Auslastung PC 52 %, FW 68 % |
 | O2 | P4b,P5,P6 per /fortsetzen (Runden) | dito | 16:40 min | 3/3 gruen; FW nur 12 % belegt (Barriere + P6 hinter P4b) |
 | O2 | P4b+P5 parallel, dann P6 | orchestrator(pc) -> worker-pc (P4b) + worker-fw (P5), worker-pc (P6) | 2 Runden | 3/3 gruen; P6 erster Lauf leer -> Retry gruen |
+| O3 | P7-P9 (Queue worker-pc) + P10 (worker-fw), Warteschlangen-Modus | orchestrator(pc) -> worker-pc + worker-fw parallel | 1 Runde | 4/4 gruen, 0 Korrekturen |
 
 ## Naechste Schritte fuer Qwen
 (wird bei Abbruch gefuellt)
