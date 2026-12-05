@@ -125,7 +125,7 @@ pub fn LocalHome(
 
     let new_release_albums = use_memo(move || {
         let lib = library.read();
-        let mut albums = lib.albums.clone();
+        let mut albums: Vec<&_> = lib.albums.iter().collect();
         albums.sort_by(|a, b| b.year.cmp(&a.year));
         let mut unique_albums = Vec::new();
         let mut seen_titles = std::collections::HashSet::new();
@@ -135,7 +135,7 @@ pub fn LocalHome(
             }
             let title_key = album.title.trim().to_lowercase();
             if seen_titles.insert(title_key) {
-                unique_albums.push(album);
+                unique_albums.push(album.clone());
             }
             if unique_albums.len() >= 10 {
                 break;

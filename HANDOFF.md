@@ -74,13 +74,15 @@ Build: cmake der VS Build Tools auf PATH (siehe Lauf 4). Abnahme immer pro Crate
 - Datei: crates/pages/src/local/home.rs (Memo `new_release_albums`, ~Z.126-145). Keine anderen.
 - `let mut albums = lib.albums.clone();` -> `let mut albums: Vec<&_> = lib.albums.iter().collect();` (sort_by unveraendert),
   in der Schleife `unique_albums.push(album.clone());`. Rueckgabetyp (Vec mit owned Alben) unveraendert.
-- Abnahme: `cargo check -p pages` gruen UND `cargo test -p pages` gruen. Status: offen.
+- Abnahme: `cargo check -p pages` gruen UND `cargo test -p pages` gruen. Status: fertig (2026-12-05, abgenommen: check gruen,
+  test 25/25 gruen; erster Worker-Lauf blieb leer, Retry gruen).
 
 ## Messungen Orchestrator
 | Lauf | Aufgabe | Worker | Dauer | Ergebnis |
 |------|---------|--------|-------|----------|
 | Scout | S1/S2 Kandidaten (Agent plan) | qwen-pc / qwen-fw | 7 min / >11 min (abgebrochen) | 8 Funde / Teilliste; beide liefen in Auto-Compaction |
 | O1 | P1-P4, 2 Runden paarweise | orchestrator(pc) -> worker-pc + worker-fw | 15:45 min (R1 ~10, R2 ~5) | 4/4 gruen, 0 Korrekturen; Claude-Review: 1 Regression (P4) -> P4b |
+| O2 | P4b+P5 parallel, dann P6 | orchestrator(pc) -> worker-pc (P4b) + worker-fw (P5), worker-pc (P6) | 2 Runden | 3/3 gruen; P6 erster Lauf leer -> Retry gruen |
 
 ## Naechste Schritte fuer Qwen
 (wird bei Abbruch gefuellt)
