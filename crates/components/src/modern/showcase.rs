@@ -57,7 +57,7 @@ pub fn ShowcaseModern(props: ShowcaseProps) -> Element {
         > 1;
     let currently_playing_path = {
         let idx = *ctrl.current_queue_index.read();
-        ctrl.get_track_at(idx).map(|track| track.path.clone())
+        ctrl.get_track_at(idx).map(|track| track.path)
     };
 
     let current_song_title = ctrl.current_song_title.read().clone();
@@ -70,7 +70,7 @@ pub fn ShowcaseModern(props: ShowcaseProps) -> Element {
         .filter(|track| props.selected_tracks.contains(&track.path))
         .cloned()
         .collect();
-    let selected_queue_tracks_arc = std::sync::Arc::new(selected_queue_tracks.clone());
+    let selected_queue_tracks_arc = std::sync::Arc::new(selected_queue_tracks);
 
     let scroll_stat = use_signal(|| 0.0_f64);
     let container_height = use_signal(|| 0.0_f64);
@@ -202,7 +202,7 @@ pub fn ShowcaseModern(props: ShowcaseProps) -> Element {
                                 button {
                                     class: "inline-flex items-center justify-center h-9 w-9 rounded-full text-sm font-medium transition-colors border border-white/12 hover:bg-red-500/20 hover:border-red-500/40",
                                     style: "color: var(--color-white); opacity: 0.6;",
-                                    title: i18n::t("delete_playlist").to_string(),
+                                    title: i18n::t("delete_playlist"),
                                     onclick: move |_| h.call(()),
                                     i { class: "fa-solid fa-trash text-xs" }
                                 }

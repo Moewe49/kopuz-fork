@@ -112,7 +112,7 @@ pub fn CrossSourceFallback(query: String, library: Signal<Library>) -> Element {
 /// lookup can't hold back results that already arrived.
 #[component]
 fn FallbackSection(source: FallbackSource, query: String, library: Signal<Library>) -> Element {
-    let q = query.clone();
+    let q = query;
     let results = use_resource(move || {
         let q = q.clone();
         async move {
@@ -242,7 +242,7 @@ fn FallbackRow(track: Track, cover: Option<utils::CoverUrl>, source: FallbackSou
                 span { class: "text-xs text-slate-400 truncate", "{track.artist}" }
             }
             TrackContextMenu {
-                track: track.clone(),
+                track: track,
                 spec,
                 is_open: *menu_open.read(),
                 on_open: move |_| menu_open.set(true),

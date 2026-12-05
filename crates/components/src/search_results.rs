@@ -44,7 +44,7 @@ pub fn SearchResults(
     let search_queue: Vec<Track> = sorted_tracks.iter().map(|(t, _)| t.clone()).collect();
     let currently_playing_path = {
         let idx = *ctrl.current_queue_index.read();
-        ctrl.get_track_at(idx).map(|track| track.path.clone())
+        ctrl.get_track_at(idx).map(|track| track.path)
     };
     let current_song_title = ctrl.current_song_title.read().clone();
     let current_song_artist = ctrl.current_song_artist.read().clone();
@@ -122,7 +122,7 @@ pub fn SearchResults(
                                     }
                                 }
                             }
-                            if let Some(extra) = extra_below.clone() {
+                            if let Some(extra) = extra_below {
                                 {extra}
                             }
                         },
@@ -164,7 +164,7 @@ pub fn SearchResults(
                                 rsx! {
                                     TrackRow {
                                         key: "{track_key}",
-                                        track: track.clone(),
+                                        track: track,
                                         cover_url: cover_url.clone(),
                                         row_num: Some(idx + 1),
                                         is_menu_open: is_menu_open,

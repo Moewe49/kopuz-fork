@@ -132,7 +132,7 @@ pub fn AddToPlaylistHost(
         let mut store = playlist_store.write();
         let entry = store.external_tracks.entry(playlist_id).or_default();
         if !entry.contains(&track.path) {
-            entry.push(track.path.clone());
+            entry.push(track.path);
         }
     };
 
@@ -141,7 +141,7 @@ pub fn AddToPlaylistHost(
         if let Some(pl) = store.playlists.iter_mut().find(|p| p.id == playlist_id)
             && !pl.tracks.contains(&track.path)
         {
-            pl.tracks.push(track.path.clone());
+            pl.tracks.push(track.path);
         }
     };
     let mut create_local = move |name: String, track: Track| {
@@ -151,7 +151,7 @@ pub fn AddToPlaylistHost(
             .push(reader::models::Playlist {
                 id: uuid::Uuid::new_v4().to_string(),
                 name,
-                tracks: vec![track.path.clone()],
+                tracks: vec![track.path],
                 cover_path: None,
             });
     };
@@ -214,7 +214,7 @@ pub fn AddToPlaylistHost(
     // full resync, and a failed one said nothing at all. Both read as "creating
     // a playlist doesn't work". Now the new playlist is inserted on success and
     // the backend's own error is surfaced on failure.
-    let mut server_create = move |name: String, track: Track| {
+    let server_create = move |name: String, track: Track| {
         let Some(item_id) = server_track_id(&track) else {
             show_toast(i18n::t("playlist_create_unsupported"));
             return;
@@ -295,7 +295,7 @@ pub fn AddToPlaylistHost(
     };
 
     let track_for_add = track.clone();
-    let track_for_create = track.clone();
+    let track_for_create = track;
 
     rsx! {
         PlaylistModal {

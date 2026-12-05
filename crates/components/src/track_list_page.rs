@@ -105,7 +105,7 @@ pub fn TrackListRow(
             }
 
             TrackContextMenu {
-                track: track.clone(),
+                track: track,
                 spec,
                 is_open: is_menu_open,
                 on_open: move |_| on_menu_open.call(()),

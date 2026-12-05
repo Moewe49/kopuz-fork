@@ -120,7 +120,7 @@ pub fn PlaylistDetail(
                     .or_else(|| server::soundcloud::track_from_path(&path.to_string_lossy()))
             })
             .collect();
-        let local_tracks_for_effect = local_tracks.clone();
+        let local_tracks_for_effect = local_tracks;
         use_effect(move || {
             tracks.set(local_tracks_for_effect.clone());
         });
@@ -192,11 +192,10 @@ pub fn PlaylistDetail(
                                         let duration_secs =
                                             item.run_time_ticks.unwrap_or(0) / 10_000_000;
                                         let mut path_str = format!("jellyfin:{}", item.id);
-                                        if let Some(tags) = &item.image_tags {
-                                            if let Some(tag) = tags.get("Primary") {
+                                        if let Some(tags) = &item.image_tags
+                                            && let Some(tag) = tags.get("Primary") {
                                                 path_str.push_str(&format!(":{}", tag));
                                             }
-                                        }
                                         let bitrate_kbps = item.audio_bitrate() / 1000;
                                         let bit_depth = item.audio_bit_depth();
                                         let format = item.audio_format();
@@ -371,16 +370,16 @@ pub fn PlaylistDetail(
     let mut confirm_delete = use_signal(|| false);
     let mut delete_busy = use_signal(|| false);
     let mut delete_error = use_signal(|| None::<String>);
-    let pid_for_delete = playlist_id.clone();
+    let pid_for_delete = playlist_id;
     let is_local_playlist = !is_jellyfin;
 
     rsx! {
         crate::track_list_view::TrackListView {
             name: playlist_name.clone(),
             on_delete_playlist: can_delete_playlist.then(|| EventHandler::new(move |_| confirm_delete.set(true))),
-            description: if is_jellyfin { i18n::t("server_playlist").to_string() } else { String::new() },
+            description: if is_jellyfin { i18n::t("server_playlist") } else { String::new() },
             cover_url: playlist_cover,
-            back_label: i18n::t("back_to_playlists").to_string(),
+            back_label: i18n::t("back_to_playlists"),
             tracks: tracks_val,
             library,
             playlist_store,
@@ -400,12 +399,11 @@ pub fn PlaylistDetail(
                             let path = file.path().to_path_buf();
                             if is_jellyfin {
                                 let conf = config.peek();
-                                if let Some(server) = &conf.server {
-                                    if let (Some(token), Some(user_id)) =
+                                if let Some(server) = &conf.server
+                                    && let (Some(token), Some(user_id)) =
                                         (&server.access_token, &server.user_id)
-                                    {
-                                        if server.service == MusicService::Jellyfin {
-                                            if let Ok(bytes) = std::fs::read(&path) {
+                                        && server.service == MusicService::Jellyfin
+                                            && let Ok(bytes) = std::fs::read(&path) {
                                                 let ext = path
                                                     .extension()
                                                     .and_then(|e| e.to_str())
@@ -422,9 +420,6 @@ pub fn PlaylistDetail(
                                                 let _ =
                                                     remote.set_playlist_image(&pid, bytes, ct).await;
                                             }
-                                        }
-                                    }
-                                }
                                 let mut store = playlist_store.write();
                                 if let Some(p) =
                                     store.jellyfin_playlists.iter_mut().find(|p| p.id == pid)
@@ -442,8 +437,8 @@ pub fn PlaylistDetail(
                 }
             },
             on_delete_track: move |idx: usize| {
-                if !is_jellyfin {
-                    if let Some(t) = tracks.read().get(idx).cloned() {
+                if !is_jellyfin
+                    && let Some(t) = tracks.read().get(idx).cloned() {
                         #[cfg(not(target_arch = "wasm32"))]
                         if std::fs::remove_file(&t.path).is_ok() {
                             library.write().remove_track(&t.path);
@@ -453,7 +448,6 @@ pub fn PlaylistDetail(
                             let _ = library.read().save(&lib_path);
                         }
                     }
-                }
             },
             on_selection_delete: move |paths: Vec<PathBuf>| {
                 if !is_jellyfin {
@@ -475,12 +469,10 @@ pub fn PlaylistDetail(
                         let mut store = playlist_store.write();
                         if let Some(playlist) =
                             store.playlists.iter_mut().find(|p| p.id == pid_for_remove)
-                        {
-                            if let Some(pos) = store_index_for_row(&playlist.tracks, &ui_paths, idx)
+                            && let Some(pos) = store_index_for_row(&playlist.tracks, &ui_paths, idx)
                             {
                                 playlist.tracks.remove(pos);
                             }
-                        }
                     } else {
                         let pid_clone = pid_for_remove.clone();
                         let entry_id_opt = t.playlist_item_id.clone();
@@ -493,8 +485,8 @@ pub fn PlaylistDetail(
                         let remove_idx = idx;
                         spawn(async move {
                             let conf = config.peek();
-                            if let Some(server) = &conf.server {
-                                if let (Some(token), Some(user_id)) =
+                            if let Some(server) = &conf.server
+                                && let (Some(token), Some(user_id)) =
                                     (&server.access_token, &server.user_id)
                                 {
                                     let removed = match server.service {
@@ -546,7 +538,6 @@ pub fn PlaylistDetail(
                                         }
                                     }
                                 }
-                            }
                         });
                     }
                 }
@@ -569,8 +560,8 @@ pub fn PlaylistDetail(
                     let pid = pid_for_move_up.clone();
                     spawn(async move {
                         let conf = config.peek();
-                        if let Some(server) = &conf.server {
-                            if let (Some(token), Some(user_id)) =
+                        if let Some(server) = &conf.server
+                            && let (Some(token), Some(user_id)) =
                                 (&server.access_token, &server.user_id)
                             {
                                 let moved_item =
@@ -616,7 +607,6 @@ pub fn PlaylistDetail(
                                     }
                                 }
                             }
-                        }
                     });
                 }
             },
@@ -638,8 +628,8 @@ pub fn PlaylistDetail(
                     let pid = pid_for_move_down.clone();
                     spawn(async move {
                         let conf = config.peek();
-                        if let Some(server) = &conf.server {
-                            if let (Some(token), Some(user_id)) =
+                        if let Some(server) = &conf.server
+                            && let (Some(token), Some(user_id)) =
                                 (&server.access_token, &server.user_id)
                             {
                                 let moved_item =
@@ -685,7 +675,6 @@ pub fn PlaylistDetail(
                                     }
                                 }
                             }
-                        }
                     });
                 }
             },
@@ -724,7 +713,7 @@ pub fn PlaylistDetail(
                             class: "px-4 py-2 rounded-lg bg-red-500/90 hover:bg-red-500 text-white text-sm font-medium transition-colors disabled:opacity-50",
                             disabled: delete_busy(),
                             onclick: {
-                                let pid = pid_for_delete.clone();
+                                let pid = pid_for_delete;
                                 move |_| {
                                     let pid = pid.clone();
                                     // Local playlist: nothing server-side to do.
@@ -748,7 +737,7 @@ pub fn PlaylistDetail(
                                         .as_ref()
                                         .and_then(|s| s.access_token.clone())
                                         .unwrap_or_default();
-                                    let pid_srv = pid.clone();
+                                    let pid_srv = pid;
                                     delete_busy.set(true);
                                     delete_error.set(None);
                                     spawn(async move {

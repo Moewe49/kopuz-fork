@@ -44,9 +44,9 @@ pub fn FolderDetail(
     rsx! {
         crate::track_list_view::TrackListView {
             name: folder_name,
-            description: i18n::t("folder_playlist").to_string(),
+            description: i18n::t("folder_playlist"),
             cover_url,
-            back_label: i18n::t("back_to_playlists").to_string(),
+            back_label: i18n::t("back_to_playlists"),
             tracks: folder_tracks,
             library,
             playlist_store,

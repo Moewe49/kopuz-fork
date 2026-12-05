@@ -17,7 +17,7 @@ pub fn SearchGenres(
                             key: "{genre}",
                             class: "aspect-video bg-white/5 border border-white/10 rounded-xl p-4 cursor-pointer hover:bg-white/10 transition-all flex items-end relative overflow-hidden group content-visibility-auto",
                             onclick: {
-                                let genre = genre.clone();
+                                let genre = genre;
                                 move |_| on_select_genre.call(genre.clone())
                             },
                             if let Some(url) = cover_url {

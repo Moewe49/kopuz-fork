@@ -40,7 +40,7 @@ pub fn SearchGenreDetail(
         sorted_genre_tracks.iter().map(|(t, _)| t.clone()).collect();
     let currently_playing_path = {
         let idx = *ctrl.current_queue_index.read();
-        ctrl.get_track_at(idx).map(|track| track.path.clone())
+        ctrl.get_track_at(idx).map(|track| track.path)
     };
     let current_song_title = ctrl.current_song_title.read().clone();
     let current_song_artist = ctrl.current_song_artist.read().clone();
@@ -96,7 +96,7 @@ pub fn SearchGenreDetail(
                                 style: "color: rgba(255,255,255,0.45);",
                                 {
                                     if genre_tracks.len() == 1 {
-                                        i18n::t("track_count_singular").to_string()
+                                        i18n::t("track_count_singular")
                                     } else {
                                         i18n::t_with("track_count", &[("count", genre_tracks.len().to_string())])
                                     }
@@ -158,7 +158,7 @@ pub fn SearchGenreDetail(
                              p { class: "text-slate-400",
                                  {
                                      if genre_tracks.len() == 1 {
-                                         i18n::t("track_count_singular").to_string()
+                                         i18n::t("track_count_singular")
                                      } else {
                                          i18n::t_with("track_count", &[("count", genre_tracks.len().to_string())])
                                      }
@@ -221,7 +221,7 @@ pub fn SearchGenreDetail(
                              rsx! {
                                  TrackRow {
                                      key: "{idx}-{track_key}",
-                                     track: track.clone(),
+                                     track: track,
                                      cover_url: cover_url.clone(),
                                      row_num: Some(idx + 1),
                                      is_menu_open: is_menu_open,

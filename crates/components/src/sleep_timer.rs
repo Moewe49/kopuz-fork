@@ -57,9 +57,9 @@ pub fn SleepTimerButton(#[props(default = false)] large: bool) -> Element {
         "w-full text-left px-2 py-1.5 rounded text-xs"
     };
     let title = match remaining_min {
-        Some(m) => i18n::t_with("sleep_timer_left", &[("minutes", m.to_string())]).to_string(),
-        None if is_eot => i18n::t("sleep_timer_end_of_track").to_string(),
-        None => i18n::t("sleep_timer").to_string(),
+        Some(m) => i18n::t_with("sleep_timer_left", &[("minutes", m.to_string())]),
+        None if is_eot => i18n::t("sleep_timer_end_of_track"),
+        None => i18n::t("sleep_timer"),
     };
 
     rsx! {

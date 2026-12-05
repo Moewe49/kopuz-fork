@@ -53,15 +53,15 @@ pub fn AlbumDetails(
     let cover_reset_action = if current_cover.is_some() {
         let aid = aid.clone();
         let rollback_cover = current_cover.clone();
-        let delete_cover = current_cover.clone();
-        let cover_cache = cover_cache.clone();
-        let lib_path = lib_path.clone();
+        let delete_cover = current_cover;
+        let cover_cache = cover_cache;
+        let lib_path = lib_path;
         Some(rsx! {
             button {
                 class: "inline-flex items-center justify-center h-9 w-9 rounded-full text-sm font-medium transition-colors border border-white/12 hover:bg-white/10",
                 style: "color: var(--color-white); opacity: 0.6;",
-                aria_label: i18n::t("remove_cover").to_string(),
-                title: i18n::t("remove_cover").to_string(),
+                aria_label: i18n::t("remove_cover"),
+                title: i18n::t("remove_cover"),
                 onclick: move |_| {
                     let aid = aid.clone();
                     let delete_cover = delete_cover.clone();
@@ -107,7 +107,7 @@ pub fn AlbumDetails(
                 description: album_artist,
                 cover_url,
                 is_album: true,
-                back_label: i18n::t("back_to_albums").to_string(),
+                back_label: i18n::t("back_to_albums"),
                 tracks,
                 library,
                 playlist_store,

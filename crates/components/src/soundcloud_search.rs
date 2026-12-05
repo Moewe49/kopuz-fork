@@ -148,7 +148,7 @@ fn SoundCloudRow(track: Track) -> Element {
                 span { class: "text-xs text-slate-400 truncate", "{track.artist}" }
             }
             TrackContextMenu {
-                track: track.clone(),
+                track: track,
                 spec,
                 is_open: *menu_open.read(),
                 on_open: move |_| menu_open.set(true),
