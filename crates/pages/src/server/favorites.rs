@@ -418,8 +418,9 @@ pub fn JellyfinFavorites(
                                 let pid = playlist_id;
                             spawn(async move {
                                 let mut tally = components::playlist_add::PlaylistAddTally::for_server(&playlist_store.peek(), &pid);
-                                let conf = config.peek();
-                                if let Some(server) = &conf.server {
+                                let server = config.peek().server.clone();
+                                let device_id = config.peek().device_id.clone();
+                                if let Some(server) = &server {
                                     if let (Some(token), Some(user_id)) = (&server.access_token, &server.user_id) {
                                         for path in selected_paths {
                                             let parts: Vec<&str> = path.to_str().unwrap_or_default().split(':').collect();
@@ -430,7 +431,7 @@ pub fn JellyfinFavorites(
                                                             let remote = JellyfinClient::new(
                                                                 &server.url,
                                                                 Some(token),
-                                                                &conf.device_id,
+                                                                &device_id,
                                                                 Some(user_id),
                                                             );
                                                             tally.add(item_id, remote.add_to_playlist(&pid, item_id)).await;
@@ -470,8 +471,9 @@ pub fn JellyfinFavorites(
                         if !selected_paths.is_empty() {
                             let playlist_name = name;
                             spawn(async move {
-                                let conf = config.peek();
-                                if let Some(server) = &conf.server {
+                                let server = config.peek().server.clone();
+                                let device_id = config.peek().device_id.clone();
+                                if let Some(server) = &server {
                                     if let (Some(token), Some(user_id)) = (&server.access_token, &server.user_id) {
                                         let item_ids: Vec<String> = selected_paths
                                             .iter()
@@ -492,7 +494,7 @@ pub fn JellyfinFavorites(
                                                     let remote = JellyfinClient::new(
                                                         &server.url,
                                                         Some(token),
-                                                        &conf.device_id,
+                                                        &device_id,
                                                         Some(user_id),
                                                     );
                                                     let _ = remote

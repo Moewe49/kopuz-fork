@@ -105,8 +105,9 @@ pub fn JellyfinSearch(
                             let pid = playlist_id;
                             spawn(async move {
                                 let mut tally = components::playlist_add::PlaylistAddTally::for_server(&playlist_store.peek(), &pid);
-                                let conf = config.peek();
-                                if let Some(server) = &conf.server {
+                                let server = config.peek().server.clone();
+                                let device_id = config.peek().device_id.clone();
+                                if let Some(server) = &server {
                                     let Some(token) = server.access_token.as_ref() else { return; };
                                     let parts: Vec<&str> = path_clone
                                         .to_str()
@@ -121,7 +122,7 @@ pub fn JellyfinSearch(
                                                 let remote = server::jellyfin::JellyfinClient::new(
                                                     &server.url,
                                                     Some(token),
-                                                    &conf.device_id,
+                                                    &device_id,
                                                     Some(user_id),
                                                 );
                                                 tally.add(item_id, remote.add_to_playlist(&pid, item_id)).await;
@@ -157,8 +158,9 @@ pub fn JellyfinSearch(
                             let path_clone = path;
                             let playlist_name = name;
                             spawn(async move {
-                                let conf = config.peek();
-                                if let Some(server) = &conf.server {
+                                let server = config.peek().server.clone();
+                                let device_id = config.peek().device_id.clone();
+                                if let Some(server) = &server {
                                     let Some(token) = server.access_token.as_ref() else { return; };
                                     let parts: Vec<&str> = path_clone
                                         .to_str()
@@ -173,7 +175,7 @@ pub fn JellyfinSearch(
                                                 let remote = server::jellyfin::JellyfinClient::new(
                                                     &server.url,
                                                     Some(token),
-                                                    &conf.device_id,
+                                                    &device_id,
                                                     Some(user_id),
                                                 );
                                                 let _ = remote

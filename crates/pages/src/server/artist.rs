@@ -408,8 +408,9 @@ pub fn JellyfinArtist(
                                     let pid = playlist_id;
                                     spawn(async move {
                                         let mut tally = components::playlist_add::PlaylistAddTally::for_server(&playlist_store.peek(), &pid);
-                                        let conf = config.peek();
-                                        if let Some(server) = &conf.server {
+                                        let server = config.peek().server.clone();
+                                        let device_id = config.peek().device_id.clone();
+                                        if let Some(server) = &server {
                                             let Some(token) = server.access_token.as_ref() else { return; };
                                             match server.service {
                                                 MusicService::Jellyfin => {
@@ -417,7 +418,7 @@ pub fn JellyfinArtist(
                                                     let remote = JellyfinClient::new(
                                                         &server.url,
                                                         Some(token),
-                                                        &conf.device_id,
+                                                        &device_id,
                                                         Some(user_id),
                                                     );
                                                     for path in selected_paths {
@@ -484,8 +485,9 @@ pub fn JellyfinArtist(
                                 if !selected_paths.is_empty() {
                                     let playlist_name = name;
                                     spawn(async move {
-                                        let conf = config.peek();
-                                        if let Some(server) = &conf.server {
+                                        let server = config.peek().server.clone();
+                                        let device_id = config.peek().device_id.clone();
+                                        if let Some(server) = &server {
                                             let Some(token) = server.access_token.as_ref() else { return; };
                                             let item_ids: Vec<String> = selected_paths.iter().filter_map(|p| {
                                                 let parts: Vec<&str> = p.to_str()?.split(':').collect();
@@ -499,7 +501,7 @@ pub fn JellyfinArtist(
                                                         let remote = JellyfinClient::new(
                                                             &server.url,
                                                             Some(token),
-                                                            &conf.device_id,
+                                                            &device_id,
                                                             Some(user_id),
                                                         );
                                                         let _ = remote
@@ -586,8 +588,9 @@ pub fn JellyfinArtist(
                                         let pid = playlist_id;
                                         spawn(async move {
                                             let mut tally = components::playlist_add::PlaylistAddTally::for_server(&playlist_store.peek(), &pid);
-                                            let conf = config.peek();
-                                            if let Some(server) = &conf.server {
+                                            let server = config.peek().server.clone();
+                                            let device_id = config.peek().device_id.clone();
+                                            if let Some(server) = &server {
                                                 let Some(token) = server.access_token.as_ref() else { return; };
                                                 match server.service {
                                                     MusicService::Jellyfin => {
@@ -595,7 +598,7 @@ pub fn JellyfinArtist(
                                                         let remote = JellyfinClient::new(
                                                             &server.url,
                                                             Some(token),
-                                                            &conf.device_id,
+                                                            &device_id,
                                                             Some(user_id),
                                                         );
                                                         for path in paths {
@@ -659,8 +662,9 @@ pub fn JellyfinArtist(
                                         })
                                         .unwrap_or_default();
                                     spawn(async move {
-                                        let conf = config.peek();
-                                        if let Some(server) = &conf.server {
+                                        let server = config.peek().server.clone();
+                                        let device_id = config.peek().device_id.clone();
+                                        if let Some(server) = &server {
                                             let Some(token) = server.access_token.as_ref() else { return; };
                                             let item_ids: Vec<String> = paths.iter().filter_map(|p| {
                                                 let parts: Vec<&str> = p.to_str()?.split(':').collect();
@@ -674,7 +678,7 @@ pub fn JellyfinArtist(
                                                         let remote = JellyfinClient::new(
                                                             &server.url,
                                                             Some(token),
-                                                            &conf.device_id,
+                                                            &device_id,
                                                             Some(user_id),
                                                         );
                                                         let _ = remote
