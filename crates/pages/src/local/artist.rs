@@ -58,12 +58,15 @@ pub fn LocalArtist(
                 .entry(normalize_artist_key(&album.artist))
                 .or_insert_with(|| (album.artist.clone(), album.cover_path.clone()));
         }
+        let album_covers: HashMap<&str, Option<PathBuf>> = lib
+            .albums
+            .iter()
+            .map(|a| (a.id.as_str(), a.cover_path.clone()))
+            .collect();
         for track in &lib.tracks {
-            let cover = lib
-                .albums
-                .iter()
-                .find(|a| a.id == track.album_id)
-                .and_then(|a| a.cover_path.clone());
+            let cover = album_covers
+                .get(track.album_id.as_str())
+                .and_then(|c| c.clone());
             for artist in &track.artists {
                 artist_map
                     .entry(normalize_artist_key(artist))
@@ -90,7 +93,7 @@ pub fn LocalArtist(
             artist_map.insert(normalized, (display_name, Some(image_path.clone())));
         }
         let mut artists: Vec<_> = artist_map.into_values().collect();
-        artists.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+        artists.sort_by_cached_key(|a| a.0.to_lowercase());
         artists
     });
 

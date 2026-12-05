@@ -188,7 +188,7 @@ pub fn JellyfinArtist(
                 })
             })
             .collect();
-        artists.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+        artists.sort_by_cached_key(|a| a.0.to_lowercase());
         artists
     });
 

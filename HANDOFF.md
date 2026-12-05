@@ -20,7 +20,8 @@ Build: cmake der VS Build Tools auf PATH (siehe Lauf 4). Abnahme immer pro Crate
   EINE vorab gebaute `HashMap<&str, Option<PathBuf>>` (album.id.as_str() -> album.cover_path.clone()) vor der Schleife.
 - local/artist.rs ~Z.93 und server/artist.rs ~Z.191: `artists.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()))`
   -> `artists.sort_by_cached_key(|a| a.0.to_lowercase())` (gleiches Ergebnis, stabil).
-- Abnahme: `cargo check -p pages` gruen UND `cargo test -p pages` gruen. Status: offen.
+- Abnahme: `cargo check -p pages` gruen UND `cargo test -p pages` gruen. Status: fertig (2026-12-05, abgenommen: check gruen,
+  test 25/25 gruen; Hinweis: opusic-sys braucht cmake der VS Build Tools auf PATH, sonst Skript-Fehler).
 
 ### P2 – showcase-Sortierung ohne Track-Klone (worker-fw)
 - Datei: crates/components/src/showcase.rs. Keine anderen (Aufrufer bleiben unveraendert, Signaturen der pub fns gleich).
@@ -33,7 +34,7 @@ Build: cmake der VS Build Tools auf PATH (siehe Lauf 4). Abnahme immer pro Crate
 - Neue Tests in `#[cfg(test)] mod tests` am Dateiende (Hilfsfn baut Track mit allen Feldern):
   1) Title Asc ["b","A","c"] -> Indizes [1,0,2]; 2) Title Desc -> [2,0,1]; 3) sort_state None -> [0,1,2];
   4) gleiche Titel "x","X" Asc -> Originalreihenfolge [0,1]; 5) sorted_track_pairs liefert dieselbe Reihenfolge wie 1).
-- Abnahme: `cargo test -p components showcase` gruen. Status: offen.
+- Abnahme: `cargo test -p components showcase` gruen. Status: fertig (2026-12-05, abgenommen: 5/5 Tests gruen).
 
 ### P3 – MusicBrainz: HTTP-Client wiederverwenden (worker-pc)
 - Datei: crates/utils/src/musicbrainz.rs. Vorbild: crates/utils/src/lyrics.rs `fn http_client()` (~Z.655-666, OnceLock).
