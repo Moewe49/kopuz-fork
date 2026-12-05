@@ -5,6 +5,8 @@ Fork schneller/kuerzer machen. Claude nur Uebersicht + Zusammenfuehrung.
 Build: cmake ist ueber ~/.cargo/config.toml `[env] CMAKE` gesetzt – nichts auf PATH legen, nicht danach suchen.
 Abnahme immer pro Crate (`cargo test -p <crate>`), nie die ganze Workspace-Suite.
 Erledigte Pakete stehen nur als Einzeiler unten; Details im Commit (`git show <hash>`).
+Stand 2026-12-06: 18 perf/fix/refactor-Commits, 69 Dateien, `cargo check --workspace --all-targets` gruen,
+467 Tests gruen (pages, components, utils, server, reader, hooks, kopuz, player, config). Branch ist nicht gepusht.
 
 ## Offene Pakete
 
@@ -42,6 +44,20 @@ Erledigte Pakete stehen nur als Einzeiler unten; Details im Commit (`git show <h
 | D1 | P16 direkt worker-fw | ohne Orchestrator | ~7 min | – | gruen |
 | D2 | P15 direkt worker-pc, Auftrag "finde selbst" | ohne Orchestrator | >25 min abgebr. | – | 0 Aenderungen (CRLF/BOM-Analyse, Compaction) |
 | D3 | P15 direkt worker-pc, exakte Zeilenliste | ohne Orchestrator | 3:30 min | – | gruen |
+| D4 | P17a/P17b direkt, crate-getrennt (pages / components) | ohne Orchestrator | ~11 min | – | 2/2 gruen |
+| Scout3/4 | Agent scout (PC) reader+config+radio+embed / player+hooks+kopuz | – | 7 / 9 min | – | 6 + 5 verifizierte Funde |
+| O5 | P18-P20 (/fortsetzen), inkl. neuer Logik P18 | Warteschlangen | 10:17 min | 73 / 56 / 4 % | 3/3 gruen, 0 Korrekturen |
+| Review | Claude-Workflow, 3 Blickwinkel + Verifikation, ganzer Diff | – | 1,5 min | – | 0 bestaetigte Defekte, 4 widerlegte Randfaelle |
 
 ## Naechste Schritte fuer Qwen
-(wird bei Abbruch gefuellt)
+Kandidaten aus Scout3/4 – vor dem Start von Claude (oder einem PC-Scout) mit exakten `datei:zeile` + Abnahme in
+"Offene Pakete" ausformulieren lassen (nie "finde selbst" an einen Worker geben):
+1. crates/hooks/src/use_search_data.rs ~Z.427: ganze Library wird vor jeder (nicht-leeren) Suche geklont -> Arc/Memo.
+2. crates/reader/src/metadata.rs ~Z.194 und ~Z.570: `library.albums.iter().find(|a| a.id == album_id)` pro Track beim Scan
+   -> Album-Index (HashMap id -> usize) in Library oder im Scanner.
+3. crates/hooks/src/use_library_items.rs ~Z.54-79: Sortier-Keys (lowercase) bei jeder Library-Aenderung neu berechnet.
+4. crates/embed/src/job.rs ~Z.139: `VectorStore::load` (MB-gross, sync) direkt im async `analyse` -> spawn_blocking.
+5. crates/components/src/track_list_view.rs ~Z.64-71: 8 Klone von `props.tracks` pro Render -> ein Arc.
+6. crates/components/src/normal|modern/showcase.rs: `Path::exists()` je Track im Render (all_downloaded).
+7. Rest-Clippy (nicht automatisch): collapsible_if in pages, `holding ... across await` ist erledigt.
+Nicht machen (geprueft): radio/registry.rs tokio::fs (kein fs-Feature, WASM), reader/scanner.rs existing_paths (ist HashSet).
