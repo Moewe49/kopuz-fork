@@ -10,18 +10,7 @@ Stand 2026-12-06: 18 perf/fix/refactor-Commits, 69 Dateien, `cargo check --works
 
 ## Offene Pakete
 
-### P21 – embed: Vektor-Store nicht im async-Executor laden (worker-pc, direkt)
-- Datei: crates/embed/src/job.rs, Fn `analyse` (~Z.139-141). Vorbild: dieselbe Datei Z.191 (`tokio::task::block_in_place`).
-- `let mut store = VectorStore::load(&paths.store, N_STYLES).map_err(|e| format!("vector store: {e}"))?;` ->
-  `let mut store = tokio::task::block_in_place(|| VectorStore::load(&paths.store, N_STYLES)).map_err(|e| format!("vector store: {e}"))?;`
-  und die naechste Zeile `let mut labels = server::mixes::load_labels(&paths.labels);` ebenso in `tokio::task::block_in_place(|| ...)`.
-- Abnahme: `cargo check -p embed --features job` gruen UND `cargo test -p embed --features job` gruen.
-  Commit nur job.rs: `perf: P21 load vector store off the async executor`.
-
-### P22 – pages: automatische Clippy-Vereinfachungen (worker-fw, direkt)
-- Befehl genau so: `cargo clippy --fix --lib -p pages --allow-dirty --allow-staged -- -A clippy::all -A unused_variables -W clippy::collapsible_if -W clippy::redundant_closure`
-- Nur Aenderungen unter crates/pages behalten (`git status` pruefen; fremde Dateien NICHT zuruecksetzen, nur melden).
-- Abnahme: `cargo check -p pages` gruen UND `cargo test -p pages` gruen. Commit nur crates/pages: `refactor: P22 clippy collapsible_if/redundant_closure (pages)`.
+(keine)
 
 ## Erledigt
 | ID | Inhalt | Commit |
@@ -30,6 +19,8 @@ Stand 2026-12-06: 18 perf/fix/refactor-Commits, 69 Dateien, `cargo check --works
 | P18+P19 | kopuz: Queue-Snapshot nur bei echter Aenderung + Anker-IDs per HashSet (5 Tests) | f91a8e26 |
 | P11 | pages: redundante Klone entfernt, 0 redundant_clone-Warnungen (27 Dateien) | 406d592e |
 | P12+P13 | components: redundante Klone + 5-Linten-Vereinfachungen (32 Dateien) | 2de53383 |
+| P21 | embed: Vektor-Store/Labels per block_in_place statt im async-Executor laden | d299cee9 |
+| P22 | pages: clippy collapsible_if/redundant_closure (14 Dateien, -21 Zeilen) | 7856ba37 |
 | P15 | 13 No-op-Neubindungen `let x = x;` geloescht | 5ee2632b |
 | P17a/b | Config-Borrow nicht mehr ueber await gehalten (16 Stellen, pages+components) | 4ea61547, b1b3e75e |
 | P16 | reader: doppelte Sidecar-/Ordner-Cover-Suche in eine Fn, 1 Test | 02879882 |
@@ -58,7 +49,13 @@ Stand 2026-12-06: 18 perf/fix/refactor-Commits, 69 Dateien, `cargo check --works
 | D4 | P17a/P17b direkt, crate-getrennt (pages / components) | ohne Orchestrator | ~11 min | – | 2/2 gruen |
 | Scout3/4 | Agent scout (PC) reader+config+radio+embed / player+hooks+kopuz | – | 7 / 9 min | – | 6 + 5 verifizierte Funde |
 | O5 | P18-P20 (/fortsetzen), inkl. neuer Logik P18 | Warteschlangen | 10:17 min | 73 / 56 / 4 % | 3/3 gruen, 0 Korrekturen |
+| D5/D6 | P21 (PC) + P22 (FW) direkt, mit guard.ts + watchdog.ps1 (ereignisgesteuert) | ohne Orchestrator | 3:30 / 6:30 min | – | 2/2 gruen, 0 Guard-Eingriffe, DONE-Ereignis sofort beim Supervisor |
 | Review | Claude-Workflow, 3 Blickwinkel + Verifikation, ganzer Diff | – | 1,5 min | – | 0 bestaetigte Defekte, 4 widerlegte Randfaelle |
+
+## Setup seit Lauf 6
+- Supervisor startet `C:i\scripts\watchdog.ps1` (Monitor) statt fester Wartezeiten; OpenCode-Plugin
+  `~/.config/opencode/plugins/guard.ts` erkennt Loops/Stillstand/vollen Kontext und gibt Workern das Tool `escalate`.
+- Agenten ohne Denkphase getestet und verworfen (mehr Tool-Runden, langsamer): ~/.config/opencode/agents.experiments/README.txt.
 
 ## Naechste Schritte fuer Qwen
 Kandidaten aus Scout3/4 – vor dem Start von Claude (oder einem PC-Scout) mit exakten `datei:zeile` + Abnahme in
@@ -67,8 +64,7 @@ Kandidaten aus Scout3/4 – vor dem Start von Claude (oder einem PC-Scout) mit e
 2. crates/reader/src/metadata.rs ~Z.194 und ~Z.570: `library.albums.iter().find(|a| a.id == album_id)` pro Track beim Scan
    -> Album-Index (HashMap id -> usize) in Library oder im Scanner.
 3. crates/hooks/src/use_library_items.rs ~Z.54-79: Sortier-Keys (lowercase) bei jeder Library-Aenderung neu berechnet.
-4. crates/embed/src/job.rs ~Z.139: `VectorStore::load` (MB-gross, sync) direkt im async `analyse` -> spawn_blocking.
 5. crates/components/src/track_list_view.rs ~Z.64-71: 8 Klone von `props.tracks` pro Render -> ein Arc.
 6. crates/components/src/normal|modern/showcase.rs: `Path::exists()` je Track im Render (all_downloaded).
-7. Rest-Clippy (nicht automatisch): collapsible_if in pages, `holding ... across await` ist erledigt.
+7. Rest-Clippy: collapsible_if/redundant_closure in pages erledigt (P22); components/player/utils noch offen.
 Nicht machen (geprueft): radio/registry.rs tokio::fs (kein fs-Feature, WASM), reader/scanner.rs existing_paths (ist HashSet).
