@@ -398,8 +398,9 @@ pub fn PlaylistDetail(
                         if let Some(file) = file {
                             let path = file.path().to_path_buf();
                             if is_jellyfin {
-                                let conf = config.peek();
-                                if let Some(server) = &conf.server
+                                let server = config.peek().server.clone();
+                                let device_id = config.peek().device_id.clone();
+                                if let Some(server) = &server
                                     && let (Some(token), Some(user_id)) =
                                         (&server.access_token, &server.user_id)
                                         && server.service == MusicService::Jellyfin
@@ -414,7 +415,7 @@ pub fn PlaylistDetail(
                                                 let remote = server::jellyfin::JellyfinClient::new(
                                                     &server.url,
                                                     Some(token),
-                                                    &conf.device_id,
+                                                    &device_id,
                                                     Some(user_id),
                                                 );
                                                 let _ =
@@ -484,8 +485,9 @@ pub fn PlaylistDetail(
                             .map(|s| s.to_string());
                         let remove_idx = idx;
                         spawn(async move {
-                            let conf = config.peek();
-                            if let Some(server) = &conf.server
+                            let server = config.peek().server.clone();
+                            let device_id = config.peek().device_id.clone();
+                            if let Some(server) = &server
                                 && let (Some(token), Some(user_id)) =
                                     (&server.access_token, &server.user_id)
                                 {
@@ -508,7 +510,7 @@ pub fn PlaylistDetail(
                                                 let remote = server::jellyfin::JellyfinClient::new(
                                                     &server.url,
                                                     Some(token),
-                                                    &conf.device_id,
+                                                    &device_id,
                                                     Some(user_id),
                                                 );
                                                 remote
@@ -559,8 +561,9 @@ pub fn PlaylistDetail(
                     let track_list = tracks.read().clone();
                     let pid = pid_for_move_up.clone();
                     spawn(async move {
-                        let conf = config.peek();
-                        if let Some(server) = &conf.server
+                        let server = config.peek().server.clone();
+                        let device_id = config.peek().device_id.clone();
+                        if let Some(server) = &server
                             && let (Some(token), Some(user_id)) =
                                 (&server.access_token, &server.user_id)
                             {
@@ -573,11 +576,11 @@ pub fn PlaylistDetail(
                                             let remote = server::jellyfin::JellyfinClient::new(
                                                 &server.url,
                                                 Some(token),
-                                                &conf.device_id,
-                                                Some(user_id),
-                                            );
-                                            let _ = remote
-                                                .move_playlist_item(&pid, &item_id, idx - 1)
+                                                    &device_id,
+                                                    Some(user_id),
+                                                );
+                                                let _ = remote
+                                                    .move_playlist_item(&pid, &item_id, idx - 1)
                                                 .await;
                                         }
                                     }
@@ -627,8 +630,9 @@ pub fn PlaylistDetail(
                     let track_list = tracks.read().clone();
                     let pid = pid_for_move_down.clone();
                     spawn(async move {
-                        let conf = config.peek();
-                        if let Some(server) = &conf.server
+                        let server = config.peek().server.clone();
+                        let device_id = config.peek().device_id.clone();
+                        if let Some(server) = &server
                             && let (Some(token), Some(user_id)) =
                                 (&server.access_token, &server.user_id)
                             {
@@ -641,11 +645,11 @@ pub fn PlaylistDetail(
                                             let remote = server::jellyfin::JellyfinClient::new(
                                                 &server.url,
                                                 Some(token),
-                                                &conf.device_id,
-                                                Some(user_id),
-                                            );
-                                            let _ = remote
-                                                .move_playlist_item(&pid, &item_id, idx + 1)
+                                                    &device_id,
+                                                    Some(user_id),
+                                                );
+                                                let _ = remote
+                                                    .move_playlist_item(&pid, &item_id, idx + 1)
                                                 .await;
                                         }
                                     }
