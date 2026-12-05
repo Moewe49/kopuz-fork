@@ -40,13 +40,16 @@ Build: cmake der VS Build Tools auf PATH (siehe Lauf 4). Abnahme immer pro Crate
 - Datei: crates/utils/src/musicbrainz.rs. Vorbild: crates/utils/src/lyrics.rs `fn http_client()` (~Z.655-666, OnceLock).
 - ~Z.33: `reqwest::Client::builder()...build().ok()?` pro Aufruf ersetzen durch private `fn http_client() -> reqwest::Client`
   mit `static CLIENT: std::sync::OnceLock<reqwest::Client>`, gleiche Timeouts (connect 5 s, total 15 s), `.clone()` zurueck.
-- Abnahme: `cargo check -p utils` gruen UND `cargo test -p utils` gruen. Status: offen.
+- Abnahme: `cargo check -p utils` gruen UND `cargo test -p utils` gruen. Status: fertig (2026-12-05, abgenommen: check gruen,
+  test 31/31 gruen).
 
 ### P4 – deps: Bin-Verzeichnis nur einmal anlegen (worker-fw)
 - Datei: crates/server/src/deps.rs. Vorbild: OnceLock-Muster wie in P3.
 - `managed_bin_dir()` (~Z.24): Ergebnis in `static DIR: std::sync::OnceLock<PathBuf>` cachen; ProjectDirs-Aufloesung und
   `create_dir_all` nur beim ersten Aufruf. Rueckgabe weiter `PathBuf` (`.clone()`), Signatur unveraendert.
-- Abnahme: `cargo check -p server` gruen UND `cargo test -p server deps` gruen. Status: offen.
+- Abnahme: `cargo check -p server` gruen UND `cargo test -p server deps` gruen.
+  Status: fertig (2026-12-05, abgenommen: check gruen, test deps 1/1 gruen; eigener Test managed_bin_dir_is_cached_and_created
+  in deps.rs ergaenzt; 1 vorbestehende Warnung in soundcloud/native.rs unbetaetigt).
 
 ## Messungen Orchestrator
 | Lauf | Aufgabe | Worker | Dauer | Ergebnis |
