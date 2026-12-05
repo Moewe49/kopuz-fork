@@ -5,7 +5,7 @@ use lofty::picture::{Picture, PictureType};
 use lofty::prelude::*;
 use lofty::tag::ItemKey;
 use lofty::{file::TaggedFile, probe::Probe, properties::FileProperties, tag::Tag};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use symphonia::core::formats::FormatOptions;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::io::MediaSourceStream;
@@ -170,6 +170,24 @@ pub fn extract_metadata(
     }
 }
 
+/// Look for a sidecar image named after the track (same stem, one of the
+/// common image extensions), falling back to a generic folder cover in the
+/// track's directory.
+fn sidecar_or_folder_cover(track_path: &Path) -> Option<PathBuf> {
+    let parent = track_path.parent()?;
+    let stem = track_path.file_stem().and_then(|s| s.to_str());
+    let extensions = ["jpg", "jpeg", "png", "webp"];
+    if let Some(stem) = stem {
+        for ext in &extensions {
+            let candidate = parent.join(stem).with_extension(ext);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    find_folder_cover(parent)
+}
+
 pub fn read(track_path: &Path, cover_cache: &Path, library: &mut Library) -> Option<Track> {
     let tagged_file = match Probe::open(track_path).ok()?.read() {
         Ok(tagged_file) => tagged_file,
@@ -200,19 +218,7 @@ pub fn read(track_path: &Path, cover_cache: &Path, library: &mut Library) -> Opt
         if let Some(picture) = extract_embedded_cover(&tagged_file, tag) {
             let extension = picture.mime_type().and_then(|mime_type| mime_type.ext());
             cover = save_cover(&album_id, picture.data(), extension, cover_cache).ok();
-        } else if let Some(folder_cover) = track_path.parent().and_then(|parent| {
-            let stem = track_path.file_stem().and_then(|s| s.to_str());
-            let extensions = ["jpg", "jpeg", "png", "webp"];
-            if let Some(stem) = stem {
-                for ext in &extensions {
-                    let candidate = parent.join(stem).with_extension(ext);
-                    if candidate.is_file() {
-                        return Some(candidate);
-                    }
-                }
-            }
-            find_folder_cover(parent)
-        }) {
+        } else if let Some(folder_cover) = sidecar_or_folder_cover(track_path) {
             cover = Some(folder_cover);
         }
     }
@@ -571,19 +577,7 @@ fn read_with_symphonia(
     let album_exists = album.is_some();
     let needs_cover = album.and_then(|album| album.cover_path.as_ref()).is_none();
     let cover = if needs_cover {
-        track_path.parent().and_then(|parent| {
-            let stem = track_path.file_stem().and_then(|s| s.to_str());
-            let extensions = ["jpg", "jpeg", "png", "webp"];
-            if let Some(stem) = stem {
-                for ext in &extensions {
-                    let candidate = parent.join(stem).with_extension(ext);
-                    if candidate.is_file() {
-                        return Some(candidate);
-                    }
-                }
-            }
-            find_folder_cover(parent)
-        })
+        sidecar_or_folder_cover(track_path)
     } else {
         None
     };
@@ -615,4 +609,29 @@ fn read_with_symphonia(
     library.add_track(track.clone());
     let _ = cover_cache;
     Some(track)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs::File;
+
+    #[test]
+    fn sidecar_or_folder_cover_finds_sibling_image() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir_path = std::env::temp_dir().join(format!("kopuz_p16_cover_{nanos}"));
+        std::fs::create_dir_all(&dir_path).unwrap();
+
+        let track = dir_path.join("song.flac");
+        let cover = dir_path.join("song.jpg");
+        File::create(&track).unwrap();
+        File::create(&cover).unwrap();
+
+        assert_eq!(sidecar_or_folder_cover(&track), Some(cover));
+
+        let _ = std::fs::remove_dir_all(&dir_path);
+    }
 }
