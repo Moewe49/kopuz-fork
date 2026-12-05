@@ -12,7 +12,7 @@ Build: cmake der VS Build Tools auf PATH (siehe Lauf 4). Abnahme immer pro Crate
 | ID | Ziel | Dateien | Abnahme | Status | Worker |
 |----|------|---------|---------|--------|--------|
 | S1 | Kandidaten pages+components | – (nur lesen) | Liste datei:zeile | fertig (7 min, 8 Funde, von Claude stichprobengeprueft) | qwen-pc |
-| S2 | Kandidaten server+reader+hooks+utils | – (nur lesen) | Liste datei:zeile | in Arbeit (Qwen FW, plan) | qwen-fw |
+| S2 | Kandidaten server+reader+hooks+utils | – (nur lesen) | Liste datei:zeile | abgebrochen nach 11 min (Compaction), Teilliste genutzt; 1 Fehlfund (scanner.rs ist schon HashSet) | qwen-fw |
 
 ### P1 – artist-Seiten: O(n^2)-Cover-Suche + Sortier-Allokationen (worker-pc)
 - Dateien: crates/pages/src/local/artist.rs, crates/pages/src/server/artist.rs. Keine anderen.
@@ -34,6 +34,18 @@ Build: cmake der VS Build Tools auf PATH (siehe Lauf 4). Abnahme immer pro Crate
   1) Title Asc ["b","A","c"] -> Indizes [1,0,2]; 2) Title Desc -> [2,0,1]; 3) sort_state None -> [0,1,2];
   4) gleiche Titel "x","X" Asc -> Originalreihenfolge [0,1]; 5) sorted_track_pairs liefert dieselbe Reihenfolge wie 1).
 - Abnahme: `cargo test -p components showcase` gruen. Status: offen.
+
+### P3 – MusicBrainz: HTTP-Client wiederverwenden (worker-pc)
+- Datei: crates/utils/src/musicbrainz.rs. Vorbild: crates/utils/src/lyrics.rs `fn http_client()` (~Z.655-666, OnceLock).
+- ~Z.33: `reqwest::Client::builder()...build().ok()?` pro Aufruf ersetzen durch private `fn http_client() -> reqwest::Client`
+  mit `static CLIENT: std::sync::OnceLock<reqwest::Client>`, gleiche Timeouts (connect 5 s, total 15 s), `.clone()` zurueck.
+- Abnahme: `cargo check -p utils` gruen UND `cargo test -p utils` gruen. Status: offen.
+
+### P4 – deps: Bin-Verzeichnis nur einmal anlegen (worker-fw)
+- Datei: crates/server/src/deps.rs. Vorbild: OnceLock-Muster wie in P3.
+- `managed_bin_dir()` (~Z.24): Ergebnis in `static DIR: std::sync::OnceLock<PathBuf>` cachen; ProjectDirs-Aufloesung und
+  `create_dir_all` nur beim ersten Aufruf. Rueckgabe weiter `PathBuf` (`.clone()`), Signatur unveraendert.
+- Abnahme: `cargo check -p server` gruen UND `cargo test -p server deps` gruen. Status: offen.
 
 ## Messungen Orchestrator
 | Lauf | Aufgabe | Worker | Dauer | Ergebnis |
