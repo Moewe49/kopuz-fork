@@ -67,7 +67,8 @@ Build: cmake der VS Build Tools auf PATH (siehe Lauf 4). Abnahme immer pro Crate
   `conf.listen_counts.get(t.path.to_string_lossy().as_ref()).copied().unwrap_or(0)`;
   `ranked.sort_by(|(pa, a), (pb, b)| pb.cmp(pa).then_with(|| a.title.cmp(&b.title)));`
   Danach map auf `(track.clone(), plays, genre, cover_url)` mit dem vorab berechneten plays. Ergebnis-Typ unveraendert.
-- Abnahme: `cargo check -p pages` gruen UND `cargo test -p pages` gruen. Status: offen.
+- Abnahme: `cargo check -p pages` gruen UND `cargo test -p pages` gruen. Status: fertig (2026-12-05, abgenommen: check gruen,
+  test 25/25 gruen).
 
 ### P6 – Home „Neuerscheinungen“: Alben nicht komplett klonen (worker-pc, nach P4b)
 - Datei: crates/pages/src/local/home.rs (Memo `new_release_albums`, ~Z.126-145). Keine anderen.
