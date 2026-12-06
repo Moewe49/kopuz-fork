@@ -1,4 +1,4 @@
-# HANDOFF – perf/qwen-round2 (Lauf 6, baut auf perf/qwen-orchestrator-run / PR #6 auf)
+# HANDOFF – perf/qwen-round3 (Lauf 7, baut auf perf/qwen-round2 / PR #7 auf)
 
 Ziel: lokales Qwen-Setup (OpenCode-Orchestrator, worker-pc/fw) an diesem Fork testen und verbessern; nebenbei
 Fork schneller/kuerzer machen. Claude nur Uebersicht + Zusammenfuehrung.
@@ -19,6 +19,8 @@ Stand 2026-12-06: 18 perf/fix/refactor-Commits, 69 Dateien, `cargo check --works
 | P18+P19 | kopuz: Queue-Snapshot nur bei echter Aenderung + Anker-IDs per HashSet (5 Tests) | f91a8e26 |
 | P11 | pages: redundante Klone entfernt, 0 redundant_clone-Warnungen (27 Dateien) | 406d592e |
 | P12+P13 | components: redundante Klone + 5-Linten-Vereinfachungen (32 Dateien) | 2de53383 |
+| P23 | track_list_view: Track-Liste per Arc geteilt statt 8 Klone pro Render | 2d5e3a0f |
+| P24 | config baut wieder einzeln (serde derive ueber Workspace) + player clippy | a7bcfe88, ddf07e2c |
 | P21 | embed: Vektor-Store/Labels per block_in_place statt im async-Executor laden | d299cee9 |
 | P22 | pages: clippy collapsible_if/redundant_closure (14 Dateien, -21 Zeilen) | 7856ba37 |
 | P15 | 13 No-op-Neubindungen `let x = x;` geloescht | 5ee2632b |
@@ -50,6 +52,9 @@ Stand 2026-12-06: 18 perf/fix/refactor-Commits, 69 Dateien, `cargo check --works
 | Scout3/4 | Agent scout (PC) reader+config+radio+embed / player+hooks+kopuz | – | 7 / 9 min | – | 6 + 5 verifizierte Funde |
 | O5 | P18-P20 (/fortsetzen), inkl. neuer Logik P18 | Warteschlangen | 10:17 min | 73 / 56 / 4 % | 3/3 gruen, 0 Korrekturen |
 | D5/D6 | P21 (PC) + P22 (FW) direkt, mit guard.ts + watchdog.ps1 (ereignisgesteuert) | ohne Orchestrator | 3:30 / 6:30 min | – | 2/2 gruen, 0 Guard-Eingriffe, DONE-Ereignis sofort beim Supervisor |
+| D7 | P24 FW: Eskalation nach 2 Versuchen (config baut einzeln nicht) -> neu spezifiziert -> 5 min gruen | direkt | 11 + 5 min | – | Eskalationsweg funktioniert |
+| D8 | P23 + Scout5 PC im par-Modus (2 Slots) | direkt | abgebrochen | – | Denk-Schleifen (4x ~5 min ohne Aktion), dann beide "Context size exceeded" (Slots teilen 64k) |
+| D9 | Scout5 PC, 1 Slot + --reasoning-budget 6144 | direkt | 3:15 min | – | 6 Funde; Guard-Kontextwarnung bei 46k griff |
 | Review | Claude-Workflow, 3 Blickwinkel + Verifikation, ganzer Diff | – | 1,5 min | – | 0 bestaetigte Defekte, 4 widerlegte Randfaelle |
 
 ## Setup seit Lauf 6
@@ -57,7 +62,20 @@ Stand 2026-12-06: 18 perf/fix/refactor-Commits, 69 Dateien, `cargo check --works
   `~/.config/opencode/plugins/guard.ts` erkennt Loops/Stillstand/vollen Kontext und gibt Workern das Tool `escalate`.
 - Agenten ohne Denkphase getestet und verworfen (mehr Tool-Runden, langsamer): ~/.config/opencode/agents.experiments/README.txt.
 
+## Setup-Erkenntnisse Lauf 7
+- PC-Server laeuft mit `--reasoning-budget 6144` (Denk-Schleifen) und `--cache-ram 16384`. FW: neue start-qwen4-fw.bat liegt im
+  Sync-Ordner (sessions/qwen4-framework-setup), auf dem Laptop uebernehmen und Server neu starten.
+- Modus `par` (2 Slots) taugt nicht fuer Agent-Sessions (gemeinsamer 64k-Pool). Kontextwechsel kostet dank cache-ram ohnehin fast nichts.
+- guard.ts erkennt jetzt auch Denk-Schleifen (2 Schritte am Output-Limit -> Abbruch + Meldung).
+
 ## Naechste Schritte fuer Qwen
+Aus Scout5 (alle exakt verortet, als Pakete ausformulieren):
+a. crates/components/src/queue_list_view.rs:489 `lib.albums.iter().find` pro sichtbarer Zeile -> HashMap-Memo (mittel).
+b. crates/components/src/queue_list_view.rs:557 `queue_duration` pro Render -> use_memo (niedrig).
+c. crates/components/src/queue_list_view.rs:739/754/792/809/828/869 6x gleicher Drop-Index-Block -> Helper (niedrig).
+d. crates/pages/src/settings.rs:1317/1332/1346/1360 4x gleiches ReplayGain-Update -> Helper (niedrig).
+e. crates/components/src/settings_items.rs:762 graph_path per format!/join pro Render -> String direkt bauen (niedrig).
+Weitere:
 Kandidaten aus Scout3/4 – vor dem Start von Claude (oder einem PC-Scout) mit exakten `datei:zeile` + Abnahme in
 "Offene Pakete" ausformulieren lassen (nie "finde selbst" an einen Worker geben):
 1. crates/hooks/src/use_search_data.rs ~Z.427: ganze Library wird vor jeder (nicht-leeren) Suche geklont -> Arc/Memo.
@@ -67,4 +85,7 @@ Kandidaten aus Scout3/4 – vor dem Start von Claude (oder einem PC-Scout) mit e
 5. crates/components/src/track_list_view.rs ~Z.64-71: 8 Klone von `props.tracks` pro Render -> ein Arc.
 6. crates/components/src/normal|modern/showcase.rs: `Path::exists()` je Track im Render (all_downloaded).
 7. Rest-Clippy: collapsible_if/redundant_closure in pages erledigt (P22); components/player/utils noch offen.
+Sonnet-Kandidat (Design, nicht an Qwen): reader-Scan ist O(n^2) - `Library::add_track` (models.rs ~Z.210) sucht per
+`tracks.iter().position(path)` und metadata.rs Z.212/576 per `albums.iter().find(id)` pro gescanntem Track. Braucht Index in Library,
+der bei allen Mutationen konsistent bleibt (viele Stellen aendern lib.tracks direkt) -> erst Design, dann Pakete.
 Nicht machen (geprueft): radio/registry.rs tokio::fs (kein fs-Feature, WASM), reader/scanner.rs existing_paths (ist HashSet).

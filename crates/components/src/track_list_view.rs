@@ -61,14 +61,15 @@ pub fn TrackListView(mut props: TrackListViewProps) -> Element {
         None
     };
 
-    let tracks_select_all = props.tracks.clone();
-    let tracks_select = props.tracks.clone();
-    let tracks_play_all = props.tracks.clone();
-    let tracks_play = props.tracks.clone();
-    let tracks_add = props.tracks.clone();
-    let tracks_queue = props.tracks.clone();
-    let tracks_sel_delete = props.tracks.clone();
-    let tracks_sel_queue = props.tracks.clone();
+    let tracks = std::sync::Arc::new(props.tracks.clone());
+    let tracks_select_all = tracks.clone();
+    let tracks_select = tracks.clone();
+    let tracks_play_all = tracks.clone();
+    let tracks_play = tracks.clone();
+    let tracks_add = tracks.clone();
+    let tracks_queue = tracks.clone();
+    let tracks_sel_delete = tracks.clone();
+    let tracks_sel_queue = tracks.clone();
 
     rsx! {
         div { class: "w-full max-w-[1600px] mx-auto select-none flex-1 min-h-0 flex flex-col",
@@ -123,13 +124,13 @@ pub fn TrackListView(mut props: TrackListViewProps) -> Element {
                 on_play_all: move |_| {
                     let is_shuffle = *ctrl.shuffle.peek();
                     if is_shuffle {
-                        ctrl.play_queue_shuffled(tracks_play_all.clone());
+                        ctrl.play_queue_shuffled((*tracks_play_all).clone());
                     } else {
-                        ctrl.play_queue_linear(tracks_play_all.clone());
+                        ctrl.play_queue_linear((*tracks_play_all).clone());
                     }
                 },
                 on_play: move |idx: usize| {
-                    ctrl.queue.set(tracks_play.clone());
+                    ctrl.queue.set((*tracks_play).clone());
                     ctrl.play_track(idx);
                 },
                 on_add_to_playlist: move |idx: usize| {

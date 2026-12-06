@@ -259,7 +259,7 @@ impl Player {
 
         let stream = device
             .build_output_stream(
-                &stream_config,
+                stream_config,
                 move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
                     let active_state = stream_active_state_handle
                         .lock()
@@ -587,7 +587,7 @@ impl Player {
         self.ring_buf_consumer = Some(consumer.clone());
         self.ring_buf = Some(ring_buf);
         if let Ok(mut active_consumer) = self.active_consumer.lock() {
-            *active_consumer = Some(consumer.clone());
+            *active_consumer = Some(consumer);
         }
 
         self.start_position_thread();
