@@ -505,10 +505,10 @@ pub struct HomeSection {
     pub enabled: bool,
 }
 
-/// Default order: playlists first, then the personal sections, generic
-/// catalogue rows at the bottom.
+/// Default order: personal sections first, generic catalogue rows at the
+/// bottom. There is no playlists section: on YouTube Music the "From your
+/// library" shelf leads the home instead (and the sidebar lists playlists).
 pub const HOME_SECTION_KEYS: &[&str] = &[
-    "playlists",
     "hero",
     "for_you",
     "continue_listening",
@@ -527,7 +527,6 @@ const LEGACY_HOME_SECTION_KEYS: &[&str] = &[
     "top_artists",
     "new_releases",
     "made_for_you",
-    "playlists",
 ];
 
 /// Generic (non-personal) sections that the v1 migration pushes to the end.
@@ -535,10 +534,6 @@ const GENERIC_HOME_SECTIONS: &[&str] = &["recently_added", "new_releases", "list
 
 /// Bumped whenever the home layout migration needs to run again.
 pub const HOME_SECTIONS_VERSION: u32 = 2;
-
-/// From this version on playlists lead the home; older saved lists get the
-/// playlists section moved to the top once (enabled flag kept).
-const PLAYLISTS_FIRST_VERSION: u32 = 2;
 
 pub fn default_home_sections() -> Vec<HomeSection> {
     HOME_SECTION_KEYS
@@ -1186,16 +1181,6 @@ impl AppConfig {
             rest.extend(generic);
             self.home_sections = rest;
         }
-        let move_playlists = self.home_sections_version < PLAYLISTS_FIRST_VERSION;
-        if let Some(i) = self
-            .home_sections
-            .iter()
-            .position(|s| s.key == "playlists")
-            .filter(|_| move_playlists)
-        {
-            let playlists = self.home_sections.remove(i);
-            self.home_sections.insert(0, playlists);
-        }
         self.home_sections_version = self.home_sections_version.max(HOME_SECTIONS_VERSION);
     }
 
@@ -1529,7 +1514,6 @@ mod tests {
         assert_eq!(
             keys(&c),
             vec![
-                "playlists",
                 "hero",
                 "for_you",
                 "continue_listening",
@@ -1560,7 +1544,6 @@ mod tests {
         assert_eq!(
             keys(&c),
             vec![
-                "playlists",
                 "hero",
                 "for_you",
                 "continue_listening",
@@ -1575,10 +1558,10 @@ mod tests {
 
     #[test]
     fn customised_order_is_preserved_and_for_you_inserted_once() {
-        let mut c = legacy(&["hero", "listen_now", "playlists", "top_artists"]);
+        let mut c = legacy(&["hero", "listen_now", "top_artists"]);
         c.migrate_home_sections();
         let k = keys(&c);
-        assert_eq!(&k[..4], &["playlists", "hero", "for_you", "listen_now"]);
+        assert_eq!(&k[..4], &["hero", "for_you", "listen_now", "top_artists"]);
         assert_eq!(k.iter().filter(|x| **x == "for_you").count(), 1);
         assert_eq!(c.home_sections_version, super::HOME_SECTIONS_VERSION);
         let before = c.home_sections.clone();
@@ -1588,7 +1571,7 @@ mod tests {
 
     #[test]
     fn migration_is_idempotent_and_respects_later_customisation() {
-        let mut c = legacy(&["hero", "listen_now", "playlists"]);
+        let mut c = legacy(&["hero", "listen_now", "top_artists"]);
         c.migrate_home_sections();
         // User moves listen_now to the top afterwards.
         let i = c.home_sections.iter().position(|s| s.key == "listen_now").unwrap();
@@ -1601,7 +1584,7 @@ mod tests {
 
     #[test]
     fn disabled_sections_stay_disabled() {
-        let mut c = legacy(&["hero", "listen_now", "playlists"]);
+        let mut c = legacy(&["hero", "listen_now", "top_artists"]);
         c.home_sections[1].enabled = false;
         c.migrate_home_sections();
         let listen = c.home_sections.iter().find(|s| s.key == "listen_now").unwrap();
@@ -1620,15 +1603,15 @@ mod tests {
 
     #[test]
     fn duplicate_keys_keep_the_first_entry() {
-        let mut c = legacy(&["hero", "playlists", "hero", "playlists"]);
+        let mut c = legacy(&["hero", "top_artists", "hero", "top_artists"]);
         c.home_sections[2].enabled = false;
         c.home_sections[1].enabled = false;
         c.migrate_home_sections();
         let k = keys(&c);
         assert_eq!(k.iter().filter(|x| **x == "hero").count(), 1);
-        assert_eq!(k.iter().filter(|x| **x == "playlists").count(), 1);
+        assert_eq!(k.iter().filter(|x| **x == "top_artists").count(), 1);
         assert!(c.home_sections.iter().find(|s| s.key == "hero").unwrap().enabled);
-        assert!(!c.home_sections.iter().find(|s| s.key == "playlists").unwrap().enabled);
+        assert!(!c.home_sections.iter().find(|s| s.key == "top_artists").unwrap().enabled);
     }
 
     #[test]
@@ -1640,40 +1623,37 @@ mod tests {
     }
 
     #[test]
-    fn missing_hero_puts_for_you_right_after_playlists() {
-        let mut c = legacy(&["playlists", "top_artists"]);
+    fn missing_hero_puts_for_you_first() {
+        let mut c = legacy(&["top_artists", "listen_now"]);
         c.migrate_home_sections();
         let k = keys(&c);
-        assert_eq!(&k[..2], &["playlists", "for_you"]);
+        assert_eq!(&k[..2], &["for_you", "top_artists"]);
         assert_eq!(k.iter().filter(|x| **x == "for_you").count(), 1);
         assert!(k.contains(&"hero"));
     }
 
     #[test]
-    fn v1_list_gets_playlists_on_top_once() {
-        // A customised v1 list (for_you already there, recently_added still saved).
-        let mut c = legacy(&[
-            "hero",
-            "for_you",
-            "top_artists",
-            "recently_added",
-            "playlists",
-            "continue_listening",
-        ]);
-        c.home_sections_version = 1;
-        c.home_sections[4].enabled = false;
-        c.migrate_home_sections();
-        let k = keys(&c);
-        assert_eq!(&k[..4], &["playlists", "hero", "for_you", "top_artists"]);
-        assert!(!k.contains(&"recently_added"));
-        assert!(!c.home_sections[0].enabled, "enabled flag survives the move");
-        assert_eq!(c.home_sections_version, super::HOME_SECTIONS_VERSION);
-        // Moving playlists down afterwards sticks.
-        let p = c.home_sections.remove(0);
-        c.home_sections.push(p);
-        let before = c.home_sections.clone();
-        c.migrate_home_sections();
-        assert_eq!(c.home_sections, before);
+    fn saved_playlists_and_recently_added_are_dropped() {
+        // Saved by 0.7.128 (v1) and 0.7.129 (v2, playlists first): both keys go,
+        // the rest keeps its order and flags.
+        for version in [1, 2] {
+            let mut c = legacy(&[
+                "playlists",
+                "hero",
+                "for_you",
+                "top_artists",
+                "recently_added",
+                "continue_listening",
+            ]);
+            c.home_sections_version = version;
+            c.home_sections[3].enabled = false;
+            c.migrate_home_sections();
+            let k = keys(&c);
+            assert_eq!(&k[..4], &["hero", "for_you", "top_artists", "continue_listening"]);
+            assert!(!k.contains(&"playlists") && !k.contains(&"recently_added"));
+            assert!(!c.home_sections[2].enabled, "enabled flag survives");
+            assert_eq!(c.home_sections_version, super::HOME_SECTIONS_VERSION);
+        }
     }
 
     #[test]
