@@ -16,17 +16,15 @@ const SEEK_JUMP_SECS: u64 = 3;
 /// activity updates; dragging the scrubber must not burn that budget.
 #[cfg(not(target_arch = "wasm32"))]
 const SEEK_RESEND_COOLDOWN: u64 = 3;
-/// How often the paused activity is re-sent to keep Discord's progress bar
-/// sitting on the paused position.
+/// How often the paused activity is re-sent while paused.
 ///
-/// Discord animates that bar from `start` against the wall clock and offers no
-/// way to pin it to a time — the reference implementation for this exact
-/// problem documents the same limitation (ungive/discord-music-presence 2.2.5:
-/// "'frozen' means stuck at 0:00 since Discord doesn't offer a way to pin it to
-/// a specific time"). Re-anchoring is the only way to hold it still: the bar
-/// creeps forward between sends and snaps back on each one, so this interval IS
-/// the visible drift. Discord rate-limits activity updates to roughly five per
-/// twenty seconds, so it cannot go much below this.
+/// The paused activity carries no timestamps (the frozen position is in the
+/// text, Discord shows a static 0:00 — it offers no way to pin a running bar;
+/// see ungive/discord-music-presence 2.2.5: "'frozen' means stuck at 0:00").
+/// So nothing needs re-anchoring; the re-send keeps the IPC connection in use
+/// so it isn't recycled as idle mid-pause, retries a send that failed, and
+/// delivers a pause that happened while the next track was loading. Discord
+/// rate-limits activity updates to roughly five per twenty seconds.
 #[cfg(not(target_arch = "wasm32"))]
 const PAUSED_REANCHOR: u64 = 8;
 #[cfg(not(target_arch = "wasm32"))]
@@ -784,8 +782,18 @@ pub fn use_player_task(ctrl: PlayerController) {
                         ctrl.current_song_progress.set(pos_secs);
                     }
 
+                    // While a crossfade is running the UI still shows the
+                    // OUTGOING song, but `pos` already counts the incoming one
+                    // from 0. Presence used to read that jump as a seek and
+                    // re-send the old title at 0:00 with the old length, so
+                    // Discord showed the finished song restarting for the whole
+                    // crossfade. Discord's bar for the outgoing song simply runs
+                    // on; the commit after the crossfade changes the title and
+                    // sends the new song through the normal song-change path.
                     #[cfg(not(target_arch = "wasm32"))]
-                    if let Some(ref p) = presence {
+                    if let Some(ref p) = presence
+                        && !defer_player_progress
+                    {
                         let title = ctrl.current_song_title.read().clone();
                         let artist = ctrl.current_song_artist.read().clone();
                         let album = ctrl.current_song_album.read().clone();
@@ -883,7 +891,14 @@ pub fn use_player_task(ctrl: PlayerController) {
                                 );
                                 let sent = result.is_ok();
                                 if let Err(ref e) = result {
-                                    tracing::warn!("[discord] playing update failed: {e}");
+                                    // Retries run every tick while Discord is
+                                    // unreachable; warn on the first failure
+                                    // only (Presence logs the real reason).
+                                    if retry_pending {
+                                        tracing::debug!("[discord] playing update failed: {e}");
+                                    } else {
+                                        tracing::warn!("[discord] playing update failed: {e}");
+                                    }
                                 } else {
                                     tracing::info!(
                                         "[discord] playing sent at {progress}s/{duration}s (seek={seeked})"
@@ -1077,8 +1092,15 @@ pub fn use_player_task(ctrl: PlayerController) {
 
                         if discord_enabled && discord_paused_enabled {
                             let title = ctrl.current_song_title.read().clone();
+                            // Not while the next track is loading: playback is
+                            // only stopped for the switch, and announcing
+                            // "⏸ 0:00" flashed a pause on Discord at every skip.
+                            // A real pause is still sent once loading ends, by
+                            // the periodic re-send below.
+                            let loading = *ctrl.is_loading.peek();
                             if (just_paused || toggled_on || retry_pending || reanchor)
                                 && !title.is_empty()
+                                && !loading
                             {
                                 let artist = ctrl.current_song_artist.read().clone();
                                 let album = ctrl.current_song_album.read().clone();
@@ -1107,7 +1129,11 @@ pub fn use_player_task(ctrl: PlayerController) {
                                     }
                                     Err(e) => {
                                         // Kept pending so the next tick retries.
-                                        tracing::warn!("[discord] paused update failed: {e}");
+                                        if retry_pending {
+                                            tracing::debug!("[discord] paused update failed: {e}");
+                                        } else {
+                                            tracing::warn!("[discord] paused update failed: {e}");
+                                        }
                                         discord_send_pending.set(true);
                                     }
                                 }

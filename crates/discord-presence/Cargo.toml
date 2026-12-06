@@ -16,3 +16,7 @@ reader.workspace = true
 # Discord IPC has no meaning on Android, so the real client is desktop-only.
 [target.'cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))'.dependencies]
 discord-rich-presence.workspace = true
+
+# Cancels a handshake read Discord never answers (see `connect_with_timeout`).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_IO"] }
