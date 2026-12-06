@@ -64,6 +64,9 @@ impl LyricsSettings {
 
 /// Answer already in the in-memory cache, if any.
 pub fn cached(track: &LyricsTrack, settings: &LyricsSettings) -> Option<Option<Lyrics>> {
+    if let Some(found) = user_override(track) {
+        return Some(Some(found));
+    }
     utils::lyrics::cached_lyrics(
         &track.artist,
         &track.title,
@@ -72,6 +75,11 @@ pub fn cached(track: &LyricsTrack, settings: &LyricsSettings) -> Option<Option<L
         &track.path,
         settings.word_sync,
     )
+}
+
+/// Lyrics the user picked or pasted for this track; wins over every provider.
+fn user_override(track: &LyricsTrack) -> Option<Lyrics> {
+    utils::lyrics::manual::load_override(&config::lyrics_track_key(&track.path))
 }
 
 /// The provider chain without YouTube Music.
@@ -105,6 +113,49 @@ const YOUTUBE_LOOKUP_TIMEOUT: std::time::Duration = std::time::Duration::from_se
 /// normal chain so neither holds up the other. Its timing matches the playing recording, so it
 /// wins ties (see [`merge_youtube`]).
 pub async fn load(
+    track: &LyricsTrack,
+    settings: &LyricsSettings,
+) -> Result<Option<Lyrics>, LyricsFailure> {
+    if let Some(found) = user_override(track) {
+        return Ok(Some(found));
+    }
+    let result = load_providers(track, settings).await;
+    #[cfg(not(target_arch = "wasm32"))]
+    if matches!(result, Ok(None))
+        && let Some(found) = cross_search(track, settings).await
+    {
+        let key = utils::lyrics::lyrics_cache_key(
+            &track.artist,
+            &track.title,
+            &track.album,
+            track.duration,
+            &track.path,
+            settings.word_sync,
+        );
+        utils::lyrics::prime(key, Some(found.clone()));
+        return Ok(Some(found));
+    }
+    result
+}
+
+/// Drop the cached answer and look up again (used after an override was cleared).
+pub async fn reload(
+    track: &LyricsTrack,
+    settings: &LyricsSettings,
+) -> Result<Option<Lyrics>, LyricsFailure> {
+    let key = utils::lyrics::lyrics_cache_key(
+        &track.artist,
+        &track.title,
+        &track.album,
+        track.duration,
+        &track.path,
+        settings.word_sync,
+    );
+    utils::lyrics::invalidate(&key);
+    load(track, settings).await
+}
+
+async fn load_providers(
     track: &LyricsTrack,
     settings: &LyricsSettings,
 ) -> Result<Option<Lyrics>, LyricsFailure> {
@@ -152,6 +203,131 @@ pub async fn load(
         return merged;
     }
     load_standard(track, settings).await
+}
+
+/// Strip "(Official Video)", "[Lyrics]" style brackets, "- Topic" and "VEVO" noise.
+fn strip_noise(text: &str) -> String {
+    const NOISE: [&str; 12] = [
+        "official",
+        "video",
+        "lyric",
+        "audio",
+        "visualizer",
+        "hd",
+        "hq",
+        "4k",
+        "music video",
+        "remaster",
+        "live",
+        "clip",
+    ];
+    let mut out = String::new();
+    let mut depth = 0usize;
+    let mut bracket = String::new();
+    for c in text.chars() {
+        match c {
+            '(' | '[' => {
+                depth += 1;
+                if depth == 1 {
+                    bracket.clear();
+                }
+                bracket.push(c);
+            }
+            ')' | ']' if depth > 0 => {
+                bracket.push(c);
+                depth -= 1;
+                if depth == 0 {
+                    let lower = bracket.to_lowercase();
+                    // keep brackets that are part of the title, e.g. "(feat. X)"
+                    if !NOISE.iter().any(|n| lower.contains(n)) {
+                        out.push_str(&bracket);
+                    }
+                }
+            }
+            _ if depth > 0 => bracket.push(c),
+            _ => out.push(c),
+        }
+    }
+    if depth > 0 {
+        out.push_str(&bracket);
+    }
+    let mut cleaned = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    let lower = cleaned.to_lowercase();
+    if let Some(stripped) = lower.strip_suffix(" - topic") {
+        cleaned.truncate(stripped.len());
+    }
+    let lower = cleaned.to_lowercase();
+    if let Some(stripped) = lower.strip_suffix("vevo") {
+        cleaned.truncate(stripped.trim_end().len());
+    }
+    cleaned.trim().to_string()
+}
+
+/// Longest duration difference (seconds) at which a search hit is still the same recording.
+const HIT_DURATION_WINDOW_SECS: u64 = 6;
+
+/// Best search hit `(video_id, title, duration_secs)` for a track: titles contain one another
+/// (case-insensitive), durations within the window when both are known, never the playing id.
+fn pick_hit(
+    title: &str,
+    duration: u64,
+    own_id: Option<&str>,
+    hits: &[(String, String, u64)],
+) -> Option<String> {
+    let wanted = strip_noise(title).to_lowercase();
+    if wanted.is_empty() {
+        return None;
+    }
+    hits.iter()
+        .find(|(id, hit_title, hit_duration)| {
+            if id.is_empty() || Some(id.as_str()) == own_id {
+                return false;
+            }
+            let hit = strip_noise(hit_title).to_lowercase();
+            if hit.is_empty() || !(hit.contains(&wanted) || wanted.contains(&hit)) {
+                return false;
+            }
+            duration == 0
+                || *hit_duration == 0
+                || duration.abs_diff(*hit_duration) <= HIT_DURATION_WINDOW_SECS
+        })
+        .map(|(id, _, _)| id.clone())
+}
+
+/// Last resort: find the song version on YouTube Music and use its lyrics tab.
+#[cfg(not(target_arch = "wasm32"))]
+async fn cross_search(track: &LyricsTrack, settings: &LyricsSettings) -> Option<Lyrics> {
+    let work = async {
+        let artist = strip_noise(&track.artist);
+        let title = strip_noise(&track.title);
+        if title.is_empty() {
+            return None;
+        }
+        let query = format!("{artist} {title}");
+        let cookies = settings.yt_cookies.as_deref();
+        let tracks =
+            match ::server::ytmusic::search::music_search_tracks(query.trim(), cookies).await {
+                Ok(tracks) => tracks,
+                Err(error) => {
+                    tracing::debug!(%error, "youtube music cross-search failed");
+                    return None;
+                }
+            };
+        let hits: Vec<(String, String, u64)> = tracks
+            .iter()
+            .filter_map(|t| {
+                let id = youtube_video_id(&t.path.to_string_lossy())?;
+                Some((id, t.title.clone(), t.duration))
+            })
+            .collect();
+        let own_id = youtube_video_id(&track.path);
+        let id = pick_hit(&track.title, track.duration, own_id.as_deref(), &hits)?;
+        fetch_youtube(&id, cookies).await.ok().flatten()
+    };
+    tokio::time::timeout(YOUTUBE_LOOKUP_TIMEOUT, work)
+        .await
+        .ok()
+        .flatten()
 }
 
 /// Cookies of the signed-in YouTube Music session, if the active server is one.
@@ -261,7 +437,8 @@ pub fn display(result: Result<Option<Lyrics>, LyricsFailure>) -> Option<Lyrics> 
 
 /// Same as [`display`] for an answer that came from the cache (never a failure).
 pub fn display_cached(found: Option<Lyrics>) -> Option<Lyrics> {
-    found.or_else(|| Some(Lyrics::Plain(i18n::t("lyrics_not_found"))))
+    // a miss stays `None`: the lyrics view shows its "Find lyrics" screen for it
+    found
 }
 
 #[cfg(test)]
@@ -283,6 +460,40 @@ mod tests {
                 Vec::new()
             },
         }])
+    }
+
+    #[test]
+    fn strip_noise_removes_marketing_brackets_and_channel_suffixes() {
+        assert_eq!(strip_noise("Song (Official Video)"), "Song");
+        assert_eq!(strip_noise("Song [Lyrics] (feat. Bob)"), "Song (feat. Bob)");
+        assert_eq!(strip_noise("Artist - Topic"), "Artist");
+        assert_eq!(strip_noise("ArtistVEVO"), "Artist");
+        assert_eq!(strip_noise("Plain Title"), "Plain Title");
+    }
+
+    fn hit(id: &str, title: &str, secs: u64) -> (String, String, u64) {
+        (id.into(), title.into(), secs)
+    }
+
+    #[test]
+    fn pick_hit_matches_title_and_duration_and_skips_own_id() {
+        let hits = vec![
+            hit("own", "Song", 200),
+            hit("far", "Song", 300),
+            hit("other", "Different", 200),
+            hit("good", "Song (Official Audio)", 203),
+        ];
+        assert_eq!(
+            pick_hit("Song [Lyrics]", 200, Some("own"), &hits).as_deref(),
+            Some("good")
+        );
+        assert_eq!(pick_hit("Song", 200, Some("own"), &hits[..3]), None);
+        // unknown duration accepts the first title match that is not the playing id
+        assert_eq!(
+            pick_hit("song", 0, Some("own"), &hits).as_deref(),
+            Some("far")
+        );
+        assert_eq!(pick_hit("", 200, None, &hits), None);
     }
 
     #[test]

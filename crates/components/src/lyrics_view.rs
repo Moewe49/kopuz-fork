@@ -26,6 +26,7 @@ pub fn LyricsView(
     layout: LayoutMode,
 ) -> Element {
     let mut ctrl = use_context::<PlayerController>();
+    let mut picker_open = use_signal(|| false);
 
     // Key of the playing track for per-track offsets (stable across stream URL changes).
     let track_key = use_memo(move || {
@@ -34,6 +35,13 @@ pub fn LyricsView(
             .as_ref()
             .map(|t| config::lyrics_track_key(&t.path.to_string_lossy()))
             .unwrap_or_default()
+    });
+
+    // Whether the user picked these lyrics by hand (offers a reset). Re-read when they change.
+    let has_override = use_memo(move || {
+        let _ = lyrics.read();
+        let key = track_key();
+        !key.is_empty() && utils::lyrics::manual::load_override(&key).is_some()
     });
 
     // Latin readings under the lines; empty when the setting is off or nothing needs one.
@@ -301,13 +309,65 @@ pub fn LyricsView(
                                 }
                             }
                         },
-                        Some(None) => rsx! { "" },
+                        Some(None) => rsx! {
+                            div { class: "flex flex-col items-center gap-3 py-8",
+                                p { class: "text-white/60", "{i18n::t(\"lyrics_picker_not_found\")}" }
+                                button {
+                                    class: "px-5 h-10 rounded-full bg-white text-black text-sm font-medium hover:bg-white/90 active:bg-white/80 transition-colors",
+                                    onclick: move |_| picker_open.set(true),
+                                    "{i18n::t(\"lyrics_picker_find\")}"
+                                }
+                            }
+                        },
                         None => rsx! { "{i18n::t(\"loading_lyrics\")}" },
+                    }
+                }
+            }
+            if matches!(&*lyrics.read(), Some(Some(_))) {
+                {
+                    let wrong = i18n::t("lyrics_picker_wrong");
+                    let reset = i18n::t("lyrics_picker_reset");
+                    let btn = match layout {
+                        LayoutMode::Fullscreen => "w-10 h-10 text-base",
+                        LayoutMode::Rightbar => "w-8 h-8 text-xs",
+                    };
+                    rsx! {
+                        div {
+                            class: "absolute bottom-2 left-2 flex items-center gap-1 rounded-full bg-black/60 backdrop-blur px-1 text-white/70 z-10",
+                            style: "margin-bottom: env(safe-area-inset-bottom);",
+                            button {
+                                class: "{btn} rounded-full hover:bg-white/10 active:bg-white/20 transition-colors",
+                                title: "{wrong}",
+                                aria_label: "{wrong}",
+                                onclick: move |_| picker_open.set(true),
+                                i { class: "fa-solid fa-magnifying-glass" }
+                            }
+                            if has_override() {
+                                button {
+                                    class: "{btn} rounded-full hover:bg-white/10 active:bg-white/20 transition-colors",
+                                    title: "{reset}",
+                                    aria_label: "{reset}",
+                                    onclick: move |_| {
+                                        let track = ctrl.current_track_snapshot.peek().clone();
+                                        let settings = hooks::lyrics::LyricsSettings::from_config(&config.peek());
+                                        crate::lyrics_picker::reset_override(&track_key.peek(), lyrics, track, settings);
+                                    },
+                                    i { class: "fa-solid fa-rotate-left" }
+                                }
+                            }
+                        }
                     }
                 }
             }
             if matches!(&*lyrics.read(), Some(Some(utils::lyrics::Lyrics::Synced(_)))) {
                 LyricsOffsetPill { config, track_key: track_key(), layout }
+            }
+            if picker_open() {
+                crate::lyrics_picker::LyricsPicker {
+                    lyrics,
+                    track_key: track_key(),
+                    on_close: move |_| picker_open.set(false),
+                }
             }
         }
     }
@@ -349,9 +409,7 @@ fn LyricsOffsetPill(config: Signal<AppConfig>, track_key: String, layout: Layout
                 .set_track_lyrics_offset(&track_key, current + delta);
         }
     };
-    let reset = {
-        move |_| config.write().set_track_lyrics_offset(&track_key, 0)
-    };
+    let reset = { move |_| config.write().set_track_lyrics_offset(&track_key, 0) };
     let earlier = i18n::t("lyrics_offset_earlier");
     let later = i18n::t("lyrics_offset_later");
     let reset_title = i18n::t("lyrics_offset_reset");

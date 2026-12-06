@@ -4,6 +4,10 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
+mod clean;
+mod kugou;
+mod lyrics_ovh;
+pub mod manual;
 mod netease;
 
 #[derive(Debug, Deserialize)]
@@ -12,6 +16,9 @@ struct LrcLibResponse {
     synced_lyrics: Option<String>,
     #[serde(rename = "plainLyrics")]
     plain_lyrics: Option<String>,
+    /// Length of the recording in seconds, used to pick the right search hit.
+    #[serde(default)]
+    duration: Option<f64>,
 }
 
 /// One word or syllable of a word-timed line.
@@ -283,9 +290,9 @@ struct SubsonicPlainLyricsData {
 
 // --- Public API ---
 
-/// 900 polls of 50 ms: 45 s, above the provider chain's worst case.
+/// 1200 polls of 50 ms: 60 s, above the provider chain's worst case.
 const INFLIGHT_POLL: Duration = Duration::from_millis(50);
-const INFLIGHT_WAIT_POLLS: u32 = 900;
+const INFLIGHT_WAIT_POLLS: u32 = 1200;
 
 /// Fetch lyrics for a track, trying sources in priority order:
 /// 1. Local .lrc file alongside the audio file (local tracks only)
@@ -410,9 +417,62 @@ async fn lookup_chain(req: &LyricsRequest<'_>) -> (Result<Option<Lyrics>, Lyrics
         }
     }
 
-    // 3. lrclib fallback
+    // 3. lrclib
     let lrclib = fetch_from_lrclib(artist, title, album, duration).await;
-    (combine_with_lrclib(first_failure, lrclib), true)
+    if let ProviderResult::Found(lyrics) = lrclib {
+        return (Ok(Some(lyrics)), true);
+    }
+    let first_failure = first_failure.or(match lrclib {
+        ProviderResult::Failed(f) => Some(f),
+        _ => None,
+    });
+
+    // 4. fallback providers. Netease already ran here, so no word-timing upgrade follows.
+    (
+        fallback_providers(first_failure, artist, title, duration).await,
+        false,
+    )
+}
+
+/// Per-provider limit for the fallback providers, which run concurrently, so the whole step
+/// stays well below the in-flight wait.
+const FALLBACK_TIMEOUT: Duration = Duration::from_secs(12);
+
+async fn limited(fut: impl std::future::Future<Output = ProviderResult>) -> ProviderResult {
+    manual::bounded(FALLBACK_TIMEOUT, fut)
+        .await
+        .unwrap_or(ProviderResult::Failed(LyricsFailure::Timeout))
+}
+
+/// Asks NetEase, Kugou and lyrics.ovh at once with the cleaned metadata; the first one in that
+/// order that has lyrics wins. A miss is only conclusive if no provider failed.
+async fn fallback_providers(
+    first_failure: Option<LyricsFailure>,
+    artist: &str,
+    title: &str,
+    duration: u64,
+) -> Result<Option<Lyrics>, LyricsFailure> {
+    let cleaned = clean::clean_metadata(artist, title);
+    let (artist, title) = (cleaned.artist.as_str(), cleaned.title.as_str());
+    if title.is_empty() {
+        return first_failure.map_or(Ok(None), Err);
+    }
+    let (netease, kugou, ovh) = tokio::join!(
+        limited(async {
+            option_to_result(netease::fetch_from_netease(artist, title, duration).await)
+        }),
+        limited(kugou::fetch_from_kugou(artist, title, duration)),
+        limited(lyrics_ovh::fetch_from_ovh(artist, title)),
+    );
+    let mut failure = first_failure;
+    for result in [netease, kugou, ovh] {
+        match result {
+            ProviderResult::Found(lyrics) => return Ok(Some(lyrics)),
+            ProviderResult::Failed(f) => failure = failure.or(Some(f)),
+            ProviderResult::NotFound => {}
+        }
+    }
+    failure.map_or(Ok(None), Err)
 }
 
 /// "Look for word-synced lyrics": ask the word-timed provider even when line-timed lyrics were
@@ -424,7 +484,9 @@ async fn upgrade_to_word_timing(
     if matches!(&base, Ok(Some(l)) if l.has_word_timing()) {
         return base;
     }
-    let Some(candidate) = netease::fetch_from_netease(req.artist, req.title, req.duration).await
+    let cleaned = clean::clean_metadata(req.artist, req.title);
+    let Some(candidate) =
+        netease::fetch_from_netease(&cleaned.artist, &cleaned.title, req.duration).await
     else {
         return base;
     };
@@ -446,6 +508,7 @@ fn prefer_word_timed(
 }
 
 /// A miss is only conclusive when no earlier provider failed.
+#[cfg(test)]
 fn combine_with_lrclib(
     first_failure: Option<LyricsFailure>,
     lrclib: ProviderResult,
@@ -903,23 +966,74 @@ async fn subsonic_get_by_title(
     }
 }
 
+/// Looks the track up on LRCLIB. Streaming sources carry decorated titles and channel names, so
+/// the cleaned metadata is tried first and the original only if that finds nothing.
 async fn fetch_from_lrclib(
     artist: &str,
     title: &str,
     album: &str,
     duration: u64,
 ) -> ProviderResult {
+    let cleaned = clean::clean_metadata(artist, title);
+    let mut queries = vec![(cleaned.artist, cleaned.title)];
+    if queries[0] != (artist.to_string(), title.to_string()) {
+        queries.push((artist.to_string(), title.to_string()));
+    }
+    let mut failure: Option<LyricsFailure> = None;
+    for (query_artist, query_title) in &queries {
+        if query_title.is_empty() {
+            continue;
+        }
+        match lrclib_lookup(query_artist, query_title, album, duration).await {
+            ProviderResult::Found(lyrics) => return ProviderResult::Found(lyrics),
+            ProviderResult::Failed(f) => failure = failure.or(Some(f)),
+            ProviderResult::NotFound => {}
+        }
+    }
+    lrclib_miss(failure)
+}
+
+/// How far a search hit's length may differ from the playing track before it is ignored.
+const LRCLIB_MAX_DURATION_DIFF: f64 = 10.0;
+
+/// Best lyrics among search hits: closest in length when the length is known, synced first.
+fn pick_best_lrclib(results: &[LrcLibResponse], duration: u64) -> Option<Lyrics> {
+    let mut best: Option<(f64, bool, Lyrics)> = None;
+    for data in results {
+        let Some(lyrics) = extract_from_lrclib_response(data) else {
+            continue;
+        };
+        let diff = match (duration, data.duration) {
+            (d, Some(len)) if d > 0 => (len - d as f64).abs(),
+            _ => 0.0,
+        };
+        if diff > LRCLIB_MAX_DURATION_DIFF {
+            continue;
+        }
+        let synced = matches!(lyrics, Lyrics::Synced(_));
+        let better = match &best {
+            None => true,
+            Some((best_diff, best_synced, _)) => {
+                diff + 2.0 < *best_diff
+                    || ((diff - *best_diff).abs() <= 2.0 && synced && !best_synced)
+            }
+        };
+        if better {
+            best = Some((diff, synced, lyrics));
+        }
+    }
+    best.map(|(_, _, lyrics)| lyrics)
+}
+
+async fn lrclib_lookup(artist: &str, title: &str, album: &str, duration: u64) -> ProviderResult {
+    let enc = |s: &str| percent_encoding::utf8_percent_encode(s, NON_ALPHANUMERIC).to_string();
     let mut url = format!(
         "https://lrclib.net/api/get?artist_name={}&track_name={}",
-        percent_encoding::utf8_percent_encode(artist, NON_ALPHANUMERIC),
-        percent_encoding::utf8_percent_encode(title, NON_ALPHANUMERIC)
+        enc(artist),
+        enc(title)
     );
-
     if !album.is_empty() {
-        url.push_str(&format!(
-            "&album_name={}",
-            percent_encoding::utf8_percent_encode(album, NON_ALPHANUMERIC)
-        ));
+        url.push_str(&format!("&album_name={}", enc(album)));
     }
     if duration > 0 {
         url.push_str(&format!("&duration={}", duration));
@@ -929,8 +1043,8 @@ async fn fetch_from_lrclib(
     let user_agent = concat!("Kopuz/", env!("CARGO_PKG_VERSION"));
 
     // The exact lookup answers 404 on a miss; any other failure is remembered but the
-    // fuzzy search below may still succeed.
-    let get_failure = match send_checked(client.get(&url).header("User-Agent", user_agent)).await {
+    // fuzzy searches below may still succeed.
+    let mut failure = match send_checked(client.get(&url).header("User-Agent", user_agent)).await {
         Ok(res) => match res.json::<LrcLibResponse>().await {
             Ok(data) => {
                 if let Some(lyrics) = extract_from_lrclib_response(&data) {
@@ -944,30 +1058,32 @@ async fn fetch_from_lrclib(
         Err(_) => None,
     };
 
-    let search_url = format!(
-        "https://lrclib.net/api/search?track_name={}&artist_name={}",
-        percent_encoding::utf8_percent_encode(title, NON_ALPHANUMERIC),
-        percent_encoding::utf8_percent_encode(artist, NON_ALPHANUMERIC)
-    );
-    let search_res = match send_checked(client.get(&search_url).header("User-Agent", user_agent))
-        .await
-    {
-        Ok(res) => res,
-        Err(ProviderResult::Failed(f)) => return ProviderResult::Failed(get_failure.unwrap_or(f)),
-        Err(_) => return lrclib_miss(get_failure),
-    };
-
-    match search_res.json::<Vec<LrcLibResponse>>().await {
-        Ok(results) => {
-            for data in results {
-                if let Some(lyrics) = extract_from_lrclib_response(&data) {
-                    return ProviderResult::Found(lyrics);
+    let search_urls = [
+        format!(
+            "https://lrclib.net/api/search?track_name={}&artist_name={}",
+            enc(title),
+            enc(artist)
+        ),
+        format!(
+            "https://lrclib.net/api/search?q={}",
+            enc(format!("{artist} {title}").trim())
+        ),
+    ];
+    for search_url in &search_urls {
+        match send_checked(client.get(search_url).header("User-Agent", user_agent)).await {
+            Ok(res) => match res.json::<Vec<LrcLibResponse>>().await {
+                Ok(results) => {
+                    if let Some(lyrics) = pick_best_lrclib(&results, duration) {
+                        return ProviderResult::Found(lyrics);
+                    }
                 }
-            }
-            lrclib_miss(get_failure)
+                Err(_) => failure = failure.or(Some(LyricsFailure::Parse)),
+            },
+            Err(ProviderResult::Failed(f)) => failure = failure.or(Some(f)),
+            Err(_) => {}
         }
-        Err(_) => ProviderResult::Failed(get_failure.unwrap_or(LyricsFailure::Parse)),
     }
+    lrclib_miss(failure)
 }
 
 /// A search that found nothing is only conclusive if the exact lookup was not itself a failure.
@@ -1312,9 +1428,11 @@ mod word_sync_tests {
 
     #[test]
     fn translation_lines_stay_apart_from_the_sung_text() {
-        let lines = parse_lrc("[00:01.00]Hel<00:01.00>lo <00:01.50>world
+        let lines = parse_lrc(
+            "[00:01.00]Hel<00:01.00>lo <00:01.50>world
 [00:01.00]Hallo Welt
-[00:05.00]Next");
+[00:05.00]Next",
+        );
         assert_eq!(lines[0].text, "Hello world");
         assert_eq!(lines[0].chunks.len(), 3);
         assert_eq!(lines[0].translation.as_deref(), Some("(Hallo Welt)"));

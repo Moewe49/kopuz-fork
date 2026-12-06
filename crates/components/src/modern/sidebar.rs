@@ -277,7 +277,11 @@ pub fn SidebarModern(props: SidebarProps) -> Element {
                         },
                     }
                 }
-                div { class: "mx-3 my-2 h-px", style: "background: rgba(255,255,255,0.06);" }
+            }
+
+            div {
+                class: "shrink-0 py-2 border-t border-white/5",
+                style: "padding-bottom: max(env(safe-area-inset-bottom), 8px);",
                 for item in TOOL_ITEMS {
                     ModernNavItem {
                         key: "{item.key}",

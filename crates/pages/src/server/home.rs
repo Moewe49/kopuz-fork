@@ -161,7 +161,12 @@ pub fn JellyfinHome(
         spawn(async move {
             let yt = server::ytmusic::YouTubeMusicClient::with_cookies(cookies);
             if let Ok(home) = yt.discover_home().await {
-                for_you.set(home.shelves);
+                let shelves = home
+                    .shelves
+                    .into_iter()
+                    .filter(|s| !server::ytmusic::discover::is_junk_home_shelf(s))
+                    .collect();
+                for_you.set(shelves);
             }
         });
     });
@@ -340,12 +345,7 @@ pub fn JellyfinHome(
             .into_iter()
             .map(|album| {
                 let cover = album_cover_url(&conf, &album);
-                (
-                    album.id.clone(),
-                    album.title.clone(),
-                    album.artist,
-                    cover,
-                )
+                (album.id.clone(), album.title.clone(), album.artist, cover)
             })
             .collect::<Vec<_>>()
     });
@@ -525,9 +525,10 @@ pub fn JellyfinHome(
                     continue;
                 }
                 if let Some(ref a) = album
-                    && !seen_albums.insert(a.id.clone()) {
-                        continue;
-                    }
+                    && !seen_albums.insert(a.id.clone())
+                {
+                    continue;
+                }
                 let cover = track_cover_url(&conf, track);
                 out.push(((*track).clone(), album, cover));
                 if out.len() >= 10 {
@@ -609,12 +610,7 @@ pub fn JellyfinHome(
             .into_iter()
             .map(|album| {
                 let cover = album_cover_url(&conf, &album);
-                (
-                    album.id.clone(),
-                    album.title.clone(),
-                    album.artist,
-                    cover,
-                )
+                (album.id.clone(), album.title.clone(), album.artist, cover)
             })
             .collect();
         (top_genre, cards)

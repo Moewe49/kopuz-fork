@@ -11,7 +11,7 @@
 //! `AddToPlaylistState`, `YtdlpPrefillUrl`.
 
 use crate::NavigationController;
-use crate::dots_menu::{DotsMenu, MenuAction};
+use crate::dots_menu::{DotsMenu, MENU_POS, MenuAction, set_menu_pos};
 use crate::track_row::{share_to_musicbrainz, share_youtube_url};
 use config::{AppConfig, MusicSource};
 use dioxus::prelude::*;
@@ -141,13 +141,19 @@ pub fn build_menu_actions(spec: &TrackMenuSpec) -> Vec<(TrackMenuAction, MenuAct
     if spec.can_go_to_album {
         out.push((
             A::GoToAlbum,
-            MenuAction::new(label("menu_go_to_album", "Go to album"), "fa-solid fa-compact-disc"),
+            MenuAction::new(
+                label("menu_go_to_album", "Go to album"),
+                "fa-solid fa-compact-disc",
+            ),
         ));
     }
     if spec.can_go_to_artist {
         out.push((
             A::GoToArtist,
-            MenuAction::new(label("menu_go_to_artist", "Go to artist"), "fa-solid fa-user"),
+            MenuAction::new(
+                label("menu_go_to_artist", "Go to artist"),
+                "fa-solid fa-user",
+            ),
         ));
     }
     if spec.can_select {
@@ -310,10 +316,7 @@ fn radio_empty_toast() {
 }
 
 fn radio_failed_toast() {
-    crate::toast::show_toast(label(
-        "menu_song_radio_failed",
-        "Couldn't start song radio",
-    ));
+    crate::toast::show_toast(label("menu_song_radio_failed", "Couldn't start song radio"));
 }
 
 fn start_song_radio(track: &Track, cx: MenuContexts) {
@@ -521,6 +524,7 @@ impl MenuGestures {
     /// For `oncontextmenu`: suppresses the native menu and opens ours.
     pub fn on_context_menu(mut self, evt: &MouseEvent) {
         evt.prevent_default();
+        set_menu_pos(evt);
         self.cancel();
         if cfg!(target_os = "android") {
             self.consumed.set(true);
@@ -580,8 +584,16 @@ pub fn TrackContextMenu(
         DotsMenu {
             actions,
             is_open,
-            on_open: move |_| on_open.call(()),
-            on_close: move |_| on_close.call(()),
+            pos: if is_open { *MENU_POS.read() } else { None },
+            // The three-dots button anchors the menu under itself again.
+            on_open: move |_| {
+                *MENU_POS.write() = None;
+                on_open.call(());
+            },
+            on_close: move |_| {
+                *MENU_POS.write() = None;
+                on_close.call(());
+            },
             button_class,
             anchor,
             on_action: move |idx: usize| {
@@ -621,7 +633,10 @@ mod tests {
     use TrackMenuAction as A;
 
     fn kinds(spec: &TrackMenuSpec) -> Vec<A> {
-        build_menu_actions(spec).into_iter().map(|(k, _)| k).collect()
+        build_menu_actions(spec)
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect()
     }
 
     #[test]

@@ -215,30 +215,27 @@ fn parse_queue_row(row: &Value) -> Option<Track> {
         .unwrap_or("")
         .to_string();
 
-    let byline: Vec<String> = row
-        .pointer("/longBylineText/runs")
-        .and_then(|v| v.as_array())
-        .map(|a| {
-            a.iter()
-                .filter_map(|r| r.get("text").and_then(|t| t.as_str()))
-                .filter(|s| !matches!(*s, " • " | " & " | ", "))
-                .map(|s| s.to_string())
+    // The byline is " • "-separated segments: [artists, album-or-views, …].
+    // The artist segment itself can hold several names joined by " & " / ", ".
+    let segments = byline_segments(row.pointer("/longBylineText/runs"));
+    let artist_names: Vec<String> = segments
+        .first()
+        .map(|seg| {
+            seg.iter()
+                .map(|a| super::display_artist(a))
+                .filter(|a| !a.is_empty())
                 .collect()
         })
         .unwrap_or_default();
-
-    // For songs (has_album): byline = [artist, album, year-or-views, likes]
-    // For videos:            byline = [artist, views, likes]
-    let primary_artist = byline.first().cloned().unwrap_or_default();
-    let primary_artist = super::display_artist(&primary_artist);
+    let primary_artist = artist_names.first().cloned().unwrap_or_default();
     let title = super::display_title(&primary_artist, &title);
-    let artists = if primary_artist.is_empty() {
-        Vec::new()
-    } else {
-        vec![primary_artist.clone()]
-    };
+    let artists = artist_names;
     let album = if has_album {
-        byline.get(1).cloned().unwrap_or_default()
+        segments
+            .get(1)
+            .and_then(|seg| seg.first())
+            .cloned()
+            .unwrap_or_default()
     } else {
         String::new()
     };
@@ -312,4 +309,53 @@ fn parse_mm_ss(s: &str) -> Option<u64> {
     let mins: u64 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
     let hours: u64 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
     Some(hours * 3600 + mins * 60 + secs)
+}
+
+/// Split byline runs into " • "-separated segments, each a list of run texts
+/// with the in-segment joiners (" & ", ", ") dropped.
+fn byline_segments(runs: Option<&Value>) -> Vec<Vec<String>> {
+    let mut segments: Vec<Vec<String>> = vec![Vec::new()];
+    let texts = runs
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|r| r.get("text").and_then(|t| t.as_str()));
+    for text in texts {
+        match text {
+            " • " => segments.push(Vec::new()),
+            " & " | ", " => {}
+            other => {
+                if let Some(last) = segments.last_mut() {
+                    last.push(other.to_string());
+                }
+            }
+        }
+    }
+    segments.retain(|seg| !seg.is_empty());
+    segments
+}
+
+#[cfg(test)]
+mod byline_tests {
+    use super::byline_segments;
+    use serde_json::json;
+
+    #[test]
+    fn byline_keeps_all_artists_and_album_position() {
+        let runs = json!([
+            {"text": "A"}, {"text": " & "}, {"text": "B"},
+            {"text": " • "}, {"text": "Album"}, {"text": " • "}, {"text": "2020"}
+        ]);
+        let segs = byline_segments(Some(&runs));
+        assert_eq!(segs[0], vec!["A", "B"]);
+        assert_eq!(segs[1], vec!["Album"]);
+    }
+
+    #[test]
+    fn byline_single_artist() {
+        let runs = json!([{"text": "A"}, {"text": " • "}, {"text": "1M views"}]);
+        let segs = byline_segments(Some(&runs));
+        assert_eq!(segs[0], vec!["A"]);
+        assert!(byline_segments(None).is_empty());
+    }
 }

@@ -1,20 +1,21 @@
-# HANDOFF – perf/qwen-round3 (Lauf 7, baut auf perf/qwen-round2 / PR #7 auf)
+# HANDOFF – fix/ui-round4 (PR #9), Runde 5: Lyrics-Ausweichwege
 
-Ziel: lokales Qwen-Setup (OpenCode-Orchestrator, worker-pc/fw) an diesem Fork testen und verbessern; nebenbei
-Fork schneller/kuerzer machen. Claude nur Uebersicht + Zusammenfuehrung.
-Build: cmake ist ueber ~/.cargo/config.toml `[env] CMAKE` gesetzt – nichts auf PATH legen, nicht danach suchen.
-Abnahme immer pro Crate (`cargo test -p <crate>`), nie die ganze Workspace-Suite.
-Erledigte Pakete stehen nur als Einzeiler unten; Details im Commit (`git show <hash>`).
-Stand 2026-12-06: 18 perf/fix/refactor-Commits, 69 Dateien, `cargo check --workspace --all-targets` gruen,
-467 Tests gruen (pages, components, utils, server, reader, hooks, kopuz, player, config). Branch ist nicht gepusht.
+Ziel: Songs ohne Lyrics ("nicht gefunden") bekommen Ausweichwege: mehr Quellen, YT-Music-Querverweis,
+manuelle Suche/Einfuegen/LRC-Import mit Override pro Song. Schnittstelle: `crates/utils/src/lyrics/manual.rs`
+(L0, committet). Build: cmake ueber ~/.cargo/config.toml. Abnahme pro Crate (`cargo test -p <crate>`).
+Runde 4 (PR #9) erledigt: Home-Shelf-Filter, Android-Settings, Kontextmenue, Multi-Artist, Lyrics-Cleaning.
 
 ## Offene Pakete
 
-(keine)
+(keine) – Rest: manueller Test der Lyrics-UI (Picker, Paste, LRC, Reset), Live-Lauf von search_candidates/NetEase,
+andere Sprachen der lyrics_picker_*-Keys sind noch englisch (Uebersetzung = kein Qwen-Paket).
 
 ## Erledigt
 | ID | Inhalt | Commit |
 |----|--------|--------|
+| L4 | lyrics_picker-Keys in 19 Locales (Qwen worker-pc, ~5 min, 16 Calls) | (siehe git log) |
+| L1-L3 | Lyrics-Fallbacks NetEase/Kugou/lyrics.ovh, YT-Querverweis, Picker-UI + Overrides (Sonnet x3 + Verify) | ff5f40d4 |
+| L0 | Schnittstelle manual.rs + Plan | 46108c87 |
 | P20 | hooks: Suche contains_ci ohne Allokation fuer ASCII (13 Stellen, 5 Testfaelle) | 2bcbc275 |
 | P18+P19 | kopuz: Queue-Snapshot nur bei echter Aenderung + Anker-IDs per HashSet (5 Tests) | f91a8e26 |
 | P11 | pages: redundante Klone entfernt, 0 redundant_clone-Warnungen (27 Dateien) | 406d592e |

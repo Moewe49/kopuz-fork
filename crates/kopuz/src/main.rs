@@ -1881,6 +1881,7 @@ fn App() -> Element {
     });
     let lib_path = use_memo(move || config_dir().join("library.json"));
     config::plays::set_log_path(config_dir().join("plays.jsonl"));
+    utils::lyrics::manual::set_override_dir(config_dir().join("lyrics_overrides"));
     let config_path = use_memo(move || config_dir().join("config.json"));
     let mut config = use_signal(config::AppConfig::default);
     // Start the PoToken minter whenever a YouTube Music server is active — not
