@@ -20,6 +20,9 @@ Stand 2026-12-06: 18 perf/fix/refactor-Commits, 69 Dateien, `cargo check --works
   Commit nur diese Datei: `perf: P23 share track list via Arc in track_list_view`.
 
 ### P24 – player: automatische Clippy-Vereinfachungen (worker-fw, direkt)
+- ZUERST (Befund aus Eskalation 02:14, vorbestehender Fehler): crates/config/Cargo.toml Z.7 `serde = "1.0"` ->
+  `serde = { workspace = true }` (Workspace definiert serde mit derive-Feature). Danach muss `cargo check -p config` gruen sein.
+  Diese Zeile als eigenen Commit: `fix: config builds standalone (serde derive via workspace)`.
 - Befehl genau so: `cargo clippy --fix --lib -p player --allow-dirty --allow-staged -- -A clippy::all -A unused_variables -W clippy::collapsible_if -W clippy::redundant_clone -W clippy::needless_borrow`
 - Nur Aenderungen unter crates/player behalten; fremde Dateien NICHT zuruecksetzen, nur melden.
 - Abnahme: `cargo check -p player` gruen UND `cargo test -p player` gruen. Commit nur crates/player: `refactor: P24 clippy simplifications (player)`.
