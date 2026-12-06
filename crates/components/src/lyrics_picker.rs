@@ -121,7 +121,7 @@ pub fn LyricsPicker(
         }
     };
 
-    let load_file = move |_| {
+    let load_file = move |_: MouseEvent| {
         #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
         spawn(async move {
             let file = rfd::AsyncFileDialog::new()
