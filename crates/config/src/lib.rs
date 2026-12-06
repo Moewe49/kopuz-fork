@@ -505,15 +505,15 @@ pub struct HomeSection {
     pub enabled: bool,
 }
 
-/// Default order: personal sections first, generic catalogue rows at the bottom.
+/// Default order: playlists first, then the personal sections, generic
+/// catalogue rows at the bottom.
 pub const HOME_SECTION_KEYS: &[&str] = &[
+    "playlists",
     "hero",
     "for_you",
     "continue_listening",
     "made_for_you",
     "top_artists",
-    "playlists",
-    "recently_added",
     "new_releases",
     "listen_now",
 ];
@@ -527,7 +527,6 @@ const LEGACY_HOME_SECTION_KEYS: &[&str] = &[
     "top_artists",
     "new_releases",
     "made_for_you",
-    "recently_added",
     "playlists",
 ];
 
@@ -535,7 +534,11 @@ const LEGACY_HOME_SECTION_KEYS: &[&str] = &[
 const GENERIC_HOME_SECTIONS: &[&str] = &["recently_added", "new_releases", "listen_now"];
 
 /// Bumped whenever the home layout migration needs to run again.
-pub const HOME_SECTIONS_VERSION: u32 = 1;
+pub const HOME_SECTIONS_VERSION: u32 = 2;
+
+/// From this version on playlists lead the home; older saved lists get the
+/// playlists section moved to the top once (enabled flag kept).
+const PLAYLISTS_FIRST_VERSION: u32 = 2;
 
 pub fn default_home_sections() -> Vec<HomeSection> {
     HOME_SECTION_KEYS
@@ -1183,6 +1186,16 @@ impl AppConfig {
             rest.extend(generic);
             self.home_sections = rest;
         }
+        let move_playlists = self.home_sections_version < PLAYLISTS_FIRST_VERSION;
+        if let Some(i) = self
+            .home_sections
+            .iter()
+            .position(|s| s.key == "playlists")
+            .filter(|_| move_playlists)
+        {
+            let playlists = self.home_sections.remove(i);
+            self.home_sections.insert(0, playlists);
+        }
         self.home_sections_version = self.home_sections_version.max(HOME_SECTIONS_VERSION);
     }
 
@@ -1516,13 +1529,12 @@ mod tests {
         assert_eq!(
             keys(&c),
             vec![
+                "playlists",
                 "hero",
                 "for_you",
                 "continue_listening",
                 "made_for_you",
                 "top_artists",
-                "playlists",
-                "recently_added",
                 "new_releases",
                 "listen_now"
             ]
@@ -1548,15 +1560,14 @@ mod tests {
         assert_eq!(
             keys(&c),
             vec![
+                "playlists",
                 "hero",
                 "for_you",
                 "continue_listening",
                 "top_artists",
                 "made_for_you",
-                "playlists",
                 "listen_now",
-                "new_releases",
-                "recently_added"
+                "new_releases"
             ]
         );
         assert_eq!(c.home_sections_version, super::HOME_SECTIONS_VERSION);
@@ -1567,7 +1578,7 @@ mod tests {
         let mut c = legacy(&["hero", "listen_now", "playlists", "top_artists"]);
         c.migrate_home_sections();
         let k = keys(&c);
-        assert_eq!(&k[..4], &["hero", "for_you", "listen_now", "playlists"]);
+        assert_eq!(&k[..4], &["playlists", "hero", "for_you", "listen_now"]);
         assert_eq!(k.iter().filter(|x| **x == "for_you").count(), 1);
         assert_eq!(c.home_sections_version, super::HOME_SECTIONS_VERSION);
         let before = c.home_sections.clone();
@@ -1629,13 +1640,40 @@ mod tests {
     }
 
     #[test]
-    fn missing_hero_puts_for_you_first() {
+    fn missing_hero_puts_for_you_right_after_playlists() {
         let mut c = legacy(&["playlists", "top_artists"]);
         c.migrate_home_sections();
         let k = keys(&c);
-        assert_eq!(k[0], "for_you");
+        assert_eq!(&k[..2], &["playlists", "for_you"]);
         assert_eq!(k.iter().filter(|x| **x == "for_you").count(), 1);
         assert!(k.contains(&"hero"));
+    }
+
+    #[test]
+    fn v1_list_gets_playlists_on_top_once() {
+        // A customised v1 list (for_you already there, recently_added still saved).
+        let mut c = legacy(&[
+            "hero",
+            "for_you",
+            "top_artists",
+            "recently_added",
+            "playlists",
+            "continue_listening",
+        ]);
+        c.home_sections_version = 1;
+        c.home_sections[4].enabled = false;
+        c.migrate_home_sections();
+        let k = keys(&c);
+        assert_eq!(&k[..4], &["playlists", "hero", "for_you", "top_artists"]);
+        assert!(!k.contains(&"recently_added"));
+        assert!(!c.home_sections[0].enabled, "enabled flag survives the move");
+        assert_eq!(c.home_sections_version, super::HOME_SECTIONS_VERSION);
+        // Moving playlists down afterwards sticks.
+        let p = c.home_sections.remove(0);
+        c.home_sections.push(p);
+        let before = c.home_sections.clone();
+        c.migrate_home_sections();
+        assert_eq!(c.home_sections, before);
     }
 
     #[test]
