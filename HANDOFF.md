@@ -1,16 +1,17 @@
-# HANDOFF – perf/qwen-round3 (Lauf 7, baut auf perf/qwen-round2 / PR #7 auf)
+# HANDOFF – fix/ui-round4 (PR #9), Runde 5: Lyrics-Ausweichwege
 
-Ziel: lokales Qwen-Setup (OpenCode-Orchestrator, worker-pc/fw) an diesem Fork testen und verbessern; nebenbei
-Fork schneller/kuerzer machen. Claude nur Uebersicht + Zusammenfuehrung.
-Build: cmake ist ueber ~/.cargo/config.toml `[env] CMAKE` gesetzt – nichts auf PATH legen, nicht danach suchen.
-Abnahme immer pro Crate (`cargo test -p <crate>`), nie die ganze Workspace-Suite.
-Erledigte Pakete stehen nur als Einzeiler unten; Details im Commit (`git show <hash>`).
-Stand 2026-12-06: 18 perf/fix/refactor-Commits, 69 Dateien, `cargo check --workspace --all-targets` gruen,
-467 Tests gruen (pages, components, utils, server, reader, hooks, kopuz, player, config). Branch ist nicht gepusht.
+Ziel: Songs ohne Lyrics ("nicht gefunden") bekommen Ausweichwege: mehr Quellen, YT-Music-Querverweis,
+manuelle Suche/Einfuegen/LRC-Import mit Override pro Song. Schnittstelle: `crates/utils/src/lyrics/manual.rs`
+(L0, committet). Build: cmake ueber ~/.cargo/config.toml. Abnahme pro Crate (`cargo test -p <crate>`).
+Runde 4 (PR #9) erledigt: Home-Shelf-Filter, Android-Settings, Kontextmenue, Multi-Artist, Lyrics-Cleaning.
 
 ## Offene Pakete
-
-(keine)
+| ID | Ziel | Dateien | Abh. | Abnahme | Status | Worker |
+|----|------|---------|------|---------|--------|--------|
+| L1 | Provider: Kugou + lyrics.ovh neu, Netease immer als Fallback (nicht nur word_sync), `search_candidates`, Overrides (Datei pro Track-Key), `parse_user_lyrics` | utils/src/lyrics.rs, utils/src/lyrics/{manual,kugou,lyrics_ovh}.rs | L0 | `cargo test -p utils lyrics` | offen | Sonnet |
+| L2 | Override zuerst; YT-Music-Querverweis (Suche nach bereinigtem Artist+Titel, Treffer per Dauer) fuer Nicht-YT-Songs und YT-Videos ohne Lyrics-Tab; `set_override_dir` beim Start | hooks/src/lyrics.rs, kopuz/src/main.rs (nur set_override_dir) | L0 | `cargo test -p hooks lyrics`, `cargo check -p kopuz` | offen | Sonnet |
+| L3 | UI: "nicht gefunden"-Zustand + Button "Andere Lyrics" mit Suchpanel (Artist/Titel editierbar, Trefferliste mit Quelle/Sync/Vorschau), Einfuegen, LRC laden (Desktop, rfd), Override zuruecksetzen | components/src/lyrics_view.rs, components/src/lyrics_picker.rs (neu) | L0 | `cargo check -p components` | offen | Sonnet |
+| L4 | Locale-Keys `lyrics_picker_*` aus L3 in alle locales/*.ftl (de/en vorgegeben, andere = en-Text) | locales/*.ftl | L3 | `cargo test -p i18n` bzw. Key-Diff leer | offen | Qwen (worker-pc) |
 
 ## Erledigt
 | ID | Inhalt | Commit |

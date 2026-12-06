@@ -5,6 +5,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 mod clean;
+pub mod manual;
 mod netease;
 
 #[derive(Debug, Deserialize)]
