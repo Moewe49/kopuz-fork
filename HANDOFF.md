@@ -6,16 +6,16 @@ manuelle Suche/Einfuegen/LRC-Import mit Override pro Song. Schnittstelle: `crate
 Runde 4 (PR #9) erledigt: Home-Shelf-Filter, Android-Settings, Kontextmenue, Multi-Artist, Lyrics-Cleaning.
 
 ## Offene Pakete
-| ID | Ziel | Dateien | Abh. | Abnahme | Status | Worker |
-|----|------|---------|------|---------|--------|--------|
-| L1 | Provider: Kugou + lyrics.ovh neu, Netease immer als Fallback (nicht nur word_sync), `search_candidates`, Overrides (Datei pro Track-Key), `parse_user_lyrics` | utils/src/lyrics.rs, utils/src/lyrics/{manual,kugou,lyrics_ovh}.rs | L0 | `cargo test -p utils lyrics` | offen | Sonnet |
-| L2 | Override zuerst; YT-Music-Querverweis (Suche nach bereinigtem Artist+Titel, Treffer per Dauer) fuer Nicht-YT-Songs und YT-Videos ohne Lyrics-Tab; `set_override_dir` beim Start | hooks/src/lyrics.rs, kopuz/src/main.rs (nur set_override_dir) | L0 | `cargo test -p hooks lyrics`, `cargo check -p kopuz` | offen | Sonnet |
-| L3 | UI: "nicht gefunden"-Zustand + Button "Andere Lyrics" mit Suchpanel (Artist/Titel editierbar, Trefferliste mit Quelle/Sync/Vorschau), Einfuegen, LRC laden (Desktop, rfd), Override zuruecksetzen | components/src/lyrics_view.rs, components/src/lyrics_picker.rs (neu) | L0 | `cargo check -p components` | offen | Sonnet |
-| L4 | Locale-Keys `lyrics_picker_*` aus L3 in alle locales/*.ftl (de/en vorgegeben, andere = en-Text) | locales/*.ftl | L3 | `cargo test -p i18n` bzw. Key-Diff leer | offen | Qwen (worker-pc) |
+
+(keine) – Rest: manueller Test der Lyrics-UI (Picker, Paste, LRC, Reset), Live-Lauf von search_candidates/NetEase,
+andere Sprachen der lyrics_picker_*-Keys sind noch englisch (Uebersetzung = kein Qwen-Paket).
 
 ## Erledigt
 | ID | Inhalt | Commit |
 |----|--------|--------|
+| L4 | lyrics_picker-Keys in 19 Locales (Qwen worker-pc, ~5 min, 16 Calls) | (siehe git log) |
+| L1-L3 | Lyrics-Fallbacks NetEase/Kugou/lyrics.ovh, YT-Querverweis, Picker-UI + Overrides (Sonnet x3 + Verify) | ff5f40d4 |
+| L0 | Schnittstelle manual.rs + Plan | 46108c87 |
 | P20 | hooks: Suche contains_ci ohne Allokation fuer ASCII (13 Stellen, 5 Testfaelle) | 2bcbc275 |
 | P18+P19 | kopuz: Queue-Snapshot nur bei echter Aenderung + Anker-IDs per HashSet (5 Tests) | f91a8e26 |
 | P11 | pages: redundante Klone entfernt, 0 redundant_clone-Warnungen (27 Dateien) | 406d592e |
