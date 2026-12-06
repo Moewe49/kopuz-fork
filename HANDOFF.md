@@ -10,7 +10,7 @@ Runde 6 (PR #10, Release 0.7.129 veroeffentlicht): Playlists zuerst (Home-Sectio
 Runde 7 (PR #11, Release 0.7.130 veroeffentlicht): weisse Linie unten war der 1px-Nicht-Client-Streifen von tao bei
 maximiertem randlosem Fenster + Auto-Hide-Taskleiste -> in windows_titlebar.rs schwarz gemalt (live verifiziert 255->0).
 Playlists-Sektion entfernt, YT-Shelf "From your library" ganz oben. Offen: Android-Linie, Home-Reihenfolge manuell pruefen.
-Runde 8 (Branch fix/discord-presence-connect, NICHT committet): Discord-Activity. Befund aus Discord-Log
+Runde 8 (PR #12, Release 0.7.131 veroeffentlicht): Discord-Activity. Befund aus Discord-Log
 (%APPDATA%\discord\logs\renderer_js.log, "RPCServer:IPC"): nach Discord-Autostart mit Windows verbindet sich KEIN Client
 (auch CurseForge nicht), nach Discord-Neustart sofort -> Discord-seitig. Kopuz: Handshake mit 2s-Timeout im Worker +
 CancelSynchronousIo (alter Code konnte UI einfrieren, Discord ignoriert zu schnelle Handshakes), Antwort geprueft,
