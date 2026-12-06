@@ -250,6 +250,11 @@ fn TrackMetadata(
         String::new()
     };
 
+    let artist_names: Vec<String> = match ctrl_for_quality.current_track_snapshot.read().as_ref() {
+        Some(t) => t.artist_names(),
+        None => vec![current_song_artist.read().clone()],
+    };
+
     // The hold gesture: a 500ms timer armed on touch-down and cancelled by a
     // lift or a scroll, so only a deliberate press-and-hold fires. contextmenu
     // is swallowed so the webview's native long-press image menu doesn't fight
@@ -318,7 +323,12 @@ fn TrackMetadata(
                 h1 { class: "text-3xl font-bold text-white mb-2 line-clamp-1", "{current_song_title}" }
                 div {
                     class: "flex items-center gap-2",
-                    h2 { class: "text-xl text-white/70 font-medium line-clamp-1", "{current_song_artist}" }
+                    h2 { class: "text-xl text-white/70 font-medium min-w-0",
+                        crate::artist_links::ArtistLinks {
+                            names: artist_names.clone(),
+                            lines: 2,
+                        }
+                    }
                     span { class: "text-white/30", "•" }
                     h3 { class: "text-lg text-white/50 line-clamp-1", "{current_song_album}" }
                 }

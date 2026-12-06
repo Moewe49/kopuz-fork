@@ -5,6 +5,7 @@ pub mod shared;
 pub use navigation_controller::NavigationController;
 pub mod add_to_playlist;
 pub mod album_details;
+pub mod artist_links;
 pub mod bottombar;
 pub mod constants;
 pub mod cross_source_search;

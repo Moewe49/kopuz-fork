@@ -427,12 +427,11 @@ fn parse_playlist_track(
     mvt: MusicVideoType,
     thumbnail_url: Option<String>,
 ) -> ParsedRow {
-    let primary_artist = pick_run(row, 1, 0);
-    let artists = if primary_artist.is_empty() {
-        Vec::new()
-    } else {
-        vec![primary_artist]
-    };
+    // Column 1 holds only the artists, joined by " & " / ", " runs.
+    let artists: Vec<String> = pick_all_runs(row, 1)
+        .into_iter()
+        .filter(|a| !a.trim().is_empty())
+        .collect();
     let album = if mvt.has_album() {
         let s = pick_run(row, 2, 0);
         if s.is_empty() { None } else { Some(s) }

@@ -151,7 +151,7 @@ pub fn QueueRow(
                             "text-xs text-white/50 truncate group-hover:text-white/70"
                         }
                     },
-                    "{track.artist}"
+                    "{track.artist_names().join(\", \")}"
                 }
             }
 

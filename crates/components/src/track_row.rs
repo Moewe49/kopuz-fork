@@ -1,10 +1,11 @@
 use crate::NavigationController;
+use crate::artist_links::ArtistLinks;
 use crate::constants::*;
-use crate::track_menu::{TrackContextMenu, TrackMenuSpec};
 use crate::queue_drag::{
     clear_dragged_queue_track, handle_select_click, is_queue_drag_enabled, set_dragged_queue_track,
     set_dragged_queue_tracks,
 };
+use crate::track_menu::{TrackContextMenu, TrackMenuSpec};
 use config::MusicSource;
 use config::{AppConfig, UiStyle};
 use dioxus::html::input_data::MouseButton;
@@ -163,7 +164,6 @@ pub fn TrackRow(
     menu_spec.can_delete = !hide_delete;
     // The "Select" menu entry turns selection mode on for this row.
     let select_handler = on_select.map(|h| EventHandler::new(move |_: ()| h.call(true)));
-
 
     let mut long_press_task = use_signal(|| None::<dioxus::core::Task>);
     let mut long_press_occurred = use_signal(|| false);
@@ -378,6 +378,7 @@ pub fn TrackRow(
                 },
                 oncontextmenu: move |evt| {
                     evt.prevent_default();
+                    crate::dots_menu::set_menu_pos(&evt);
                     pending_queue_drag.set(None);
                     cancel_long_press();
                     if cfg!(target_os = "android") {
@@ -482,20 +483,11 @@ pub fn TrackRow(
                 }
 
                 div { class: "flex items-center min-w-0 pr-3",
-                    span {
-                        class: "text-sm truncate cursor-pointer hover:underline",
+                    ArtistLinks {
+                        names: track.artist_names(),
+                        class: "text-sm",
                         style: "color: var(--color-white); opacity: 0.45;",
-                        onclick: {
-                            let artist = track.artist;
-                            move |evt: MouseEvent| {
-                                evt.stop_propagation();
-                                if !is_selection_mode {
-                                    nav_ctrl.navigate_to_artist(artist.clone());
-                                }
-                            }
-                        },
-                        ondoubleclick: move |evt| evt.stop_propagation(),
-                        "{track.artist}"
+                        disabled: is_selection_mode,
                     }
                 }
 
@@ -692,6 +684,7 @@ pub fn TrackRow(
             },
             oncontextmenu: move |evt| {
                 evt.prevent_default();
+                crate::dots_menu::set_menu_pos(&evt);
                 pending_queue_drag_normal.set(None);
                 cancel_long_press();
                 if cfg!(target_os = "android") {
@@ -783,20 +776,11 @@ pub fn TrackRow(
             }
 
             div { class: "min-w-0",
-                p {
-                    class: "text-sm text-slate-500 truncate cursor-pointer hover:underline hover:text-slate-400 transition-colors",
+                ArtistLinks {
+                    names: track.artist_names(),
+                    class: "text-sm text-slate-500",
                     style: "color: var(--color-white); opacity: 0.45;",
-                    onclick: {
-                        let artist = track.artist;
-                        move |evt: MouseEvent| {
-                            evt.stop_propagation();
-                            if !is_selection_mode {
-                                nav_ctrl.navigate_to_artist(artist.clone());
-                            }
-                        }
-                    },
-                    ondoubleclick: move |evt| evt.stop_propagation(),
-                    "{track.artist}"
+                    disabled: is_selection_mode,
                 }
             }
 

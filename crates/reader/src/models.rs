@@ -240,10 +240,76 @@ impl Library {
     }
 }
 
+/// Split a display artist string into individual names. Deliberately
+/// conservative: only `;` and "feat."/"ft."/"featuring" markers split, because
+/// ", " and " & " appear inside real names ("Earth, Wind & Fire",
+/// "Simon & Garfunkel"). Sources that know the real list fill `Track.artists`.
+pub fn split_artist_names(artist: &str) -> Vec<String> {
+    const SEP: char = '\u{1}';
+    let mut normalized = artist.replace(';', "\u{1}");
+    for marker in [
+        " feat. ",
+        " feat ",
+        " ft. ",
+        " featuring ",
+        " Feat. ",
+        " Ft. ",
+        " Featuring ",
+    ] {
+        normalized = normalized.replace(marker, "\u{1}");
+    }
+    let mut out: Vec<String> = Vec::new();
+    for part in normalized.split(SEP) {
+        let name = part.trim();
+        if !name.is_empty() && !out.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+            out.push(name.to_string());
+        }
+    }
+    out
+}
+
+impl Track {
+    /// All artist names for display. Prefers the `artists` list when it holds
+    /// more than one entry, otherwise splits the `artist` string. Falls back to
+    /// the whole `artist` string so a single artist is never altered.
+    pub fn artist_names(&self) -> Vec<String> {
+        let listed: Vec<String> = self
+            .artists
+            .iter()
+            .map(|a| a.trim().to_string())
+            .filter(|a| !a.is_empty())
+            .collect();
+        if listed.len() > 1 {
+            return listed;
+        }
+        let split = split_artist_names(&self.artist);
+        if split.len() > 1 {
+            return split;
+        }
+        vec![self.artist.clone()]
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Library;
+    use super::{Library, split_artist_names};
     use std::path::PathBuf;
+
+    #[test]
+    fn split_artist_names_handles_separators() {
+        assert_eq!(split_artist_names("A; B"), vec!["A", "B"]);
+        assert_eq!(split_artist_names("A feat. B"), vec!["A", "B"]);
+        assert_eq!(
+            split_artist_names("Simon & Garfunkel"),
+            vec!["Simon & Garfunkel"]
+        );
+        assert_eq!(
+            split_artist_names("Earth, Wind & Fire"),
+            vec!["Earth, Wind & Fire"]
+        );
+        assert_eq!(split_artist_names("A; a"), vec!["A"]);
+        assert!(split_artist_names("  ").is_empty());
+    }
 
     #[test]
     fn library_deserializes_legacy_root_path() {
