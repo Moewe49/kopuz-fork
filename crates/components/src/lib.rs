@@ -18,6 +18,7 @@ pub mod header;
 pub mod jam;
 pub mod jam_sync;
 pub mod load_failed;
+pub mod lyrics_picker;
 pub mod lyrics_view;
 pub mod metadata_modal;
 pub mod onboarding;

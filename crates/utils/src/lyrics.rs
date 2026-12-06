@@ -5,6 +5,8 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 mod clean;
+mod kugou;
+mod lyrics_ovh;
 pub mod manual;
 mod netease;
 
@@ -288,9 +290,9 @@ struct SubsonicPlainLyricsData {
 
 // --- Public API ---
 
-/// 900 polls of 50 ms: 45 s, above the provider chain's worst case.
+/// 1200 polls of 50 ms: 60 s, above the provider chain's worst case.
 const INFLIGHT_POLL: Duration = Duration::from_millis(50);
-const INFLIGHT_WAIT_POLLS: u32 = 900;
+const INFLIGHT_WAIT_POLLS: u32 = 1200;
 
 /// Fetch lyrics for a track, trying sources in priority order:
 /// 1. Local .lrc file alongside the audio file (local tracks only)
@@ -415,9 +417,62 @@ async fn lookup_chain(req: &LyricsRequest<'_>) -> (Result<Option<Lyrics>, Lyrics
         }
     }
 
-    // 3. lrclib fallback
+    // 3. lrclib
     let lrclib = fetch_from_lrclib(artist, title, album, duration).await;
-    (combine_with_lrclib(first_failure, lrclib), true)
+    if let ProviderResult::Found(lyrics) = lrclib {
+        return (Ok(Some(lyrics)), true);
+    }
+    let first_failure = first_failure.or(match lrclib {
+        ProviderResult::Failed(f) => Some(f),
+        _ => None,
+    });
+
+    // 4. fallback providers. Netease already ran here, so no word-timing upgrade follows.
+    (
+        fallback_providers(first_failure, artist, title, duration).await,
+        false,
+    )
+}
+
+/// Per-provider limit for the fallback providers, which run concurrently, so the whole step
+/// stays well below the in-flight wait.
+const FALLBACK_TIMEOUT: Duration = Duration::from_secs(12);
+
+async fn limited(fut: impl std::future::Future<Output = ProviderResult>) -> ProviderResult {
+    manual::bounded(FALLBACK_TIMEOUT, fut)
+        .await
+        .unwrap_or(ProviderResult::Failed(LyricsFailure::Timeout))
+}
+
+/// Asks NetEase, Kugou and lyrics.ovh at once with the cleaned metadata; the first one in that
+/// order that has lyrics wins. A miss is only conclusive if no provider failed.
+async fn fallback_providers(
+    first_failure: Option<LyricsFailure>,
+    artist: &str,
+    title: &str,
+    duration: u64,
+) -> Result<Option<Lyrics>, LyricsFailure> {
+    let cleaned = clean::clean_metadata(artist, title);
+    let (artist, title) = (cleaned.artist.as_str(), cleaned.title.as_str());
+    if title.is_empty() {
+        return first_failure.map_or(Ok(None), Err);
+    }
+    let (netease, kugou, ovh) = tokio::join!(
+        limited(async {
+            option_to_result(netease::fetch_from_netease(artist, title, duration).await)
+        }),
+        limited(kugou::fetch_from_kugou(artist, title, duration)),
+        limited(lyrics_ovh::fetch_from_ovh(artist, title)),
+    );
+    let mut failure = first_failure;
+    for result in [netease, kugou, ovh] {
+        match result {
+            ProviderResult::Found(lyrics) => return Ok(Some(lyrics)),
+            ProviderResult::Failed(f) => failure = failure.or(Some(f)),
+            ProviderResult::NotFound => {}
+        }
+    }
+    failure.map_or(Ok(None), Err)
 }
 
 /// "Look for word-synced lyrics": ask the word-timed provider even when line-timed lyrics were
@@ -453,6 +508,7 @@ fn prefer_word_timed(
 }
 
 /// A miss is only conclusive when no earlier provider failed.
+#[cfg(test)]
 fn combine_with_lrclib(
     first_failure: Option<LyricsFailure>,
     lrclib: ProviderResult,

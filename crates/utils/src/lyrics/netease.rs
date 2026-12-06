@@ -1,9 +1,10 @@
 //! NetEase Cloud Music: line-timed LRC for most of its catalog and word-timed `yrc` where it
 //! has one, read anonymously through the web API (ported from upstream's daemon provider).
 //!
-//! Only used when the user turns on "Look for word-synced lyrics": the title and artist are
+//! Used as a fallback after LRCLIB and for "Look for word-synced lyrics": the title and artist are
 //! sent to music.163.com, and the web API only answers a browser-looking client.
 
+use super::manual::{LyricsCandidate, LyricsSource, join_all};
 use super::{LyricChunk, LyricLine, Lyrics, http_client, parse_lrc};
 use std::time::Duration;
 
@@ -53,7 +54,12 @@ pub(super) async fn fetch_from_netease(
     let search = get(SEARCH_URL, &[("s", query), ("type", "1"), ("limit", "5")]).await?;
     let songs = search.pointer("/result/songs")?.as_array()?;
     let id = best_song_id(songs, query, duration_secs.saturating_mul(1000))?.to_string();
-    let lyric = get(LYRIC_URL, &[("id", id.as_str()), ("lv", "1"), ("yv", "1")]).await?;
+    lyrics_by_id(&id).await
+}
+
+/// The lyrics of one NetEase song id, word-timed when available.
+async fn lyrics_by_id(id: &str) -> Option<Lyrics> {
+    let lyric = get(LYRIC_URL, &[("id", id), ("lv", "1"), ("yv", "1")]).await?;
 
     if let Some(yrc) = lyric.pointer("/yrc/lyric").and_then(|v| v.as_str()) {
         let lines = parse_yrc(yrc);
@@ -64,6 +70,63 @@ pub(super) async fn fetch_from_netease(
     let lrc = lyric.pointer("/lrc/lyric").and_then(|v| v.as_str())?;
     let lines = parse_lrc(&without_credits(lrc));
     (!lines.is_empty()).then_some(Lyrics::Synced(lines))
+}
+
+/// Up to `limit` search hits with their lyrics, for the manual picker.
+pub(super) async fn candidates(artist: &str, title: &str, limit: usize) -> Vec<LyricsCandidate> {
+    let query = format!("{title} {artist}");
+    let query = query.trim();
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let limit_text = limit.to_string();
+    let Some(search) = get(
+        SEARCH_URL,
+        &[("s", query), ("type", "1"), ("limit", limit_text.as_str())],
+    )
+    .await
+    else {
+        return Vec::new();
+    };
+    let Some(songs) = search.pointer("/result/songs").and_then(|s| s.as_array()) else {
+        return Vec::new();
+    };
+    let jobs = songs.iter().take(limit).filter_map(|song| {
+        let id = song.get("id")?.as_i64()?.to_string();
+        let name = song.get("name")?.as_str()?.to_string();
+        let artists = song
+            .get("artists")
+            .and_then(|a| a.as_array())
+            .map(|list| {
+                list.iter()
+                    .filter_map(|a| a.get("name")?.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default();
+        let album = song
+            .pointer("/album/name")
+            .and_then(|a| a.as_str())
+            .unwrap_or_default()
+            .to_string();
+        let length = song.get("duration").and_then(|d| d.as_u64()).unwrap_or(0);
+        Some(async move {
+            let lyrics = lyrics_by_id(&id).await?;
+            Some(LyricsCandidate {
+                source: LyricsSource::Netease,
+                artist: artists,
+                title: name,
+                album,
+                duration: (length > 0).then_some(length / 1000),
+                lyrics,
+            })
+        })
+    });
+    join_all(jobs.collect())
+        .await
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 async fn get(url: &str, query: &[(&str, &str)]) -> Option<serde_json::Value> {
