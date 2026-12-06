@@ -938,15 +938,19 @@ fn parse_continuation(resp: &Value) -> DiscoverHome {
 }
 
 /// Home-feed shelves that are noise on the kopuz home: station / "listen
-/// together" carousels (en + de titles) and shelves whose tiles are all the
-/// same item. Applied by the home page only; Discover keeps every shelf.
+/// together" carousels, YT's "Forgotten favorites" (unwanted on the home;
+/// kopuz's own For You rows cover it) (en + de titles) and shelves whose
+/// tiles are all the same item. Applied by the home page only; Discover
+/// keeps every shelf.
 pub fn is_junk_home_shelf(shelf: &DiscoverShelf) -> bool {
     let title = shelf.title.to_lowercase();
-    const JUNK_TITLES: [&str; 4] = [
+    const JUNK_TITLES: [&str; 6] = [
         "station",
         "listen together",
         "gemeinsam hören",
         "gemeinsam hoeren",
+        "forgotten favo",
+        "vergessen",
     ];
     if JUNK_TITLES.iter().any(|t| title.contains(t)) {
         return true;
@@ -1412,6 +1416,18 @@ mod tests {
             vec![pl("a"), pl("b")]
         )));
         assert!(!is_junk_home_shelf(&shelf("Listen again", vec![pl("a")])));
+        assert!(is_junk_home_shelf(&shelf(
+            "Forgotten favorites",
+            vec![pl("a"), pl("b")]
+        )));
+        assert!(is_junk_home_shelf(&shelf(
+            "Vergessene Lieblingssongs",
+            vec![pl("a"), pl("b")]
+        )));
+        assert!(!is_junk_home_shelf(&shelf(
+            "From your library",
+            vec![pl("a"), pl("b")]
+        )));
     }
 
     #[test]
