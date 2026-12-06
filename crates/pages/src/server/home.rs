@@ -742,6 +742,22 @@ pub fn JellyfinHome(
 
     rsx! {
         div {
+            // YT's "From your library" (the listener's own playlists) leads the
+            // home, above every section; it replaces the playlists section.
+            if active_service_is_ytmusic {
+                for shelf in for_you.read().iter().filter(|s| server::ytmusic::discover::is_library_home_shelf(s)) {
+                    div { class: "mb-10",
+                        ShelfRow {
+                            shelf: shelf.clone(),
+                            scroll_id: format!("home-library-{}", shelf.title),
+                            on_select_album,
+                            on_select_playlist: on_select_discover_playlist,
+                            on_open_artist: on_open_artist_pair,
+                            on_search_artist,
+                        }
+                    }
+                }
+            }
             for (idx, (key, enabled)) in sections.into_iter().enumerate() {
                 {
                     let key_for_render = key.clone();
@@ -821,9 +837,9 @@ pub fn JellyfinHome(
                                 // slot. It used to be pinned above every section, so it
                                 // ignored the section order (Playlists could never be on top)
                                 // and no section toggle could hide it.
-                                if key_for_render == "for_you" && active_service_is_ytmusic && !for_you.read().is_empty() {
+                                if key_for_render == "for_you" && active_service_is_ytmusic && for_you.read().iter().any(|s| !server::ytmusic::discover::is_library_home_shelf(s)) {
                                     div { class: "mb-10 space-y-4",
-                                        for shelf in for_you.read().iter() {
+                                        for shelf in for_you.read().iter().filter(|s| !server::ytmusic::discover::is_library_home_shelf(s)) {
                                             ShelfRow {
                                                 shelf: shelf.clone(),
                                                 scroll_id: format!("home-foryou-{}", shelf.title),

@@ -961,6 +961,19 @@ pub fn is_junk_home_shelf(shelf: &DiscoverShelf) -> bool {
     }
 }
 
+/// YT's "From your library" home shelf: the listener's own playlists. The
+/// kopuz home shows it first, in place of a separate playlists section.
+/// Matched by title (en + de, the locales the shelf filter already covers).
+pub fn is_library_home_shelf(shelf: &DiscoverShelf) -> bool {
+    let title = shelf.title.to_lowercase();
+    const LIBRARY_TITLES: [&str; 3] = [
+        "from your library",
+        "aus deiner mediathek",
+        "aus deiner bibliothek",
+    ];
+    LIBRARY_TITLES.iter().any(|t| title.contains(t))
+}
+
 fn item_identity(item: &DiscoverItem) -> String {
     match item {
         DiscoverItem::Song(t) => format!("song:{}", t.path.display()),
@@ -1428,6 +1441,11 @@ mod tests {
             "From your library",
             vec![pl("a"), pl("b")]
         )));
+        // The library shelf is recognised so the home can put it first.
+        assert!(is_library_home_shelf(&shelf("From your library", vec![pl("a")])));
+        assert!(is_library_home_shelf(&shelf("Aus deiner Mediathek", vec![pl("a")])));
+        assert!(!is_library_home_shelf(&shelf("Listen again", vec![pl("a")])));
+        assert!(!is_library_home_shelf(&shelf("Forgotten favorites", vec![pl("a")])));
     }
 
     #[test]
