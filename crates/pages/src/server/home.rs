@@ -132,8 +132,8 @@ pub fn JellyfinHome(
     });
 
     // YT Music "For You": the personalized home feed (new releases, mixed-for-
-    // you, listen again, quick picks…) shown at the top of the home for YT
-    // accounts. Fetched once via the same FEmusic_home browse the Discover page
+    // you, listen again, quick picks…) shown in the "For you" section slot for
+    // YT accounts. Fetched once via the same FEmusic_home browse the Discover page
     // uses, rendered with the shared ShelfRow tiles.
     let active_service_is_ytmusic = config
         .peek()
@@ -226,9 +226,9 @@ pub fn JellyfinHome(
         }
     });
 
+    // For You song tiles start a song radio from the clicked song.
     let on_play_tracks = EventHandler::new(move |(tracks, idx): (Vec<Track>, usize)| {
-        let mut ctrl = ctrl;
-        ctrl.play_queue_linear(for_you_view::rotate_from(tracks, idx));
+        for_you_view::play_tile(tracks, idx, config, library, ctrl);
     });
 
     // Personal "For You" rows ranked on-device. Computed in a memo, not per
@@ -742,21 +742,6 @@ pub fn JellyfinHome(
 
     rsx! {
         div {
-            // YT Music "For You" — personalized home feed at the very top.
-            if active_service_is_ytmusic && !for_you.read().is_empty() {
-                div { class: "mb-10 space-y-4",
-                    for shelf in for_you.read().iter() {
-                        ShelfRow {
-                            shelf: shelf.clone(),
-                            scroll_id: format!("home-foryou-{}", shelf.title),
-                            on_select_album,
-                            on_select_playlist: on_select_discover_playlist,
-                            on_open_artist: on_open_artist_pair,
-                            on_search_artist,
-                        }
-                    }
-                }
-            }
             for (idx, (key, enabled)) in sections.into_iter().enumerate() {
                 {
                     let key_for_render = key.clone();
@@ -828,6 +813,24 @@ pub fn JellyfinHome(
                                                 },
                                                 i { class: if enabled { "fa-solid fa-eye mr-1" } else { "fa-solid fa-eye-slash mr-1" } }
                                                 if enabled { {i18n::t("hide_section")} } else { {i18n::t("show_section")} }
+                                            }
+                                        }
+                                    }
+                                }
+                                // YT Music's personalised home feed belongs to the "For you"
+                                // slot. It used to be pinned above every section, so it
+                                // ignored the section order (Playlists could never be on top)
+                                // and no section toggle could hide it.
+                                if key_for_render == "for_you" && active_service_is_ytmusic && !for_you.read().is_empty() {
+                                    div { class: "mb-10 space-y-4",
+                                        for shelf in for_you.read().iter() {
+                                            ShelfRow {
+                                                shelf: shelf.clone(),
+                                                scroll_id: format!("home-foryou-{}", shelf.title),
+                                                on_select_album,
+                                                on_select_playlist: on_select_discover_playlist,
+                                                on_open_artist: on_open_artist_pair,
+                                                on_search_artist,
                                             }
                                         }
                                     }

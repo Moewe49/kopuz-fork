@@ -320,18 +320,55 @@ fn radio_failed_toast() {
 }
 
 fn start_song_radio(track: &Track, cx: MenuContexts) {
-    if is_ytmusic(track) {
-        match cx.config {
-            Some(config) => start_radio_from(track.path.clone(), config, cx.ctrl),
-            None => radio_failed_toast(),
+    let (Some(config), Some(library)) = (cx.config, cx.library) else {
+        // A YouTube Music radio needs only the config (for the cookies).
+        match (is_ytmusic(track), cx.config) {
+            (true, Some(config)) => start_radio_from(track.path.clone(), config, cx.ctrl, None),
+            _ => radio_failed_toast(),
         }
         return;
-    }
-    let (Some(config), Some(library)) = (cx.config, cx.library) else {
-        radio_failed_toast();
-        return;
     };
-    let mut ctrl = cx.ctrl;
+    start_song_radio_with(track, config, library, cx.ctrl, None);
+}
+
+/// Plays a song radio seeded by `track` — the same radio as the track menu's
+/// "Song radio" entry. Used where a tile click should keep the music going in
+/// the song's direction instead of playing through the list the tile sits in
+/// (the "For You" home rows).
+///
+/// `fallback` is played instead when no radio can be built (no similar songs
+/// in a local library, a failed YouTube request), so the click is never lost;
+/// with `None` the listener gets the usual toast.
+pub fn play_song_radio(
+    track: &Track,
+    config: Signal<AppConfig>,
+    library: Signal<Library>,
+    ctrl: PlayerController,
+    fallback: Option<Vec<Track>>,
+) {
+    start_song_radio_with(track, config, library, ctrl, fallback);
+}
+
+/// Plays `fallback` if there is one, otherwise reports `toast`.
+fn play_fallback_or(mut ctrl: PlayerController, fallback: Option<Vec<Track>>, toast: fn()) {
+    match fallback {
+        Some(queue) if !queue.is_empty() => ctrl.play_queue_linear(queue),
+        _ => toast(),
+    }
+}
+
+fn start_song_radio_with(
+    track: &Track,
+    config: Signal<AppConfig>,
+    library: Signal<Library>,
+    ctrl: PlayerController,
+    fallback: Option<Vec<Track>>,
+) {
+    if is_ytmusic(track) {
+        start_radio_from(track.path.clone(), config, ctrl, fallback);
+        return;
+    }
+    let mut ctrl = ctrl;
     let (is_server, play_counts) = {
         let cfg = config.peek();
         (
@@ -350,7 +387,7 @@ fn start_song_radio(track: &Track, cx: MenuContexts) {
     };
     // `build` always starts with the seed, so a lone seed means no matches.
     if queue.len() <= 1 {
-        radio_empty_toast();
+        play_fallback_or(ctrl, fallback, radio_empty_toast);
     } else {
         ctrl.play_queue_linear(queue);
     }
@@ -373,6 +410,7 @@ fn start_radio_from(
     track_path: std::path::PathBuf,
     config: Signal<AppConfig>,
     mut ctrl: PlayerController,
+    fallback: Option<Vec<Track>>,
 ) {
     let video_id = match track_path
         .to_string_lossy()
@@ -382,7 +420,7 @@ fn start_radio_from(
     {
         Some(id) if !id.is_empty() => id,
         _ => {
-            radio_failed_toast();
+            play_fallback_or(ctrl, fallback, radio_failed_toast);
             return;
         }
     };
@@ -416,11 +454,11 @@ fn start_radio_from(
             }
             Ok(_) => {
                 eprintln!("[yt-mix] empty queue for seed {video_id}");
-                radio_empty_toast();
+                play_fallback_or(ctrl, fallback, radio_empty_toast);
             }
             Err(e) => {
                 eprintln!("[yt-mix] failed for seed {video_id}: {e}");
-                radio_failed_toast();
+                play_fallback_or(ctrl, fallback, radio_failed_toast);
             }
         }
     });

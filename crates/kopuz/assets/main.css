@@ -71,6 +71,17 @@ button:focus {
     outline: none;
 }
 
+/* The app root (div[data-platform], main.rs) is tabindex=0 + autofocus so the
+   global Space/Escape shortcuts work. Whenever it holds focus (on start, after a
+   key press) the browser drew its focus ring around the whole window; everything
+   but the bottom edge is covered by the layout, which left a stray 1px white line
+   along the bottom (sometimes only partly, where nothing covers it) and, in the
+   Android WebView, an orange line down the left side. */
+[data-platform][tabindex]:focus,
+[data-platform][tabindex]:focus-visible {
+    outline: none;
+}
+
 .overflow-y-auto {
     will-change: scroll-position;
 }

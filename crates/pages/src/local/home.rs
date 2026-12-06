@@ -61,9 +61,9 @@ pub fn LocalHome(
         ctrl.play_queue_linear(vec![t]);
     });
 
+    // For You song tiles start a song radio from the clicked song.
     let on_play_tracks = EventHandler::new(move |(tracks, idx): (Vec<Track>, usize)| {
-        let mut ctrl = ctrl;
-        ctrl.play_queue_linear(for_you_view::rotate_from(tracks, idx));
+        for_you_view::play_tile(tracks, idx, config, library, ctrl);
     });
 
     // Ranking runs inside a memo (not per render); the play log loads off-thread
