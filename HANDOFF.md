@@ -1,4 +1,4 @@
-# HANDOFF – perf/qwen-round2 (Lauf 6, baut auf perf/qwen-orchestrator-run / PR #6 auf)
+# HANDOFF – perf/qwen-round3 (Lauf 7, baut auf perf/qwen-round2 / PR #7 auf)
 
 Ziel: lokales Qwen-Setup (OpenCode-Orchestrator, worker-pc/fw) an diesem Fork testen und verbessern; nebenbei
 Fork schneller/kuerzer machen. Claude nur Uebersicht + Zusammenfuehrung.
@@ -10,7 +10,19 @@ Stand 2026-12-06: 18 perf/fix/refactor-Commits, 69 Dateien, `cargo check --works
 
 ## Offene Pakete
 
-(keine)
+### P23 – track_list_view: Track-Liste einmal statt 8x pro Render kopieren (worker-pc, direkt)
+- Datei: crates/components/src/track_list_view.rs.
+- Z.64-71 (8 Zeilen `let tracks_xxx = props.tracks.clone();`) ersetzen durch:
+  `let tracks = std::sync::Arc::new(props.tracks.clone());` und darunter dieselben 8 Namen als `let tracks_xxx = tracks.clone();`
+- Stellen, die einen `Vec<Track>` brauchen, auf `(*tracks_xxx).clone()` umstellen: ~Z.126 und ~Z.128 (`play_queue_shuffled(tracks_play_all.clone())`
+  / `play_queue_linear(tracks_play_all.clone())`) und ~Z.132 (`ctrl.queue.set(tracks_play.clone())`). `.iter()`/`.get()` bleiben unveraendert.
+- Abnahme: `cargo check -p components` gruen UND `cargo test -p components` gruen. Fehler in FREMDEN Crates: 60 s warten, einmal wiederholen.
+  Commit nur diese Datei: `perf: P23 share track list via Arc in track_list_view`.
+
+### P24 – player: automatische Clippy-Vereinfachungen (worker-fw, direkt)
+- Befehl genau so: `cargo clippy --fix --lib -p player --allow-dirty --allow-staged -- -A clippy::all -A unused_variables -W clippy::collapsible_if -W clippy::redundant_clone -W clippy::needless_borrow`
+- Nur Aenderungen unter crates/player behalten; fremde Dateien NICHT zuruecksetzen, nur melden.
+- Abnahme: `cargo check -p player` gruen UND `cargo test -p player` gruen. Commit nur crates/player: `refactor: P24 clippy simplifications (player)`.
 
 ## Erledigt
 | ID | Inhalt | Commit |
@@ -67,4 +79,7 @@ Kandidaten aus Scout3/4 – vor dem Start von Claude (oder einem PC-Scout) mit e
 5. crates/components/src/track_list_view.rs ~Z.64-71: 8 Klone von `props.tracks` pro Render -> ein Arc.
 6. crates/components/src/normal|modern/showcase.rs: `Path::exists()` je Track im Render (all_downloaded).
 7. Rest-Clippy: collapsible_if/redundant_closure in pages erledigt (P22); components/player/utils noch offen.
+Sonnet-Kandidat (Design, nicht an Qwen): reader-Scan ist O(n^2) - `Library::add_track` (models.rs ~Z.210) sucht per
+`tracks.iter().position(path)` und metadata.rs Z.212/576 per `albums.iter().find(id)` pro gescanntem Track. Braucht Index in Library,
+der bei allen Mutationen konsistent bleibt (viele Stellen aendern lib.tracks direkt) -> erst Design, dann Pakete.
 Nicht machen (geprueft): radio/registry.rs tokio::fs (kein fs-Feature, WASM), reader/scanner.rs existing_paths (ist HashSet).
