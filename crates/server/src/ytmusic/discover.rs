@@ -937,6 +937,36 @@ fn parse_continuation(resp: &Value) -> DiscoverHome {
     }
 }
 
+/// Home-feed shelves that are noise on the kopuz home: station / "listen
+/// together" carousels (en + de titles) and shelves whose tiles are all the
+/// same item. Applied by the home page only; Discover keeps every shelf.
+pub fn is_junk_home_shelf(shelf: &DiscoverShelf) -> bool {
+    let title = shelf.title.to_lowercase();
+    const JUNK_TITLES: [&str; 4] = [
+        "station",
+        "listen together",
+        "gemeinsam hören",
+        "gemeinsam hoeren",
+    ];
+    if JUNK_TITLES.iter().any(|t| title.contains(t)) {
+        return true;
+    }
+    shelf.items.len() >= 2 && {
+        let first = item_identity(&shelf.items[0]);
+        shelf.items.iter().all(|i| item_identity(i) == first)
+    }
+}
+
+fn item_identity(item: &DiscoverItem) -> String {
+    match item {
+        DiscoverItem::Song(t) => format!("song:{}", t.path.display()),
+        DiscoverItem::Playlist { playlist_id, .. } => format!("pl:{playlist_id}"),
+        DiscoverItem::Album { browse_id, .. } => format!("al:{browse_id}"),
+        DiscoverItem::Artist { channel_id, .. } => format!("ar:{channel_id}"),
+        DiscoverItem::Mood { browse_id, .. } => format!("mo:{browse_id}"),
+    }
+}
+
 fn parse_shelf(section: &Value) -> Option<DiscoverShelf> {
     let shelf = section.get("musicCarouselShelfRenderer")?;
     let header = shelf.pointer("/header/musicCarouselShelfBasicHeaderRenderer");
@@ -1350,6 +1380,38 @@ mod tests {
             playlist_item_id: None,
             artists: vec!["a".into()],
         }
+    }
+
+    #[test]
+    fn junk_home_shelves_are_detected() {
+        let pl = |id: &str| DiscoverItem::Playlist {
+            playlist_id: id.into(),
+            title: "x".into(),
+            subtitle: String::new(),
+            thumbnail: None,
+        };
+        let shelf = |title: &str, items: Vec<DiscoverItem>| DiscoverShelf {
+            title: title.into(),
+            strapline: None,
+            more_browse_id: None,
+            items,
+            is_song_list: false,
+        };
+        assert!(is_junk_home_shelf(&shelf(
+            "Listen together",
+            vec![pl("a"), pl("b")]
+        )));
+        assert!(is_junk_home_shelf(&shelf("Gemeinsam hören", vec![pl("a")])));
+        assert!(is_junk_home_shelf(&shelf("Stations", vec![])));
+        assert!(is_junk_home_shelf(&shelf(
+            "Quick picks",
+            vec![pl("a"), pl("a"), pl("a")]
+        )));
+        assert!(!is_junk_home_shelf(&shelf(
+            "Quick picks",
+            vec![pl("a"), pl("b")]
+        )));
+        assert!(!is_junk_home_shelf(&shelf("Listen again", vec![pl("a")])));
     }
 
     #[test]
