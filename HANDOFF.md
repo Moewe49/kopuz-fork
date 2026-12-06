@@ -6,7 +6,10 @@ manuelle Suche/Einfuegen/LRC-Import mit Override pro Song. Schnittstelle: `crate
 Runde 4 (PR #9) erledigt: Home-Shelf-Filter, Android-Settings, Kontextmenue, Multi-Artist, Lyrics-Cleaning.
 Runde 6 (PR #10, Release 0.7.129 veroeffentlicht): Playlists zuerst (Home-Sections v2), recently_added und YT-Shelf
 "Forgotten favorites" entfernt, YT-Feed im For-You-Slot, For-You-Songs starten Song-Radio, Fokusring der App-Wurzel
-(weisse/orange Linie) ausgeblendet. Offen: manueller Test auf Desktop + Android (Testplan in PR #10).
+(weisse/orange Linie) ausgeblendet.
+Runde 7 (PR #11, Release 0.7.130 veroeffentlicht): weisse Linie unten war der 1px-Nicht-Client-Streifen von tao bei
+maximiertem randlosem Fenster + Auto-Hide-Taskleiste -> in windows_titlebar.rs schwarz gemalt (live verifiziert 255->0).
+Playlists-Sektion entfernt, YT-Shelf "From your library" ganz oben. Offen: Android-Linie, Home-Reihenfolge manuell pruefen.
 
 ## Offene Pakete
 
