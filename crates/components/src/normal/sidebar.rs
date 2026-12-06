@@ -405,22 +405,26 @@ pub fn SidebarNormal(props: SidebarProps) -> Element {
                             },
                         }
                     }
-                    div { class: "h-px bg-white/5 my-4 mx-3" }
-                    for item in BOTTOM_MENU {
-                        SidebarLink {
-                            item: item.clone(),
-                            collapsed: is_collapsed,
-                            active: *props.current_route.read() == item.route,
-                            is_rtl,
-                            can_move_up: false,
-                            can_move_down: false,
-                            onclick: move |_| {
-                                props.on_navigate.call(item.route);
-                                if is_android { mobile_collapsed.set(true); }
-                            },
-                            on_move_up: move |_| {},
-                            on_move_down: move |_| {},
-                        }
+                }
+            }
+
+            nav {
+                class: "shrink-0 px-3 pt-2 space-y-1 border-t border-white/5",
+                style: "padding-bottom: max(env(safe-area-inset-bottom), 8px);",
+                for item in BOTTOM_MENU {
+                    SidebarLink {
+                        item: item.clone(),
+                        collapsed: is_collapsed,
+                        active: *props.current_route.read() == item.route,
+                        is_rtl,
+                        can_move_up: false,
+                        can_move_down: false,
+                        onclick: move |_| {
+                            props.on_navigate.call(item.route);
+                            if is_android { mobile_collapsed.set(true); }
+                        },
+                        on_move_up: move |_| {},
+                        on_move_down: move |_| {},
                     }
                 }
             }
