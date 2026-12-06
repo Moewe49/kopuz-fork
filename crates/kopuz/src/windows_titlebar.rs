@@ -3,13 +3,18 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    BLACK_BRUSH, ClientToScreen, ExcludeClipRect, FillRect, GetStockObject, GetWindowDC, HBRUSH,
+    ReleaseDC,
+};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, DefWindowProcW, EnableMenuItem, GWL_STYLE, GWLP_WNDPROC, GetSystemMenu,
-    GetWindowLongPtrW, GetWindowRect, HTCAPTION, HTCLIENT, HTMAXBUTTON, HTSYSMENU, MF_BYCOMMAND,
-    MF_ENABLED, MF_GRAYED, SC_MAXIMIZE, SC_MOVE, SC_RESTORE, SC_SIZE, SetWindowLongPtrW,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
-    WM_NCRBUTTONUP, WM_SYSCOMMAND, WNDPROC, WS_MAXIMIZE,
+    CallWindowProcW, DefWindowProcW, EnableMenuItem, GWL_STYLE, GWLP_WNDPROC, GetClientRect,
+    GetSystemMenu, GetWindowLongPtrW, GetWindowRect, HTCAPTION, HTCLIENT, HTMAXBUTTON, HTSYSMENU,
+    MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, SC_MAXIMIZE, SC_MOVE, SC_RESTORE, SC_SIZE,
+    SetWindowLongPtrW, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_NCACTIVATE,
+    WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCPAINT, WM_NCRBUTTONUP, WM_SYSCOMMAND,
+    WNDPROC, WS_MAXIMIZE,
 };
 
 static CUSTOM_TITLEBAR_ENABLED: AtomicBool = AtomicBool::new(false);
@@ -63,6 +68,21 @@ unsafe extern "system" fn titlebar_wndproc(
     lparam: LPARAM,
 ) -> LRESULT {
     match msg {
+        // Maximized borderless window + auto-hide taskbar: tao shrinks the
+        // client area by 1px on the taskbar edge so the taskbar can still be
+        // summoned (tao event_loop.rs, WM_NCCALCSIZE). That strip is our own
+        // non-client area, and Windows paints it in its light default frame
+        // colour on every repaint and focus change — the white line along the
+        // bottom of the maximized player. Let the default painting run, then
+        // paint the strip black. Hit testing is untouched, so the taskbar still
+        // pops up there.
+        WM_NCPAINT | WM_NCACTIVATE => {
+            let result = call_prev_wndproc(hwnd, msg, wparam, lparam);
+            if CUSTOM_TITLEBAR_ENABLED.load(Ordering::Relaxed) && is_maximized(hwnd) {
+                paint_nonclient_black(hwnd);
+            }
+            result
+        }
         WM_NCHITTEST => {
             let prev = call_prev_wndproc(hwnd, msg, wparam, lparam);
             if !CUSTOM_TITLEBAR_ENABLED.load(Ordering::Relaxed) || prev.0 != HTCLIENT as isize {
@@ -206,6 +226,43 @@ fn show_system_menu(hwnd: HWND, lparam: LPARAM) {
                 LPARAM(0),
             );
         }
+    }
+}
+
+fn is_maximized(hwnd: HWND) -> bool {
+    let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) };
+    style & WS_MAXIMIZE.0 as isize != 0
+}
+
+/// Fills everything of the window outside its client area with black.
+fn paint_nonclient_black(hwnd: HWND) {
+    let mut window = RECT::default();
+    let mut client = RECT::default();
+    if unsafe { GetWindowRect(hwnd, &mut window).is_err() || GetClientRect(hwnd, &mut client).is_err() }
+    {
+        return;
+    }
+    // Client rect in window-DC coordinates (origin = window's top-left).
+    let mut origin = POINT::default();
+    if !unsafe { ClientToScreen(hwnd, &mut origin) }.as_bool() {
+        return;
+    }
+    let left = origin.x - window.left;
+    let top = origin.y - window.top;
+    let full = RECT {
+        left: 0,
+        top: 0,
+        right: window.right - window.left,
+        bottom: window.bottom - window.top,
+    };
+    unsafe {
+        let hdc = GetWindowDC(Some(hwnd));
+        if hdc.is_invalid() {
+            return;
+        }
+        let _ = ExcludeClipRect(hdc, left, top, left + client.right, top + client.bottom);
+        let _ = FillRect(hdc, &full, HBRUSH(GetStockObject(BLACK_BRUSH).0));
+        let _ = ReleaseDC(Some(hwnd), hdc);
     }
 }
 

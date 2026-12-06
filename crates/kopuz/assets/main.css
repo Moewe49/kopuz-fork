@@ -73,10 +73,10 @@ button:focus {
 
 /* The app root (div[data-platform], main.rs) is tabindex=0 + autofocus so the
    global Space/Escape shortcuts work. Whenever it holds focus (on start, after a
-   key press) the browser drew its focus ring around the whole window; everything
-   but the bottom edge is covered by the layout, which left a stray 1px white line
-   along the bottom (sometimes only partly, where nothing covers it) and, in the
-   Android WebView, an orange line down the left side. */
+   key press) the browser draws its focus ring around the whole app, which the
+   layout covers only partly (the Android WebView draws it orange).
+   Not to be confused with the 1px light line under a maximized Windows window
+   with an auto-hide taskbar: that is native frame, see windows_titlebar.rs. */
 [data-platform][tabindex]:focus,
 [data-platform][tabindex]:focus-visible {
     outline: none;
