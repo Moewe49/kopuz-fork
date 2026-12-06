@@ -86,13 +86,12 @@ fn search_dirs() -> &'static [PathBuf] {
         let mut dirs: Vec<PathBuf> =
             std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
 
-        if let Some(shell) = std::env::var_os("SHELL") {
-            if let Ok(out) = std::process::Command::new(shell)
+        if let Some(shell) = std::env::var_os("SHELL")
+            && let Ok(out) = std::process::Command::new(shell)
                 .arg("-lc")
                 .arg("printf %s \"$PATH\"")
                 .output()
-            {
-                if out.status.success() {
+                && out.status.success() {
                     let path = String::from_utf8_lossy(&out.stdout);
                     for dir in std::env::split_paths(path.trim()) {
                         if !dirs.contains(&dir) {
@@ -100,8 +99,6 @@ fn search_dirs() -> &'static [PathBuf] {
                         }
                     }
                 }
-            }
-        }
 
         dirs
     })
@@ -398,7 +395,7 @@ fn parse_line(line: &str) -> Option<LineInfo> {
 pub fn YtdlpPage(config: Signal<AppConfig>, mut trigger_rescan: Signal<usize>) -> Element {
     let mut url_input = use_signal(String::new);
     let mut format = use_signal(|| AudioFormat::BestAudio);
-    let mut jobs = use_signal(|| Vec::<DownloadJob>::new());
+    let mut jobs = use_signal(Vec::<DownloadJob>::new);
     let mut out_dir = use_signal(|| config.peek().ytdlp_output_dir.clone());
     let mut show_opts = use_signal(|| false);
     let mut preflight_error = use_signal(|| Option::<String>::None);

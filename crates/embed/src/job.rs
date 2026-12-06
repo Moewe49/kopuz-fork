@@ -136,9 +136,13 @@ pub async fn analyse(ids: &[String], paths: &Paths, budget: usize) -> Result<Pro
     // analysed — the normal case after the first day — costs a file read and
     // nothing more. Loading the runtime first would spin up an inference
     // engine on every launch to discover there was no work.
-    let mut store =
-        VectorStore::load(&paths.store, N_STYLES).map_err(|e| format!("vector store: {e}"))?;
-    let mut labels = server::mixes::load_labels(&paths.labels);
+    // Reading the store and the labels is synchronous file I/O, and both files
+    // grow with the library, so neither belongs on the async executor — same
+    // reasoning as the download/decode below.
+    let mut store = tokio::task::block_in_place(|| VectorStore::load(&paths.store, N_STYLES))
+        .map_err(|e| format!("vector store: {e}"))?;
+    let mut labels =
+        tokio::task::block_in_place(|| server::mixes::load_labels(&paths.labels));
     let todo: Vec<&String> = ids.iter().filter(|id| !store.contains(id)).collect();
     let mut progress = Progress {
         remaining: todo.len(),
@@ -314,7 +318,11 @@ mod tests {
 
     /// A library that is fully analysed must cost nothing: no runtime load, no
     /// request, no inference. This is the common case after the first day.
-    #[tokio::test]
+    ///
+    /// Multi-threaded flavour: `analyse` reads its store on a blocking pool,
+    /// which a current-thread runtime refuses. That is the runtime the app
+    /// runs on anyway.
+    #[tokio::test(flavor = "multi_thread")]
     async fn an_already_analysed_library_makes_no_requests() {
         let dir = std::env::temp_dir().join("kopuz-embedjob-test");
         let _ = std::fs::create_dir_all(&dir);

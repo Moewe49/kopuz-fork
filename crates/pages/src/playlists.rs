@@ -23,7 +23,7 @@ pub fn PlaylistsPage(
     let mut selected_folder = use_signal(|| Option::<String>::None);
     let mut show_add_playlist = use_signal(|| false);
     let mut show_share = use_signal(|| false);
-    let mut playlist_name = use_signal(|| String::new());
+    let mut playlist_name = use_signal(String::new);
     let mut error = use_signal(|| Option::<String>::None);
     let mut saving = use_signal(|| false);
     let mut playlist_refresh_trigger = use_signal(|| 0u64);
