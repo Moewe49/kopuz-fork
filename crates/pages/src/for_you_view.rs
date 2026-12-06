@@ -201,6 +201,29 @@ pub fn rotate_from(mut tracks: Vec<Track>, idx: usize) -> Vec<Track> {
     tracks
 }
 
+/// What a song tile click plays: a song radio seeded by the clicked track, so
+/// listening continues in that song's direction rather than running through
+/// the rest of the row (e.g. every "Rediscover" pick back to back). The row,
+/// starting at the clicked track, is the fallback when no radio can be built.
+pub fn play_tile(
+    tracks: Vec<Track>,
+    idx: usize,
+    config: Signal<config::AppConfig>,
+    library: Signal<reader::Library>,
+    ctrl: hooks::use_player_controller::PlayerController,
+) {
+    let Some(seed) = tracks.get(idx).cloned() else {
+        return;
+    };
+    components::track_menu::play_song_radio(
+        &seed,
+        config,
+        library,
+        ctrl,
+        Some(rotate_from(tracks, idx)),
+    );
+}
+
 fn scroll_buttons(
     scroll_id: String,
     scroll_container: impl Fn(&str, i32) + Copy + 'static,
