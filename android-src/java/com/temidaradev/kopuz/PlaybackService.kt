@@ -7,10 +7,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.media3.common.AudioAttributes
@@ -105,6 +108,8 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                // Audio is flowing again → ExoPlayer's own wake lock is back; drop the bridge.
+                if (isPlaying) releaseBridge()
                 safeNative { nativeOnState(isPlaying, player.currentPosition, knownDuration(player)) }
                 // Tick only while playing; this final push above carries the paused position.
                 positionTicker.removeCallbacks(positionTick)
@@ -113,11 +118,18 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_ENDED) safeNative { nativeOnEnded() }
+                if (state == Player.STATE_ENDED) {
+                    // Hold the CPU BEFORE handing over to Rust: the engine now
+                    // seeds autoradio / recovers the window over the network.
+                    holdBridge("ended")
+                    safeNative { nativeOnEnded() }
+                }
                 refreshNotification()
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                // The player is IDLE now (no wake lock) while Rust re-resolves or skips.
+                holdBridge("error ${error.errorCode}")
                 safeNative { nativeOnError(player.currentMediaItem?.mediaId ?: "", error.errorCode) }
             }
         })
@@ -148,6 +160,50 @@ class PlaybackService : MediaSessionService() {
             try { positionTicker.removeCallbacks(positionTick) } catch (_: Exception) {}
             try { stopSelf() } catch (_: Exception) {}
         }
+    }
+
+    // --- Bridge wake lock -------------------------------------------------
+    // ExoPlayer's WAKE_MODE_NETWORK holds the CPU + WiFi only while READY/
+    // BUFFERING with playWhenReady (Media3 ExoPlayerImpl.updateWakeAndWifiLock):
+    // on STATE_ENDED / STATE_IDLE (error, cleared timeline) both are released
+    // at once. Those are exactly the moments the Rust engine has network work
+    // to do before audio can resume — seed the end-of-queue autoradio, refill
+    // an under-filled window, re-resolve a dead URL. A foreground service does
+    // NOT keep the CPU awake, so with the screen off the device suspended
+    // mid-handover and the next song only started once the user woke the
+    // phone. This short, time-bounded lock bridges that gap; it is dropped as
+    // soon as audio flows again (ExoPlayer's own lock takes over), on a user
+    // pause/stop, or after BRIDGE_TIMEOUT_MS at the latest.
+    private var bridgeWake: PowerManager.WakeLock? = null
+    private var bridgeWifi: WifiManager.WifiLock? = null
+    private val bridgeTimeout = Runnable { releaseBridge() }
+
+    private fun holdBridge(reason: String) {
+        try {
+            val wake = bridgeWake ?: getSystemService(PowerManager::class.java)
+                ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "kopuz:handover")
+                ?.also { it.setReferenceCounted(false); bridgeWake = it }
+            // acquire(timeout) re-arms the timeout on every call (not ref-counted).
+            wake?.acquire(BRIDGE_TIMEOUT_MS)
+            @Suppress("DEPRECATION") // same mode ExoPlayer's WifiLockManager uses
+            val wifi = bridgeWifi ?: (applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager)
+                ?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "kopuz:handover")
+                ?.also { it.setReferenceCounted(false); bridgeWifi = it }
+            wifi?.acquire()
+            positionTicker.removeCallbacks(bridgeTimeout)
+            positionTicker.postDelayed(bridgeTimeout, BRIDGE_TIMEOUT_MS)
+            Log.i(TAG, "handover lock held ($reason)")
+        } catch (e: Exception) {
+            Log.w(TAG, "handover lock failed: $e")
+        }
+    }
+
+    private fun releaseBridge() {
+        positionTicker.removeCallbacks(bridgeTimeout)
+        val held = bridgeWake?.isHeld == true || bridgeWifi?.isHeld == true
+        try { bridgeWake?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
+        try { bridgeWifi?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
+        if (held) Log.i(TAG, "handover lock released")
     }
 
     private val positionTicker = Handler(Looper.getMainLooper())
@@ -243,6 +299,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         positionTicker.removeCallbacks(positionTick)
+        releaseBridge()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         mediaSession?.run {
             player.release()
@@ -259,6 +316,11 @@ class PlaybackService : MediaSessionService() {
         @Volatile private var pending: ((Player) -> Unit)? = null
         private val main = Handler(Looper.getMainLooper())
         private const val POSITION_TICK_MS = 500L
+        private const val TAG = "KopuzPlayback"
+        // Upper bound for one handover (autoradio fetch + stream resolve take a
+        // few seconds; this leaves room for a slow mobile network). Far below
+        // the 2h "excessive wake lock" threshold of Android vitals.
+        private const val BRIDGE_TIMEOUT_MS = 60_000L
         private const val NOTIF_ID = 1001
         private const val CHANNEL_ID = "kopuz_playback"
         // ReplayGain factor (<= 1, attenuation only) travels in each item's metadata extras.
@@ -316,9 +378,17 @@ class PlaybackService : MediaSessionService() {
          *  0, not playing) while the new track is being resolved — otherwise the
          *  previous song kept playing for the multi-second resolve and the timer
          *  didn't reset. cmdPlay repopulates it once resolved. */
-        @JvmStatic fun cmdClear() = onPlayer { it.clearMediaItems() }
+        @JvmStatic fun cmdClear() = onPlayer {
+            // The timeline is empty (IDLE, no ExoPlayer wake lock) until Rust
+            // has resolved the new track and calls cmdPlay — keep the CPU up.
+            INSTANCE?.holdBridge("clear")
+            it.clearMediaItems()
+        }
 
-        @JvmStatic fun cmdPause() = onPlayer { it.playWhenReady = false }
+        @JvmStatic fun cmdPause() = onPlayer {
+            INSTANCE?.releaseBridge()
+            it.playWhenReady = false
+        }
         @JvmStatic fun cmdResume() = onPlayer { it.playWhenReady = true }
         /** End-of-track sleep timer: pause when the current item finishes (media3
          *  ExoPlayer.setPauseAtEndOfMediaItems). A manual skip does not trigger it. */
@@ -334,7 +404,10 @@ class PlaybackService : MediaSessionService() {
 
         @JvmStatic
         fun cmdStop(context: Context) {
-            onPlayer { it.stop() }
+            onPlayer {
+                INSTANCE?.releaseBridge()
+                it.stop()
+            }
             try {
                 context.stopService(Intent(context, PlaybackService::class.java))
             } catch (_: Exception) {}
