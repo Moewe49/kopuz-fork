@@ -46,7 +46,7 @@ pub fn BottombarModern(
     };
 
     let progress_percent = if *current_song_duration.read() > 0 {
-        (display_progress as f64 / *current_song_duration.read() as f64) * 100.0
+        ((display_progress as f64 / *current_song_duration.read() as f64) * 100.0).min(100.0)
     } else {
         0.0
     };
@@ -56,7 +56,8 @@ pub fn BottombarModern(
     let nav_ctrl = use_context::<NavigationController>();
     if cfg!(target_os = "android") {
         let pct = if *current_song_duration.read() > 0 {
-            (*current_song_progress.read() as f64 / *current_song_duration.read() as f64) * 100.0
+            ((*current_song_progress.read() as f64 / *current_song_duration.read() as f64) * 100.0)
+                .min(100.0)
         } else {
             0.0
         };

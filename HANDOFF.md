@@ -18,10 +18,33 @@ Fehlergrund einmalig ins Log inkl. Pipe-Diagnose, Doppel-Connect durch drop_if_s
 Song 7s bei 0:00) und Pause-Flackern beim Laden behoben. Pause-Darstellung bleibt (User-Wahl nach Live-Tests: Discord
 zeigt bei "Hoert" immer Timer; eingefroren geht nur 0:51/0:51). Abnahme: `cargo test -p discord-presence`
 (+ `-- --ignored` live). Offen: nach naechstem Windows-Start Kopuz-Log auf "[discord] cannot connect:" pruefen.
+Runde 9 (PR #13, Branch fix/android-bg-advance): Android – naechster Song startete bei Bildschirm aus erst nach
+Aufwecken. Ursache: Media3 ExoPlayerImpl.updateWakeAndWifiLock gibt Wake+WiFi-Lock bei STATE_ENDED/IDLE frei
+(per dumpsys power verifiziert), Rust-Engine macht genau dann Netzarbeit (Autoradio, Fenster-Recovery, Reresolve nach
+Fehler, Resolve nach cmdClear); FGS haelt die CPU nicht wach. Fix: PlaybackService.kt "kopuz:handover"-Lock (60s max)
+ab ENDED/Fehler/Clear bis isPlaying oder Pause. Geraetetest Pixel (Android 17, USB, battery unplug simuliert):
+Uebergaenge innerhalb gefuellter Playlist + Medientasten bei Bildschirm aus OK. Kein lokales NDK -> APK nur ueber CI
+`mobile.yml` (Artefakt kopuz-android-apk, gleicher Debug-Key, `adb install -r`). adb: C:\Users\nikla\platform-tools.
+Nebenbefund: Suchfeld uebernimmt Text erst bei IME-Commit (Gboard-Aktionstaste), nicht beim Tippen.
+Hauptursache (auch in 0.7.131 reproduziert): Engine-Runtime (current_thread) lief nur in block_on pro Befehl +
+thread::sleep -> ihre Verbindungen im globalen reqwest-Pool froren ein, jede youtubei-Anfrage danach 30s Timeout
+("error sending request", Sockets ESTABLISHED + leere Queues; reqwest#2501). Fix 121aafe9: ein block_on fuer die
+ganze Engine-Schleife. Zweite Ursache: UI-Queue-Aenderungen (add/play next/Song-Radio-Blend/Drag) kamen nie in der
+Engine-Queue an -> UI zeigt anderen Song/Dauer als gespielt, Leiste ueber Ende. Fix 852f8b9a + 1c924d40:
+exo_sync::plan_sync (Adopt/TrimFrom/Restart, 14 Unit-Tests) + sync_queue, Kommandos mit Generation,
+peek_exo_ui/apply_live_ui (UI folgt Skip auch waehrend Fensterfuellung), Leisten auf 100% begrenzt (Qwen).
+Zwei adversariale Review-Workflows (8 + 11 bestaetigte Funde) eingearbeitet. Abnahme: `cargo test -p hooks --lib`
+(50 gruen) + CI mobile gruen + Geraetetest 1c924d40 BESTANDEN (Pixel, Android 17): Fenster fuellt sich in ~25s
+(vorher 30s-Haenger), Weiter aktiv; "Play Next" + Skip -> UI "Break My Heart" = MediaSession-Metadaten, UI folgte
+4s vor der beschaeftigten Engine (apply_live_ui); Bildschirm aus + `deviceidle force-idle` (deep IDLE): Songwechsel
+ohne Aufwecken, naechster Song in Doze aufgeloest. Geraet zurueckgesetzt (battery reset, deviceidle unforce).
 
 ## Offene Pakete
 
-(keine) – Rest: manueller Test der Lyrics-UI (Picker, Paste, LRC, Reset), Live-Lauf von search_candidates/NetEase,
+- R9-T2 Realtest im Auto (User): Akku, Mobilfunk, Bildschirm aus, gesuchter Song -> 2. Song startet allein.
+- R9-T3 (optional, Claude): Suchfeld reagiert erst auf IME-Commit; ggf. oninput/compositionend pruefen.
+
+(sonst keine) – Rest: manueller Test der Lyrics-UI (Picker, Paste, LRC, Reset), Live-Lauf von search_candidates/NetEase,
 andere Sprachen der lyrics_picker_*-Keys sind noch englisch (Uebersetzung = kein Qwen-Paket).
 
 ## Erledigt

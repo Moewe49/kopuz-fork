@@ -24,7 +24,7 @@ fn ProgressBarControl(
     };
 
     let progress_percent = if *current_song_duration.read() > 0 {
-        (display_progress as f64 / *current_song_duration.read() as f64) * 100.0
+        ((display_progress as f64 / *current_song_duration.read() as f64) * 100.0).min(100.0)
     } else {
         0.0
     };

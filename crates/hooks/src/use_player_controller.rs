@@ -24,9 +24,8 @@ fn cached_tag_gain(
     read: impl FnOnce(&std::path::Path) -> config::ReplayGainInfo,
 ) -> config::ReplayGainInfo {
     use std::sync::{Mutex, OnceLock};
-    static CACHE: OnceLock<
-        Mutex<HashMap<std::path::PathBuf, config::ReplayGainInfo>>,
-    > = OnceLock::new();
+    static CACHE: OnceLock<Mutex<HashMap<std::path::PathBuf, config::ReplayGainInfo>>> =
+        OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Some(hit) = cache.lock().ok().and_then(|c| c.get(path).copied()) {
         return hit;
@@ -510,7 +509,6 @@ impl PlayerController {
         self.current_queue_index.set(rm.current);
 
         if !rm.removed_current {
-            #[cfg(target_os = "android")]
             self.sync_exo_upcoming();
             return;
         }
@@ -554,21 +552,32 @@ impl PlayerController {
         }
     }
 
-    #[cfg(target_os = "android")]
-    fn sync_exo_upcoming(&mut self) {
-        if self.queue.peek().is_empty() {
-            return;
+    /// Android: ExoPlayer plays from the engine's OWN copy of the queue, and
+    /// the UI maps the playing index back onto `queue`. Every edit of the
+    /// upcoming part of the queue must therefore be mirrored, or the two drift
+    /// apart: the UI then shows a different track (title, cover, duration)
+    /// than the one playing, and the progress bar runs past the end because
+    /// the real song is longer than the one displayed. The engine applies the
+    /// smallest change that keeps ExoPlayer correct (see `exo_sync`). No-op
+    /// elsewhere and while the engine holds no session (the next play pushes
+    /// the whole queue anyway).
+    pub fn sync_exo_upcoming(&mut self) {
+        #[cfg(target_os = "android")]
+        {
+            if self.queue.peek().is_empty() || !crate::android_exo::session_active() {
+                return;
+            }
+            let idx = *self.current_queue_index.peek();
+            let tracks = self.play_order_tracks();
+            let cookies = self
+                .config
+                .peek()
+                .server
+                .as_ref()
+                .and_then(|s| s.access_token.clone());
+            let offline = self.config.peek().offline_tracks.clone();
+            crate::android_exo::sync_queue(tracks, idx, cookies, offline);
         }
-        let idx = *self.current_queue_index.peek();
-        let tracks = self.play_order_tracks();
-        let cookies = self
-            .config
-            .peek()
-            .server
-            .as_ref()
-            .and_then(|s| s.access_token.clone());
-        let offline = self.config.peek().offline_tracks.clone();
-        crate::android_exo::reorder_upcoming(tracks, idx, cookies, offline);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -2403,6 +2412,7 @@ impl PlayerController {
                 (start_idx..q_len).for_each(|idx| so.push(idx));
             });
         }
+        self.sync_exo_upcoming();
     }
 
     /// Weave `extra` into the part of the queue that has not played yet.
@@ -2435,6 +2445,7 @@ impl PlayerController {
         // tested without a virtual DOM — one off either way is audible.
         self.queue
             .set(::server::recommend::splice_upcoming(&queue, current, extra));
+        self.sync_exo_upcoming();
     }
 
     pub fn queue_play_next(&mut self, tracks: impl IntoIterator<Item = Track>) {
@@ -2476,6 +2487,7 @@ impl PlayerController {
                 Self::shift_indices_at_or_after(history, insert_at, count);
             });
         }
+        self.sync_exo_upcoming();
     }
 
     pub fn toggle_shuffle(&mut self) {
@@ -2683,6 +2695,7 @@ impl PlayerController {
                 }
             }
         });
+        self.sync_exo_upcoming();
     }
 
     pub fn move_queue_item(&mut self, from: usize, to: usize) {
@@ -2713,6 +2726,7 @@ impl PlayerController {
         } else {
             self.move_physical_queue_item(from, to);
         }
+        self.sync_exo_upcoming();
     }
 
     /// Does not check bounds. use `move_queue_item` instead.

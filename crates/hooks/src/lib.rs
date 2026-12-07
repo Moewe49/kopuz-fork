@@ -1,5 +1,6 @@
 #[cfg(target_os = "android")]
 pub mod android_exo;
+pub mod exo_sync;
 pub mod sleep_timer;
 pub mod lyrics;
 pub mod use_library_items;
