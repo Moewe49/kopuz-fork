@@ -100,6 +100,9 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                // Any pause (notification, lock screen, headset, focus loss, sleep
+                // timer) ends the intent to play → nothing to bridge any more.
+                if (!playWhenReady) releaseBridge()
                 // The end-of-track sleep timer paused us at the end of an item:
                 // one-shot, so the next track plays normally once resumed.
                 if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
