@@ -48,14 +48,21 @@ pub fn plan_sync<K: PartialEq>(
     new: &[K],
     ui_index: usize,
 ) -> SyncPlan {
-    let fallback = SyncPlan::Restart {
-        index: ui_index.min(new.len().saturating_sub(1)),
-    };
+    let last = new.len().saturating_sub(1);
     let Some(current) = old.get(old_index) else {
-        return fallback;
+        return SyncPlan::Restart {
+            index: ui_index.min(last),
+        };
     };
     let Some(index) = find_near(new, current, ui_index) else {
-        return fallback;
+        // The playing song was removed (the UI, a poll behind, saw it as
+        // "next"). Carry on with whatever now follows it — the song after it in
+        // the old queue — rather than the UI's index, which would replay a song
+        // that already finished. Songs removed before it shift that place left.
+        let removed_before = old[..old_index].iter().filter(|k| !new.contains(k)).count();
+        return SyncPlan::Restart {
+            index: (old_index - removed_before).min(last),
+        };
     };
     // Indices before the current item must not shift either, or ExoPlayer's
     // `mediaId`s for them (prev) point at other songs.
@@ -71,7 +78,7 @@ pub fn plan_sync<K: PartialEq>(
 
 /// Index of `key` in `items`, nearest to `start`: `start` itself, then forward,
 /// then backward.
-fn find_near<K: PartialEq>(items: &[K], key: &K, start: usize) -> Option<usize> {
+pub fn find_near<K: PartialEq>(items: &[K], key: &K, start: usize) -> Option<usize> {
     if items.get(start) == Some(key) {
         return Some(start);
     }
@@ -184,11 +191,34 @@ mod tests {
     }
 
     #[test]
-    fn a_vanished_current_song_restarts_at_the_ui_index() {
+    fn a_vanished_current_song_continues_with_the_song_after_it() {
         let old = ["a", "b", "c"];
         let new = ["a", "c"];
         assert_eq!(
             plan_sync(&old, 1, 2, &new, 1),
+            SyncPlan::Restart { index: 1 }
+        );
+    }
+
+    #[test]
+    fn a_vanished_current_song_ignores_a_lagging_ui_index() {
+        // Engine on "e" (4); the UI, still on "d" (3), removed "e" as "next".
+        let old = ["a", "b", "c", "d", "e", "f"];
+        let new = ["a", "b", "c", "d", "f"];
+        // Must continue with "f" (new index 4), not replay "d".
+        assert_eq!(
+            plan_sync(&old, 4, 5, &new, 3),
+            SyncPlan::Restart { index: 4 }
+        );
+    }
+
+    #[test]
+    fn a_vanished_current_song_accounts_for_removals_before_it() {
+        // Playing "c" (2); "a" and "c" are removed, so "d" is now at index 1.
+        let old = ["a", "b", "c", "d"];
+        let new = ["b", "d"];
+        assert_eq!(
+            plan_sync(&old, 2, 3, &new, 0),
             SyncPlan::Restart { index: 1 }
         );
     }

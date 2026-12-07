@@ -289,7 +289,14 @@ enum Cmd {
     Refill { generation: u64 },
     /// A queue edit changed upcoming items from `from` on: drop ExoPlayer's
     /// items with `mediaId >= from` and refill from there.
-    TrimRefill { from: usize, generation: u64 },
+    /// `old` is the queue (paths) the trim was planned against: the command can
+    /// run seconds later, and if ExoPlayer has moved past `from` by then its
+    /// current item's `mediaId` only means something in that old numbering.
+    TrimRefill {
+        from: usize,
+        generation: u64,
+        old: std::sync::Arc<Vec<std::path::PathBuf>>,
+    },
 }
 
 /// The queue generation a command was issued for. Edits bump [`QUEUE_GEN`] on
@@ -300,6 +307,13 @@ enum Cmd {
 fn stale(generation: u64) -> bool {
     generation != QUEUE_GEN.load(Ordering::Acquire)
 }
+
+/// A shuffle reorder has swapped the mirror to the new order, but ExoPlayer
+/// still holds the old-order upcoming items until the reorder's first batch is
+/// sent. Set by [`reorder_upcoming`], cleared in [`send_items`]. While set, a
+/// queue edit must trim everything after the current item, not just from the
+/// first changed slot.
+static REPLACE_PENDING: AtomicBool = AtomicBool::new(false);
 
 fn engine_tx() -> &'static Sender<Cmd> {
     static TX: OnceLock<Sender<Cmd>> = OnceLock::new();
@@ -579,7 +593,26 @@ async fn refill_window(from: usize, to: usize, cookies: &Option<String>, flush: 
             m.tracks.get(i).cloned()
         };
         let Some(track) = track else { break };
-        match resolve_item(&track, i, cookies, &offline).await {
+        let resolved = resolve_item(&track, i, cookies, &offline).await;
+        // The resolve took seconds; the queue may have changed underneath it.
+        // A generation bump means a newer pass owns the mirror now — touching
+        // `resolved_upto`/`attempts` or flushing would undo its reset. A queue
+        // edit that did not bump it (an append-only adopt) may still have put
+        // a different song into this very slot: redo the slot then, or the old
+        // song would be handed to ExoPlayer under the slot's new index.
+        if QUEUE_GEN.load(Ordering::Acquire) != gen_at_start {
+            eprintln!("[exo] refill {from}..={to} abandoned after resolve — queue changed");
+            return;
+        }
+        let slot_changed = {
+            let m = mirror().lock().unwrap_or_else(|e| e.into_inner());
+            m.tracks.get(i).map(|t| &t.path) != Some(&track.path)
+        };
+        if slot_changed {
+            eprintln!("[exo] refill: slot {i} changed while resolving — redo");
+            continue;
+        }
+        match resolved {
             Some(item) => {
                 pending.push(item);
                 let mut m = mirror().lock().unwrap_or_else(|e| e.into_inner());
@@ -651,6 +684,7 @@ fn send_items(items: Vec<serde_json::Value>, replace_pending: &mut bool) {
     let json = serde_json::Value::Array(items).to_string();
     if *replace_pending {
         *replace_pending = false;
+        REPLACE_PENDING.store(false, Ordering::Release);
         systemint::exo_replace_upcoming(&json);
     } else {
         systemint::exo_set_upcoming(&json);
@@ -677,9 +711,13 @@ async fn handle_cmd(cmd: Cmd) {
             }
             return;
         }
-        Cmd::TrimRefill { from, generation } => {
+        Cmd::TrimRefill {
+            from,
+            generation,
+            old,
+        } => {
             if !stale(generation) {
-                handle_trim_refill(from).await;
+                handle_trim_refill(from, &old).await;
             }
             return;
         }
@@ -796,10 +834,45 @@ async fn handle_top_up() {
 /// items before `from` stay buffered) and resolve the new ones. If a resolve
 /// fails, the window just ends earlier and the next transition refills it —
 /// nothing that was already correct is thrown away.
-async fn handle_trim_refill(from: usize) {
+async fn handle_trim_refill(from: usize, old: &[std::path::PathBuf]) {
+    // The command was planned earlier; ExoPlayer may have advanced since. If it
+    // now plays an item at or past `from`, that item's mediaId is in the OLD
+    // numbering and trimming after it would keep a song the edit moved and
+    // then refill backwards. Restart at that song's place in the new queue.
+    let (live, live_state) = systemint::peek_exo_ui();
+    if let Some(q) = live
+        .and_then(|id| id.parse::<usize>().ok())
+        .filter(|&q| q >= from)
+    {
+        let (tracks, index, same_song, cookies, offline) = {
+            let m = mirror().lock().unwrap_or_else(|e| e.into_inner());
+            let new: Vec<&std::path::Path> = m.tracks.iter().map(|t| t.path.as_path()).collect();
+            let found = old
+                .get(q)
+                .and_then(|p| crate::exo_sync::find_near(&new, &p.as_path(), q));
+            let index = found.unwrap_or(from).min(m.tracks.len().saturating_sub(1));
+            (
+                m.tracks.clone(),
+                index,
+                found.is_some(),
+                m.cookies.clone(),
+                m.offline.clone(),
+            )
+        };
+        let position_ms = if same_song {
+            live_state.map(|s| s.1).filter(|&p| p > 0).unwrap_or(1)
+        } else {
+            0
+        };
+        eprintln!("[exo] queue edit: player already at {q} >= {from} — restart at {index}");
+        play(tracks, index, cookies, offline, position_ms);
+        return;
+    }
     systemint::exo_trim_upcoming_from(from as i32);
     let (to, cookies) = {
-        let m = mirror().lock().unwrap_or_else(|e| e.into_inner());
+        let mut m = mirror().lock().unwrap_or_else(|e| e.into_inner());
+        // An abandoned pass may have pushed this up again after the plan reset it.
+        m.resolved_upto = from - 1;
         let to = (m.index + WINDOW_AHEAD).min(m.tracks.len().saturating_sub(1));
         (to, m.cookies.clone())
     };
@@ -1317,6 +1390,11 @@ pub fn play(
     clear_stall_retry();
     NEEDS_RELOAD.store(false, Ordering::Release);
     SESSION_ACTIVE.store(true, Ordering::Release);
+    REPLACE_PENDING.store(false, Ordering::Release);
+    // Events still queued describe the OLD playlist: their mediaIds would be
+    // read against the new mirror (by the engine and by `apply_live_ui`) and
+    // flash or select the wrong song. The new playlist reports itself afresh.
+    let _ = systemint::take_exo_events();
     {
         let mut m = mirror().lock().unwrap_or_else(|e| e.into_inner());
         let cap = tracks.len().saturating_sub(1);
@@ -1358,6 +1436,7 @@ pub fn reorder_upcoming(
         m.offline = offline;
         m.attempts.clear();
     }
+    REPLACE_PENDING.store(true, Ordering::Release);
     let _ = engine_tx().send(Cmd::ReorderUpcoming { generation });
 }
 
@@ -1384,22 +1463,60 @@ pub fn sync_queue(
         // Only for planning: `m.index` itself moves when that transition is
         // handled (which also credits the finished song's play to the right
         // track).
-        let playing = systemint::peek_exo_ui()
-            .0
+        let (live, live_state) = systemint::peek_exo_ui();
+        let live = live
             .and_then(|id| id.parse::<usize>().ok())
-            .filter(|&q| q < m.tracks.len())
-            .unwrap_or(m.index);
-        let plan = {
-            let old: Vec<&std::path::Path> = m.tracks.iter().map(|t| t.path.as_path()).collect();
+            .filter(|&q| q < m.tracks.len());
+        let playing = live.unwrap_or(m.index);
+        // Nothing playable right now (a stall: ExoPlayer was emptied and a
+        // retry is armed). Feeding upcoming items to an empty player would
+        // start the wrong song; the retry's PlayFrom uses the adopted queue.
+        if stall_retry()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+        {
+            m.tracks = tracks;
+            m.cookies = cookies;
+            m.offline = offline;
+            m.attempts.clear();
+            eprintln!("[exo] queue edit during a stall — adopted, no player change");
+            return;
+        }
+        let old_paths: Vec<std::path::PathBuf> = m.tracks.iter().map(|t| t.path.clone()).collect();
+        let mut plan = {
             let new: Vec<&std::path::Path> = tracks.iter().map(|t| t.path.as_path()).collect();
+            let old: Vec<&std::path::Path> = old_paths.iter().map(|p| p.as_path()).collect();
             plan_sync(&old, playing, m.resolved_upto.max(playing), &new, ui_index)
         };
+        // ExoPlayer may still hold a shuffle reorder's OLD-order upcoming items
+        // under indices the plan considers unchanged: cut everything after the
+        // current item instead.
+        if REPLACE_PENDING.load(Ordering::Acquire)
+            && let SyncPlan::Adopt { index } | SyncPlan::TrimFrom { index, .. } = plan
+        {
+            plan = SyncPlan::TrimFrom {
+                index,
+                from: index + 1,
+            };
+        }
         eprintln!("[exo] queue edit -> {plan:?}");
         match plan {
             SyncPlan::Adopt { .. } => {
                 // Same playlist as far as ExoPlayer is concerned (indices up to
                 // the playing song are unchanged, so `m.index` stays valid): no
-                // gen bump, so an in-flight window fill keeps going.
+                // gen bump, so an in-flight window fill keeps going (it re-checks
+                // its slot after each resolve). Failure counts belong to the
+                // songs, so drop those of slots the edit filled differently.
+                let changed: Vec<usize> = m
+                    .attempts
+                    .keys()
+                    .copied()
+                    .filter(|&k| old_paths.get(k) != tracks.get(k).map(|t| &t.path))
+                    .collect();
+                for k in changed {
+                    m.attempts.remove(&k);
+                }
                 m.tracks = tracks;
                 m.cookies = cookies;
                 m.offline = offline;
@@ -1415,24 +1532,34 @@ pub fn sync_queue(
                 m.cookies = cookies;
                 m.offline = offline;
                 m.attempts.clear();
-                let _ = engine_tx().send(Cmd::TrimRefill { from, generation });
+                if from <= playing + 1 {
+                    REPLACE_PENDING.store(false, Ordering::Release);
+                }
+                let old = std::sync::Arc::new(old_paths);
+                let _ = engine_tx().send(Cmd::TrimRefill {
+                    from,
+                    generation,
+                    old,
+                });
                 None
             }
             SyncPlan::Restart { index } => {
-                let same_song =
-                    m.tracks.get(playing).map(|t| &t.path) == tracks.get(index).map(|t| &t.path);
-                Some((tracks, index, cookies, offline, same_song))
+                let same_song = old_paths.get(playing) == tracks.get(index).map(|t| &t.path);
+                // The position of the song ExoPlayer is on: when its transition
+                // is still queued, POSITION_MS still holds the previous song's.
+                let position_ms = match (live, live_state) {
+                    (Some(_), Some(s)) => s.1,
+                    (Some(_), None) => 1,
+                    (None, _) => POSITION_MS.load(Ordering::Acquire),
+                };
+                Some((tracks, index, cookies, offline, same_song, position_ms))
             }
         }
     };
-    if let Some((tracks, index, cookies, offline, same_song)) = restart {
+    if let Some((tracks, index, cookies, offline, same_song, position_ms)) = restart {
         // The same song carries on from where it was (briefly re-buffered);
         // a different one starts from the top (0 also clears the old item).
-        let position_ms = if same_song {
-            POSITION_MS.load(Ordering::Acquire).max(1)
-        } else {
-            0
-        };
+        let position_ms = if same_song { position_ms.max(1) } else { 0 };
         play(tracks, index, cookies, offline, position_ms);
     }
 }
