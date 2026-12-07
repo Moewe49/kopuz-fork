@@ -277,10 +277,11 @@ fn find_toolbar_icon(kind: TaskbarIconKind) -> Option<std::path::PathBuf> {
     let mut bases = Vec::new();
 
     if let Ok(exe) = std::env::current_exe()
-        && let Some(exe_dir) = exe.parent() {
-            bases.push(exe_dir.join("assets").join("toolbar_icons"));
-            bases.push(exe_dir.join("kopuz").join("assets").join("toolbar_icons"));
-        }
+        && let Some(exe_dir) = exe.parent()
+    {
+        bases.push(exe_dir.join("assets").join("toolbar_icons"));
+        bases.push(exe_dir.join("kopuz").join("assets").join("toolbar_icons"));
+    }
 
     if let Ok(current_dir) = std::env::current_dir() {
         bases.push(current_dir.join("assets").join("toolbar_icons"));
@@ -603,20 +604,22 @@ pub fn update_now_playing(
             if art.starts_with("http://") || art.starts_with("https://") {
                 // Jellyfin: give the url directly to SMTC, it fetches lazily
                 if let Ok(uri) = Uri::CreateUri(&windows::core::HSTRING::from(art))
-                    && let Ok(stream_ref) = RandomAccessStreamReference::CreateFromUri(&uri) {
-                        let _ = updater.SetThumbnail(&stream_ref);
-                    }
+                    && let Ok(stream_ref) = RandomAccessStreamReference::CreateFromUri(&uri)
+                {
+                    let _ = updater.SetThumbnail(&stream_ref);
+                }
             } else {
                 // Local: read bytes on a background thread, then apply thumbnail
                 let art_owned = art.to_string();
                 std::thread::spawn(move || {
                     if let Some(bytes) = fetch_artwork_bytes(&art_owned)
                         && let Some(stream_ref) = stream_ref_from_bytes(&bytes)
-                            && let Some(smtc) = SMTC.get()
-                                && let Ok(updater) = smtc.DisplayUpdater() {
-                                    let _ = updater.SetThumbnail(&stream_ref);
-                                    let _ = updater.Update();
-                                }
+                        && let Some(smtc) = SMTC.get()
+                        && let Ok(updater) = smtc.DisplayUpdater()
+                    {
+                        let _ = updater.SetThumbnail(&stream_ref);
+                        let _ = updater.Update();
+                    }
                 });
             }
         }
@@ -631,12 +634,13 @@ pub fn update_now_playing(
     }
 
     if duration > 0.0
-        && let Ok(timeline) = SystemMediaTransportControlsTimelineProperties::new() {
-            let _ = timeline.SetStartTime(secs_to_timespan(0.0));
-            let _ = timeline.SetEndTime(secs_to_timespan(duration));
-            let _ = timeline.SetPosition(secs_to_timespan(position));
-            let _ = timeline.SetMinSeekTime(secs_to_timespan(0.0));
-            let _ = timeline.SetMaxSeekTime(secs_to_timespan(duration));
-            let _ = smtc.UpdateTimelineProperties(&timeline);
-        }
+        && let Ok(timeline) = SystemMediaTransportControlsTimelineProperties::new()
+    {
+        let _ = timeline.SetStartTime(secs_to_timespan(0.0));
+        let _ = timeline.SetEndTime(secs_to_timespan(duration));
+        let _ = timeline.SetPosition(secs_to_timespan(position));
+        let _ = timeline.SetMinSeekTime(secs_to_timespan(0.0));
+        let _ = timeline.SetMaxSeekTime(secs_to_timespan(duration));
+        let _ = smtc.UpdateTimelineProperties(&timeline);
+    }
 }

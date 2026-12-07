@@ -551,6 +551,8 @@ pub fn QueueListView(
                 shift_indices_at_or_after(history, insert_at, count);
             });
         }
+        // Android: mirror the edit into ExoPlayer's queue (see sync_exo_upcoming).
+        ctrl.sync_exo_upcoming();
     };
 
     let queue_count = items.len();

@@ -377,6 +377,24 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
+        /** Drop the upcoming items whose mediaId (= Rust queue index) is
+         *  >= minMediaId. Upcoming items are appended in ascending index order,
+         *  so everything from the first such item on goes; the current item and
+         *  the ones before it keep playing / stay buffered. */
+        @JvmStatic
+        fun cmdTrimUpcomingFrom(minMediaId: Int) = onPlayer { p ->
+            val start = p.currentMediaItemIndex + 1
+            var cut = -1
+            for (i in start until p.mediaItemCount) {
+                val id = p.getMediaItemAt(i).mediaId.toIntOrNull() ?: continue
+                if (id >= minMediaId) {
+                    cut = i
+                    break
+                }
+            }
+            if (cut >= 0) p.removeMediaItems(cut, p.mediaItemCount)
+        }
+
         /** Clear the current timeline so the OLD song stops instantly (position
          *  0, not playing) while the new track is being resolved — otherwise the
          *  previous song kept playing for the multi-second resolve and the timer

@@ -967,6 +967,35 @@ fn push_exo_event(e: ExoEvent) {
     wake_run_loop();
 }
 
+/// What the queued (not yet handled) events say the UI should show, WITHOUT
+/// draining them: the media id of the newest transition, and the newest
+/// `(playing, position_ms, duration_ms)` that arrived after it (or after
+/// nothing, if no transition is queued). The engine handles events strictly in
+/// order and can be busy for many seconds filling its look-ahead window; this
+/// lets it keep the UI on the song that is actually playing meanwhile.
+pub fn peek_exo_ui() -> (Option<String>, Option<(bool, i64, i64)>) {
+    let Ok(v) = EXO_EVENTS.lock() else {
+        return (None, None);
+    };
+    let mut media = None;
+    let mut state = None;
+    for e in v.iter() {
+        match e {
+            ExoEvent::Transition { media_id, .. } => {
+                media = Some(media_id.clone());
+                state = None; // a state before the transition belongs to the old item
+            }
+            ExoEvent::State {
+                playing,
+                position_ms,
+                duration_ms,
+            } => state = Some((*playing, *position_ms, *duration_ms)),
+            ExoEvent::Ended | ExoEvent::Error { .. } => {}
+        }
+    }
+    (media, state)
+}
+
 /// Drain the pending ExoPlayer events. Called by the hooks driver loop.
 pub fn take_exo_events() -> Vec<ExoEvent> {
     EXO_EVENTS
@@ -1046,6 +1075,20 @@ pub fn exo_replace_upcoming(items_json: &str) {
             "cmdReplaceUpcoming",
             "(Ljava/lang/String;)V",
             &[JValue::Object(&j_items)],
+        )?
+        .v()
+    });
+}
+
+/// Drop every upcoming ExoPlayer item whose `mediaId` (= engine queue index)
+/// is `>= min_media_id`; the current item and the ones before stay.
+pub fn exo_trim_upcoming_from(min_media_id: i32) {
+    call_playback_service(|env, class| {
+        env.call_static_method(
+            class,
+            "cmdTrimUpcomingFrom",
+            "(I)V",
+            &[JValue::Int(min_media_id)],
         )?
         .v()
     });
