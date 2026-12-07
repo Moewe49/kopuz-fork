@@ -26,10 +26,25 @@ ab ENDED/Fehler/Clear bis isPlaying oder Pause. Geraetetest Pixel (Android 17, U
 Uebergaenge innerhalb gefuellter Playlist + Medientasten bei Bildschirm aus OK. Kein lokales NDK -> APK nur ueber CI
 `mobile.yml` (Artefakt kopuz-android-apk, gleicher Debug-Key, `adb install -r`). adb: C:\Users\nikla\platform-tools.
 Nebenbefund: Suchfeld uebernimmt Text erst bei IME-Commit (Gboard-Aktionstaste), nicht beim Tippen.
+Hauptursache (auch in 0.7.131 reproduziert): Engine-Runtime (current_thread) lief nur in block_on pro Befehl +
+thread::sleep -> ihre Verbindungen im globalen reqwest-Pool froren ein, jede youtubei-Anfrage danach 30s Timeout
+("error sending request", Sockets ESTABLISHED + leere Queues; reqwest#2501). Fix 121aafe9: ein block_on fuer die
+ganze Engine-Schleife. Zweite Ursache: UI-Queue-Aenderungen (add/play next/Song-Radio-Blend/Drag) kamen nie in der
+Engine-Queue an -> UI zeigt anderen Song/Dauer als gespielt, Leiste ueber Ende. Fix 852f8b9a + 1c924d40:
+exo_sync::plan_sync (Adopt/TrimFrom/Restart, 14 Unit-Tests) + sync_queue, Kommandos mit Generation,
+peek_exo_ui/apply_live_ui (UI folgt Skip auch waehrend Fensterfuellung), Leisten auf 100% begrenzt (Qwen).
+Zwei adversariale Review-Workflows (8 + 11 bestaetigte Funde) eingearbeitet. Abnahme: `cargo test -p hooks --lib`
+(50 gruen) + CI mobile gruen + Geraetetest 1c924d40 BESTANDEN (Pixel, Android 17): Fenster fuellt sich in ~25s
+(vorher 30s-Haenger), Weiter aktiv; "Play Next" + Skip -> UI "Break My Heart" = MediaSession-Metadaten, UI folgte
+4s vor der beschaeftigten Engine (apply_live_ui); Bildschirm aus + `deviceidle force-idle` (deep IDLE): Songwechsel
+ohne Aufwecken, naechster Song in Doze aufgeloest. Geraet zurueckgesetzt (battery reset, deviceidle unforce).
 
 ## Offene Pakete
 
-(keine) – Rest: manueller Test der Lyrics-UI (Picker, Paste, LRC, Reset), Live-Lauf von search_candidates/NetEase,
+- R9-T2 Realtest im Auto (User): Akku, Mobilfunk, Bildschirm aus, gesuchter Song -> 2. Song startet allein.
+- R9-T3 (optional, Claude): Suchfeld reagiert erst auf IME-Commit; ggf. oninput/compositionend pruefen.
+
+(sonst keine) – Rest: manueller Test der Lyrics-UI (Picker, Paste, LRC, Reset), Live-Lauf von search_candidates/NetEase,
 andere Sprachen der lyrics_picker_*-Keys sind noch englisch (Uebersetzung = kein Qwen-Paket).
 
 ## Erledigt
