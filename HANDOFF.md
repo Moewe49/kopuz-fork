@@ -18,6 +18,14 @@ Fehlergrund einmalig ins Log inkl. Pipe-Diagnose, Doppel-Connect durch drop_if_s
 Song 7s bei 0:00) und Pause-Flackern beim Laden behoben. Pause-Darstellung bleibt (User-Wahl nach Live-Tests: Discord
 zeigt bei "Hoert" immer Timer; eingefroren geht nur 0:51/0:51). Abnahme: `cargo test -p discord-presence`
 (+ `-- --ignored` live). Offen: nach naechstem Windows-Start Kopuz-Log auf "[discord] cannot connect:" pruefen.
+Runde 9 (PR #13, Branch fix/android-bg-advance): Android – naechster Song startete bei Bildschirm aus erst nach
+Aufwecken. Ursache: Media3 ExoPlayerImpl.updateWakeAndWifiLock gibt Wake+WiFi-Lock bei STATE_ENDED/IDLE frei
+(per dumpsys power verifiziert), Rust-Engine macht genau dann Netzarbeit (Autoradio, Fenster-Recovery, Reresolve nach
+Fehler, Resolve nach cmdClear); FGS haelt die CPU nicht wach. Fix: PlaybackService.kt "kopuz:handover"-Lock (60s max)
+ab ENDED/Fehler/Clear bis isPlaying oder Pause. Geraetetest Pixel (Android 17, USB, battery unplug simuliert):
+Uebergaenge innerhalb gefuellter Playlist + Medientasten bei Bildschirm aus OK. Kein lokales NDK -> APK nur ueber CI
+`mobile.yml` (Artefakt kopuz-android-apk, gleicher Debug-Key, `adb install -r`). adb: C:\Users\nikla\platform-tools.
+Nebenbefund: Suchfeld uebernimmt Text erst bei IME-Commit (Gboard-Aktionstaste), nicht beim Tippen.
 
 ## Offene Pakete
 

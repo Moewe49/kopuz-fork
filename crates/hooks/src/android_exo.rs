@@ -305,29 +305,42 @@ fn engine_tx() -> &'static Sender<Cmd> {
                     }
                 };
                 eprintln!("[exo] engine thread started");
-                loop {
-                    while let Ok(cmd) = rx.try_recv() {
-                        rt.block_on(handle_cmd(cmd));
+                // ONE block_on for the engine's whole life, so this runtime is
+                // driven continuously. It used to block_on each command and
+                // then `thread::sleep` between them — and a current_thread
+                // runtime only does I/O while a block_on is running. The
+                // HTTP connections it opened sit in the process-wide reqwest
+                // pool (`innertube::http_client`), so any request from another
+                // runtime (the UI's song-radio fetch, a duplicate resolve)
+                // that drew one of them while the engine was idle hung until
+                // its 30s timeout — measured: every youtubei call after the
+                // first one failed with "error sending request", sockets idle
+                // with empty queues. See reqwest#2501.
+                rt.block_on(async move {
+                    loop {
+                        while let Ok(cmd) = rx.try_recv() {
+                            handle_cmd(cmd).await;
+                        }
+                        for ev in coalesce_events(systemint::take_exo_events()) {
+                            handle_event(ev).await;
+                        }
+                        // Playback stalled because nothing would resolve (almost
+                        // always: the app was backgrounded, so the minter/decipher
+                        // WebViews were suspended). Try again — when the app comes
+                        // back to the foreground this is what resumes the music by
+                        // itself.
+                        if stall_retry_due() {
+                            eprintln!("[exo] stall retry");
+                            handle_cmd(Cmd::PlayFrom { position_ms: 0 }).await;
+                        }
+                        let deadline = SLEEP_DEADLINE.load(Ordering::Acquire);
+                        if deadline != 0 && sleep_now_secs() >= deadline {
+                            SLEEP_DEADLINE.store(0, Ordering::Release);
+                            pause();
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
                     }
-                    for ev in coalesce_events(systemint::take_exo_events()) {
-                        rt.block_on(handle_event(ev));
-                    }
-                    // Playback stalled because nothing would resolve (almost
-                    // always: the app was backgrounded, so the minter/decipher
-                    // WebViews were suspended). Try again — when the app comes
-                    // back to the foreground this is what resumes the music by
-                    // itself.
-                    if stall_retry_due() {
-                        eprintln!("[exo] stall retry");
-                        rt.block_on(handle_cmd(Cmd::PlayFrom { position_ms: 0 }));
-                    }
-                    let deadline = SLEEP_DEADLINE.load(Ordering::Acquire);
-                    if deadline != 0 && sleep_now_secs() >= deadline {
-                        SLEEP_DEADLINE.store(0, Ordering::Release);
-                        pause();
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(120));
-                }
+                });
             });
         tx
     })
