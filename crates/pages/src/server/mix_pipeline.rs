@@ -4,7 +4,9 @@
 //! (the refresh button) through the same code path as the launch-time one.
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use ::server::mixes::{self, MixAction, MixSet};
 use config::{AppConfig, MusicService};
@@ -60,8 +62,28 @@ pub fn mixes_dir() -> std::path::PathBuf {
         .unwrap_or_else(|| std::path::PathBuf::from("./config"))
 }
 
+static MIXES_PATH: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
+
+fn mixes_path_slot() -> &'static Mutex<Option<PathBuf>> {
+    MIXES_PATH.get_or_init(|| Mutex::new(None))
+}
+
+/// Per-profile mixes file. Until set, the shared config dir is used.
+pub fn set_mixes_path(path: PathBuf) {
+    *mixes_path_slot().lock().unwrap_or_else(|e| e.into_inner()) = Some(path);
+}
+
 pub fn mixes_path() -> std::path::PathBuf {
-    mixes_dir().join("mixes.json")
+    mixes_path_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .unwrap_or_else(|| mixes_dir().join("mixes.json"))
+}
+
+/// Forget the in-memory mix state (profile switch).
+pub fn reset_mix_state() {
+    *MIX_STATE.write() = MixState::Idle;
 }
 
 /// Record a mix set on disk, whoever built it.
