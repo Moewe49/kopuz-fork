@@ -177,8 +177,19 @@ Nicht machen (geprueft): radio/registry.rs tokio::fs (kein fs-Feature, WASM), re
 Plan + Paketliste: `docs/account-profiles-plan.md`. Schnittstelle (committet): `crates/config/src/profiles.rs`
 (`ProfileStore`, `ProfileData`, `migrate_legacy`, `switch_to`, `save_active`). Abnahme: `cargo test -p config` (56 ok) +
 `cargo check -p kopuz`. Die App bootet jetzt ueber Profile (P3/P4): Alt-Installation -> `profiles/default/`, nichts geloescht.
-Status: P0, P2, P3, P4 fertig (Branch feat/profiles-p3p4-boot; Logik+Tests `crates/reader/src/profile_boot.rs`,
-`server_library.rs`; Hinweise fuer P5 im Plan, Abschnitt "Stand P3/P4"). Offen: P1 account_menu/Avatar (Sonnet),
-P5 switch_profile (Sonnet), P6 Komponente (Sonnet), P7 Einbau an 3 Stellen (Qwen),
-P8 Add-Account Desktop, P9 Android + Cookie-Jar, P10 Hintergrunddienste, P11 Mixes-Pfad (Qwen), P12 Einstellungen, P13 Review.
-Naechste Schritte fuer Qwen (in Reihenfolge): P2 (Texte in Anhang B des Plans), dann P11, dann P7 (erst nach P6).
+Status (2026-12-08):
+| Paket | Inhalt | Wer | Status |
+|---|---|---|---|
+| P0-P4, P6 | Modell/Migration, account_menu, i18n, Boot, Split-Library, Switcher-Komponente | Sonnet/Qwen | fertig |
+| P11 | `mix_pipeline.rs`: `set_mixes_path`, `reset_mix_state` | Qwen FW | fertig (e2b7e3b4) |
+| P5 | `crates/kopuz/src/profile_switch.rs`: `ProfileSwitchCtx`, `ProfileSwitcherHost`; `components::profile_options` | Sonnet | fertig (c9c88948), Plan "Stand P5" |
+| P7 | `ProfileSwitcherHost` in Titlebar (children-Slot), schwebend bei System-Titelbar, Android-Header | Qwen PC | im Arbeitsbaum, Abnahme `cargo check -p kopuz` |
+| P8 | Konto hinzufuegen Desktop: `AddAccountPopup`, `start_yt_login_fresh`, `reader::profile_add` | Sonnet | fertig auf `t3/profiles-p8-add-account` (cb80142e), Merge nach P7 |
+| P9 | Android Add-Account + Cookie-Jar je Profil | Sonnet | offen (nach P8) |
+| P10 | YT-Hintergrunddienste je Profil (pot_minter restart, Cookie-Refresh, `yt_auto_refresh_started`) | Sonnet | offen |
+| P12 | Profil-Bereich in Einstellungen (umbenennen/loeschen) | Sonnet Design, Qwen Einbau | offen |
+| P13 | Review + Handtest mit Test-Config | Lead | offen |
+Abnahme gesamt: `cargo test -p reader -p config -p components -p kopuz` (zuletzt 308 gruen) + `cargo check -p kopuz`.
+Nie gegen die echte Config starten (migriert echte Daten); Windows hat keinen Config-Dir-Override -> zweiter Windows-Benutzer
+oder WSL mit XDG_CONFIG_HOME/XDG_CACHE_HOME auf Kopie.
+Naechste Schritte fuer Qwen: keine eigenstaendigen; P12-Einbau erst nach Sonnet-Design.

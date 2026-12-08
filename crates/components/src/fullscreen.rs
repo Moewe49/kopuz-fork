@@ -645,7 +645,7 @@ pub fn Fullscreen(
             style: "{background_style.read()}",
 
             if cfg!(any(target_os = "linux", target_os = "windows")) {
-                div { dir: "ltr", Titlebar {} }
+                div { dir: "ltr", Titlebar { children: rsx! {} } }
             }
 
             div {

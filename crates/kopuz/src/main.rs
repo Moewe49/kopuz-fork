@@ -3667,7 +3667,11 @@ fn App() -> Element {
                 }
             },
             if cfg!(any(target_os = "linux", target_os = "windows")) {
-                div { dir: "ltr", Titlebar {} }
+                div { dir: "ltr", Titlebar { profile_switch::ProfileSwitcherHost {} } }
+            }
+
+            if cfg!(any(target_os = "linux", target_os = "windows", target_os = "macos")) && config.read().titlebar_mode == config::TitlebarMode::System {
+                div { class: "fixed top-2 right-3 z-[70]", profile_switch::ProfileSwitcherHost { compact: true } }
             }
 
             if active_source == config::MusicSource::Local {
@@ -3948,13 +3952,14 @@ fn App() -> Element {
                                             i { class: "fa-solid fa-bars text-lg" }
                                         }
                                     }
-                                    div { class: "flex-1 flex justify-center pr-10",
+                                    div { class: "flex-1 flex justify-center",
                                         h2 {
                                             class: "text-[13px] font-black tracking-[0.2em] text-white/90 uppercase",
                                             style: "font-family: 'JetBrains Mono', monospace;",
                                             "{page_title}"
                                         }
                                     }
+                                    profile_switch::ProfileSwitcherHost {}
                                 }
                             }
                         }

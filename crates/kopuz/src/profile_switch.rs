@@ -20,7 +20,6 @@
 
 // `ProfileSwitcherHost` is placed in the UI by P7; until then most of this is
 // reachable only through it.
-#![allow(dead_code)]
 
 use crate::queue_state::PersistedQueueState;
 use components::profile_options::{profile_options, profile_options_without_avatars};
@@ -334,6 +333,7 @@ impl ProfileSwitchCtx {
     }
 
     /// Create a profile without a YouTube account; does not switch to it.
+    #[allow(dead_code)] // caller arrives with the settings section (P12)
     pub fn create_local_profile(self, name: &str) -> Result<Profile, ProfileActionError> {
         let mut store = self.profile_store;
         if *self.switching.peek() {
