@@ -512,6 +512,27 @@ impl ProfileSwitchCtx {
     /// or stale (placeholder name, no avatar, avatar older than a week). Never
     /// blocks and never fails loudly: without it the UI shows initials.
     pub fn refresh_active_account(self) {
+        // A local profile that just got a YouTube server in Settings becomes an
+        // account profile first (switcher/settings read `yt_server_id`).
+        // Skipped while a switch runs: its store copy would overwrite this.
+        if !*self.switching.peek() {
+            let (active, stale) = {
+                let store = self.profile_store.peek();
+                let wanted = profile_boot::yt_account_server_id(&self.config.peek());
+                let stale = store.is_initialised()
+                    && store.active().is_some_and(|p| p.yt_server_id != wanted);
+                (store.active_id().to_string(), stale)
+            };
+            if stale {
+                let config = self.config.peek().clone();
+                let mut store = self.profile_store;
+                if let Err(e) =
+                    store.with_mut(|s| profile_boot::sync_yt_server_id(s, &active, &config))
+                {
+                    tracing::warn!("could not link the YouTube account to the profile: {e}");
+                }
+            }
+        }
         let (id, dir, cookies) = {
             let store = self.profile_store.peek();
             let Some(profile) = store.active() else {

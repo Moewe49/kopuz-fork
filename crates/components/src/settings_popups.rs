@@ -156,8 +156,7 @@ pub fn LoginPopup(
     let login_text = i18n::t("login");
     let username_placeholder = i18n::t("username");
     let password_placeholder = i18n::t("password");
-    let login_to_service_text =
-        i18n::t_with("login_to_service", &[("service", service_name)]);
+    let login_to_service_text = i18n::t_with("login_to_service", &[("service", service_name)]);
 
     rsx! {
         div {
@@ -403,6 +402,11 @@ fn ServerServiceFields(
     let mut inapp_busy = use_signal(|| false);
     #[cfg(not(target_arch = "wasm32"))]
     let mut inapp_error = use_signal(|| None::<String>);
+    // The in-app sign-in keeps its WebView session per profile: a second
+    // profile must not start out signed in with the first one's Google account.
+    // (Without a usable profile store the pre-profiles shared directory is used.)
+    #[cfg(not(target_arch = "wasm32"))]
+    let profile_store = try_use_context::<Signal<config::ProfileStore>>();
 
     match server_service() {
         MusicService::YtMusic => {
@@ -489,8 +493,16 @@ fn ServerServiceFields(
                                             }
                                             inapp_busy.set(true);
                                             inapp_error.set(None);
+                                            let login_dir = profile_store.and_then(|store| {
+                                                let store = store.peek();
+                                                store.is_initialised().then(|| {
+                                                    reader::profile_add::persistent_login_dir_name(
+                                                        store.active_id(),
+                                                    )
+                                                })
+                                            });
                                             spawn(async move {
-                                                player::systemint::start_yt_login();
+                                                player::systemint::start_yt_login_in(login_dir);
                                                 // Poll ~6 min for the captured
                                                 // session (or a cancel/timeout).
                                                 for _ in 0..1200u32 {

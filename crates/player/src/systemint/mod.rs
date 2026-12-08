@@ -78,7 +78,15 @@ static YT_LOGIN_CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::Atomi
 /// flag the app's event-loop pump acts on (see `kopuz::yt_webview_login`). Poll
 /// [`take_yt_login_result`] for the captured cookies either way.
 pub fn start_yt_login() {
-    start_yt_login_with(false);
+    start_yt_login_with(false, None);
+}
+
+/// Like [`start_yt_login`], but the desktop WebView keeps its (persistent) sign-in
+/// in the directory `dir_name` (one plain path component under the login cache,
+/// one per profile), so a second profile does not start out signed in with the
+/// Google session of the first. `None` = the pre-profiles shared directory.
+pub fn start_yt_login_in(dir_name: Option<String>) {
+    start_yt_login_with(false, dir_name);
 }
 
 /// Like [`start_yt_login`], but the desktop WebView gets a brand-new, empty
@@ -86,20 +94,35 @@ pub fn start_yt_login() {
 /// signed in on this machine is signed in silently (adding a second account).
 /// Android has no per-login jar yet (plan P9) and behaves like [`start_yt_login`].
 pub fn start_yt_login_fresh() {
-    start_yt_login_with(true);
+    start_yt_login_with(true, None);
 }
 
-fn start_yt_login_with(fresh: bool) {
+/// Desktop: directory name of the persistent sign-in profile the next
+/// [`start_yt_login_in`] asked for (see [`take_yt_login_dir`]).
+#[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
+static YT_LOGIN_DIR: Mutex<Option<String>> = Mutex::new(None);
+
+/// Desktop event-loop pump: the persistent sign-in directory name requested
+/// together with the pending [`take_yt_login_want`], if any.
+#[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
+pub fn take_yt_login_dir() -> Option<String> {
+    YT_LOGIN_DIR.lock().ok().and_then(|mut d| d.take())
+}
+
+fn start_yt_login_with(fresh: bool, dir_name: Option<String>) {
     if let Ok(mut slot) = YT_LOGIN_RESULT.lock() {
         *slot = None;
     }
     #[cfg(target_os = "android")]
     {
-        let _ = fresh;
+        let _ = (fresh, dir_name);
         android::launch_login();
     }
     #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
     {
+        if let Ok(mut slot) = YT_LOGIN_DIR.lock() {
+            *slot = dir_name;
+        }
         YT_LOGIN_CANCEL.store(false, std::sync::atomic::Ordering::Relaxed);
         let request = if fresh {
             LOGIN_REQ_FRESH
@@ -109,7 +132,7 @@ fn start_yt_login_with(fresh: bool) {
         YT_LOGIN_REQUEST.store(request, std::sync::atomic::Ordering::Relaxed);
     }
     #[cfg(any(target_os = "ios", target_arch = "wasm32"))]
-    let _ = fresh;
+    let _ = (fresh, dir_name);
 }
 
 /// Close an open sign-in window (or drop a request not yet acted on) without

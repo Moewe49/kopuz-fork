@@ -25,7 +25,8 @@ use crate::models::{FavoritesStore, Library, PlaylistStore};
 use crate::server_library::{ServerLibrary, Takeover, take_over_server_part};
 use config::profiles::DEFAULT_PROFILE_NAME;
 use config::{
-    AppConfig, DEFAULT_PROFILE_ID, MigrationOutcome, ProfileError, ProfilePaths, ProfileStore,
+    AppConfig, DEFAULT_PROFILE_ID, MigrationOutcome, MusicService, ProfileError, ProfilePaths,
+    ProfileStore,
 };
 use std::io;
 use std::path::{Path, PathBuf};
@@ -322,6 +323,45 @@ pub fn apply_account_info(
         store.rename(id, name)?;
     }
     Ok(())
+}
+
+/// Id of the YouTube server that is the account of the runtime config `cfg`:
+/// the active server if it is YouTube Music, else the first saved YouTube
+/// server (the same rule the migration uses for the `default` profile).
+pub fn yt_account_server_id(cfg: &AppConfig) -> Option<String> {
+    if let Some(server) = cfg
+        .server
+        .as_ref()
+        .filter(|s| s.service == MusicService::YtMusic)
+        && let Some(id) = server.id.as_deref().filter(|id| !id.is_empty())
+    {
+        return Some(id.to_string());
+    }
+    cfg.servers
+        .iter()
+        .find(|s| s.service == MusicService::YtMusic && !s.id.is_empty())
+        .map(|s| s.id.clone())
+}
+
+/// Make the profile's `yt_server_id` (what the switcher and the settings list
+/// show as "has a YouTube account") match the account in `cfg`, the runtime
+/// config of profile `id`. A local profile becomes an account profile once a
+/// YouTube server was added in Settings; a profile whose YouTube servers were
+/// all removed becomes local again. Returns whether the index changed.
+pub fn sync_yt_server_id(
+    store: &mut ProfileStore,
+    id: &str,
+    cfg: &AppConfig,
+) -> Result<bool, ProfileError> {
+    let Some(profile) = store.get(id) else {
+        return Err(ProfileError::UnknownProfile(id.to_string()));
+    };
+    let wanted = yt_account_server_id(cfg);
+    if profile.yt_server_id == wanted {
+        return Ok(false);
+    }
+    store.set_yt_server_id(id, wanted)?;
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -1065,5 +1105,92 @@ mod tests {
         let tmp = TempDir::new();
         let (mut live, _) = two_profiles(&tmp.0);
         assert!(apply_account_info(&mut live.store, "ghost", Some("x"), None, None).is_err());
+    }
+
+    /// A config as it looks after "Add server -> YouTube Music" in Settings.
+    fn config_with_yt_server(server_id: &str) -> AppConfig {
+        let mut server = MusicServer::new_with_service(
+            "YouTube Music".into(),
+            "https://music.youtube.com".into(),
+            MusicService::YtMusic,
+        );
+        server.id = Some(server_id.to_string());
+        server.access_token = Some("SID=a; SAPISID=b".into());
+        let mut saved = SavedServer::new(
+            server.name.clone(),
+            server.url.clone(),
+            MusicService::YtMusic,
+        );
+        saved.id = server_id.to_string();
+        saved.yt_manual = true;
+        saved.yt_saved_cookies = server.access_token.clone();
+        let mut cfg = AppConfig::default();
+        cfg.servers.push(saved);
+        cfg.server = Some(server);
+        cfg
+    }
+
+    #[test]
+    fn signing_in_to_youtube_turns_a_local_profile_into_an_account_profile() {
+        let tmp = TempDir::new();
+        let mut store = open_store(&tmp.0);
+        let local = store
+            .create("Sister", &config::ProfileData::default(), 5)
+            .unwrap();
+        assert_eq!(store.get(&local.id).unwrap().yt_server_id, None);
+        // A local profile has no YouTube account, so nothing is fetched for it.
+        assert!(!account_refresh_due(&store, &local.id, SystemTime::now()));
+
+        let cfg = config_with_yt_server("yt-sister");
+        assert!(sync_yt_server_id(&mut store, &local.id, &cfg).unwrap());
+        assert_eq!(
+            store.get(&local.id).unwrap().yt_server_id.as_deref(),
+            Some("yt-sister")
+        );
+        // Now name + avatar are due, and the link is on disk.
+        assert!(account_refresh_due(&store, &local.id, SystemTime::now()));
+        assert_eq!(
+            open_store(&tmp.0)
+                .get(&local.id)
+                .unwrap()
+                .yt_server_id
+                .as_deref(),
+            Some("yt-sister")
+        );
+        // Idempotent.
+        assert!(!sync_yt_server_id(&mut store, &local.id, &cfg).unwrap());
+    }
+
+    #[test]
+    fn removing_the_youtube_server_makes_the_profile_local_again() {
+        let tmp = TempDir::new();
+        let mut store = open_store(&tmp.0);
+        let id = store
+            .create("P", &config::ProfileData::default(), 5)
+            .unwrap()
+            .id;
+        sync_yt_server_id(&mut store, &id, &config_with_yt_server("yt-1")).unwrap();
+        assert!(sync_yt_server_id(&mut store, &id, &AppConfig::default()).unwrap());
+        assert_eq!(store.get(&id).unwrap().yt_server_id, None);
+    }
+
+    #[test]
+    fn jellyfin_server_does_not_count_as_a_youtube_account() {
+        let tmp = TempDir::new();
+        let mut store = open_store(&tmp.0);
+        let cfg = AppConfig {
+            server: Some(MusicServer::new_with_service(
+                "J".into(),
+                "http://x".into(),
+                MusicService::Jellyfin,
+            )),
+            ..AppConfig::default()
+        };
+        assert_eq!(yt_account_server_id(&cfg), None);
+        assert!(!sync_yt_server_id(&mut store, DEFAULT_PROFILE_ID, &cfg).unwrap());
+        assert!(matches!(
+            sync_yt_server_id(&mut store, "nope", &cfg),
+            Err(ProfileError::UnknownProfile(_))
+        ));
     }
 }
