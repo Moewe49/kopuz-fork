@@ -153,6 +153,14 @@ fn arm_stall_retry() -> u32 {
     attempt
 }
 
+/// A stall retry is armed (nothing playable; the retry restarts the queue).
+fn stall_pending() -> bool {
+    stall_retry()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some()
+}
+
 fn clear_stall_retry() {
     *stall_retry().lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
@@ -205,6 +213,35 @@ fn discard_pending_ui_append() {
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = None;
     }
+}
+
+/// Hand the driver an appended continuation it has not adopted yet, so the UI
+/// queue can take it BEFORE a UI edit is planned against the mirror (which
+/// already holds it). Leaving it pending would make [`sync_queue`] discard it
+/// and plan the edit against a queue without it — a restart that cuts the song
+/// when the engine has already moved into the continuation. A pending `Replace`
+/// stays where it is.
+pub fn take_pending_ui_append() -> Option<Vec<Track>> {
+    let mut slot = new_queue_slot().lock().unwrap_or_else(|e| e.into_inner());
+    match slot.take() {
+        Some(QueueUpdate::Append(extra)) => Some(extra),
+        other => {
+            *slot = other;
+            None
+        }
+    }
+}
+
+/// A new queue was started (`play` / `reorder_upcoming`): whatever the engine had
+/// prepared for the OLD queue — a continuation the driver has not adopted, the
+/// finished prefetch, the "fetched for this tail" mark — must not follow the
+/// user into the new one (the old list's radio would be appended behind it).
+fn forget_radio_for_old_queue() {
+    *new_queue_slot().lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *prefetched_radio().lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *radio_prefetch_attempted()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 /// Whether end-of-queue autoradio is enabled (mirrors config.autoradio). Set by
@@ -625,10 +662,17 @@ async fn refill_window(from: usize, to: usize, cookies: &Option<String>, flush: 
         // title with the new song's position — the bar ran off the end).
         apply_live_ui();
         // Pace everything past the first wave — see [`RESOLVE_SPACING`]. The
+        // pause is charged PER SLOT of the coming wave, not per wave: a wave
+        // resolves its slots in parallel, so one spacing per wave would send
+        // RESOLVE_CONCURRENCY times the requests per second of the one-at-a-time
+        // pacing this replaced — the bot-check trigger the spacing exists to
+        // avoid. Waves only cut latency; the request rate stays the same. The
         // generation check below then doubles as the post-sleep re-check, since
         // the queue can be replaced while this pass is waiting.
-        if resolved_in_pass >= BURST_FREE {
-            tokio::time::sleep(RESOLVE_SPACING).await;
+        let wave_len = to.min(i + RESOLVE_CONCURRENCY - 1) + 1 - i;
+        let pause = exo_radio::wave_pause(resolved_in_pass, BURST_FREE, wave_len, RESOLVE_SPACING);
+        if !pause.is_zero() {
+            tokio::time::sleep(pause).await;
         }
         if QUEUE_GEN.load(Ordering::Acquire) != gen_at_start {
             eprintln!("[exo] refill {from}..={to} abandoned — queue changed");
@@ -1037,6 +1081,8 @@ async fn fetch_continuation(seed: &RadioSeed) -> Vec<Track> {
 /// starts from its first track. The driver adopts it via
 /// `take_ui_update().new_queue` (`Replace`).
 fn apply_radio_replace(radio: Vec<Track>) {
+    // The prefetch (if any) belonged to the queue that just ended.
+    *prefetched_radio().lock().unwrap_or_else(|e| e.into_inner()) = None;
     push_ui_queue_update(QueueUpdate::Replace(radio.clone()));
     QUEUE_GEN.fetch_add(1, Ordering::AcqRel);
     {
@@ -1093,6 +1139,20 @@ async fn seed_autoradio() -> bool {
     let Some(seed) = seed else {
         return false;
     };
+    // The ahead-of-time fetch may still be running (the song ended before it
+    // finished): wait for its result instead of starting a second cold fetch,
+    // which would double the requests and leave the helper's entry behind.
+    let mut waited_ms = 0;
+    while exo_radio::keep_waiting_for_prefetch(
+        RADIO_PREFETCH_INFLIGHT.load(Ordering::Acquire),
+        waited_ms,
+    ) {
+        tokio::time::sleep(std::time::Duration::from_millis(
+            exo_radio::PREFETCH_WAIT_POLL_MS,
+        ))
+        .await;
+        waited_ms += exo_radio::PREFETCH_WAIT_POLL_MS;
+    }
     let radio = fetch_continuation(&seed).await;
     if radio.is_empty() {
         return false;
@@ -1172,6 +1232,7 @@ fn claim_radio_fetch() -> Option<RadioSeed> {
         key: &key,
         attempted: attempted.as_deref(),
         inflight: RADIO_PREFETCH_INFLIGHT.load(Ordering::Acquire),
+        stall_pending: stall_pending(),
     });
     if !due {
         return None;
@@ -1201,20 +1262,25 @@ fn spawn_radio_fetch(seed: RadioSeed) {
                 &seed.exclude,
             )
             .await;
-            if !radio.is_empty() {
-                // Warm the first track's stream so it doesn't then pay a cold
-                // resolve (YouTube only).
-                if let Some(vid) = radio.first().and_then(video_id) {
-                    let yt =
-                        ::server::ytmusic::YouTubeMusicClient::with_cookies(seed.cookies.clone());
-                    let _ = yt.get_stream(&vid).await;
-                }
+            // Publish the result before anything slow: the append (and a waiting
+            // end-of-queue seed) must not sit behind the stream warm-up, which
+            // can take tens of seconds on a bad connection.
+            let warm_vid = if radio.is_empty() {
+                eprintln!("[exo] radio ahead: nothing fetched — the end-of-queue seed retries");
+                None
+            } else {
+                let vid = radio.first().and_then(video_id);
                 *prefetched_radio().lock().unwrap_or_else(|e| e.into_inner()) =
                     Some((seed.key.clone(), radio));
-            } else {
-                eprintln!("[exo] radio ahead: nothing fetched — the end-of-queue seed retries");
-            }
+                vid
+            };
             RADIO_PREFETCH_INFLIGHT.store(false, Ordering::Release);
+            // Warm the first track's stream so it doesn't then pay a cold
+            // resolve (YouTube only).
+            if let Some(vid) = warm_vid {
+                let yt = ::server::ytmusic::YouTubeMusicClient::with_cookies(seed.cookies.clone());
+                let _ = yt.get_stream(&vid).await;
+            }
         });
     });
 }
@@ -1224,6 +1290,12 @@ fn spawn_radio_fetch(seed: RadioSeed) {
 /// may come back to the last slot, and `seed_autoradio` can still use it.
 fn append_ready_radio() {
     if !AUTORADIO_ON.load(Ordering::Acquire) || !session_active() {
+        return;
+    }
+    // During a stall ExoPlayer is empty and the retry will `PlayFrom` the top:
+    // the continuation would be fed to the player only to be thrown away. It
+    // stays prefetched and is appended once playback is back on the last item.
+    if stall_pending() {
         return;
     }
     let (key, on_last) = {
@@ -1572,6 +1644,7 @@ pub fn play(
 ) {
     QUEUE_GEN.fetch_add(1, Ordering::AcqRel);
     clear_stall_retry();
+    forget_radio_for_old_queue();
     NEEDS_RELOAD.store(false, Ordering::Release);
     SESSION_ACTIVE.store(true, Ordering::Release);
     REPLACE_PENDING.store(false, Ordering::Release);
@@ -1610,6 +1683,7 @@ pub fn reorder_upcoming(
     offline: HashMap<String, String>,
 ) {
     let generation = QUEUE_GEN.fetch_add(1, Ordering::AcqRel) + 1;
+    forget_radio_for_old_queue();
     {
         let mut m = mirror().lock().unwrap_or_else(|e| e.into_inner());
         let cap = tracks.len().saturating_sub(1);

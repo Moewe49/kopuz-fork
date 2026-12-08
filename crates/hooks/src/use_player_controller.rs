@@ -576,6 +576,14 @@ impl PlayerController {
             if self.queue.peek().is_empty() || !crate::android_exo::session_active() {
                 return;
             }
+            // The engine may have appended its radio continuation behind the
+            // last song without the driver having adopted it yet. The engine's
+            // queue already holds it, so this edit has to be planned against a
+            // UI queue that holds it too — otherwise the sync sees the tail
+            // vanish and restarts, cutting the song that is playing inside it.
+            if let Some(extra) = crate::android_exo::take_pending_ui_append() {
+                self.push_to_queue_end(extra);
+            }
             let idx = *self.current_queue_index.peek();
             let tracks = self.play_order_tracks();
             let cookies = self
@@ -2427,6 +2435,14 @@ impl PlayerController {
             return;
         }
 
+        self.push_to_queue_end(tracks);
+        self.sync_exo_upcoming();
+    }
+
+    /// Append `tracks` to the queue (and the shuffle order, when shuffled)
+    /// without telling the engine.
+    fn push_to_queue_end(&mut self, tracks: Vec<Track>) {
+        let count = tracks.len();
         self.queue.with_mut(|q| q.extend(tracks));
 
         if *self.shuffle.peek() {
@@ -2436,7 +2452,6 @@ impl PlayerController {
                 (start_idx..q_len).for_each(|idx| so.push(idx));
             });
         }
-        self.sync_exo_upcoming();
     }
 
     /// Weave `extra` into the part of the queue that has not played yet.

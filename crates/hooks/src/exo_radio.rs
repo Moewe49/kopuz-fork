@@ -49,6 +49,10 @@ pub struct FetchState<'a> {
     pub attempted: Option<&'a str>,
     /// A fetch is running right now.
     pub inflight: bool,
+    /// A stall retry is armed: nothing is playable right now and the retry will
+    /// restart the queue from the top, so feeding ExoPlayer more items (the radio)
+    /// meanwhile would be undone by that restart.
+    pub stall_pending: bool,
 }
 
 /// Should a continuation fetch start now? Once per last-track: a tail that was
@@ -58,6 +62,7 @@ pub fn fetch_due(s: &FetchState<'_>) -> bool {
     s.enabled
         && s.session_active
         && !s.inflight
+        && !s.stall_pending
         && is_last(s.index, s.len)
         && s.attempted != Some(s.key)
 }
@@ -74,6 +79,37 @@ pub fn append_applicable(
     len: usize,
 ) -> bool {
     enabled && ready_key == now_key && is_last(index, len)
+}
+
+/// How long `seed_autoradio` waits at most for a fetch that is already running
+/// before it falls back to a cold fetch of its own, and how often it looks.
+pub const PREFETCH_WAIT_MAX_MS: u64 = 15_000;
+pub const PREFETCH_WAIT_POLL_MS: u64 = 100;
+
+/// Should the end-of-queue seed keep waiting for the in-flight fetch? A cold
+/// second fetch would duplicate the request the helper is already making.
+pub fn keep_waiting_for_prefetch(inflight: bool, waited_ms: u64) -> bool {
+    inflight && waited_ms < PREFETCH_WAIT_MAX_MS
+}
+
+/// Pause before resolving a wave of `wave_len` slots, `resolved_in_pass` of which
+/// came before it in this refill.
+///
+/// The first `burst_free` slots go unspaced; every slot past them is paid for
+/// with one `spacing`, whatever the wave size. Spacing per WAVE instead would let
+/// a wave of N slots hit the resolver N times faster than the one-at-a-time
+/// pacing this replaces — parallel waves must only cut latency, not raise the
+/// request rate.
+pub fn wave_pause(
+    resolved_in_pass: usize,
+    burst_free: usize,
+    wave_len: usize,
+    spacing: std::time::Duration,
+) -> std::time::Duration {
+    if resolved_in_pass < burst_free {
+        return std::time::Duration::ZERO;
+    }
+    spacing.saturating_mul(u32::try_from(wave_len).unwrap_or(u32::MAX))
 }
 
 /// Fold a new engine queue update into one the driver has not read yet.
@@ -116,6 +152,7 @@ mod tests {
             key,
             attempted,
             inflight: false,
+            stall_pending: false,
         }
     }
 
@@ -157,6 +194,29 @@ mod tests {
         let mut s = state(0, 1, "1:a", None);
         s.inflight = true;
         assert!(!fetch_due(&s));
+        let mut s = state(0, 1, "1:a", None);
+        s.stall_pending = true;
+        assert!(!fetch_due(&s));
+    }
+
+    #[test]
+    fn seed_waits_for_a_running_fetch_but_only_so_long() {
+        assert!(keep_waiting_for_prefetch(true, 0));
+        assert!(keep_waiting_for_prefetch(true, PREFETCH_WAIT_MAX_MS - 1));
+        assert!(!keep_waiting_for_prefetch(true, PREFETCH_WAIT_MAX_MS));
+        assert!(!keep_waiting_for_prefetch(false, 0));
+    }
+
+    #[test]
+    fn first_burst_is_unspaced_and_later_waves_pay_per_slot() {
+        use std::time::Duration;
+        let sp = Duration::from_millis(500);
+        assert_eq!(wave_pause(0, 4, 4, sp), Duration::ZERO);
+        assert_eq!(wave_pause(3, 4, 4, sp), Duration::ZERO);
+        // A later wave of 4 waits 4 slots' worth: same rate as one at a time.
+        assert_eq!(wave_pause(4, 4, 4, sp), Duration::from_millis(2000));
+        assert_eq!(wave_pause(8, 4, 2, sp), Duration::from_millis(1000));
+        assert_eq!(wave_pause(8, 4, 0, sp), Duration::ZERO);
     }
 
     #[test]
