@@ -281,7 +281,7 @@ pub fn take_over_server_part(local_path: &Path, server_path: &Path) -> io::Resul
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU32, Ordering};
 
