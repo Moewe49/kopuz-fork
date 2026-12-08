@@ -77,7 +77,7 @@ Hintergrund (Renderer-Speicher); Relay 192.168.0.220 unterwegs nicht erreichbar 
 - R10-T2 -> R11-S3.
 
 Naechste Schritte (Runde 11 Rest):
-1. User: Desktop-Kurztest (lokaler Track, YT-Track, Radio, Crossfade-Skip, Scrobble) wegen R1-Umbau; Auto-Realtest mit APK a110b31d+.
+1. Desktop-Kurztest nach R1-Umbau: BESTANDEN (User, Debug-Build 2dc13150). Offen: Auto-Realtest mit APK a110b31d+, dann #14 + #15 mergen und 0.7.133 releasen.
 2. wasm32-Build war schon vor R11 kaputt (getrandom 0.2 ohne Feature "js") - nicht von R1, aber wasm-Pfad ist ungeprueft.
 3. RendererRecovery-Toasts sind englisch hartkodiert -> i18n-Keys (Claude, dann Qwen fuer Locales mit vorgegebenem Text).
 4. Restliche Clippy-Funde = Designfragen: too_many_arguments (pages home.rs:1068/1527, download_manager.rs:608, player.rs:825),
