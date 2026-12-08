@@ -39,6 +39,9 @@ impl MediaSource for ReadSeekSource {
     }
 }
 
+/// A decodable source plus the format hint for it, as returned by the openers below.
+pub type OpenedSource = (Box<dyn MediaSource>, Hint);
+
 pub fn open_file(path: &Path) -> Result<(Box<dyn MediaSource>, Hint), Box<dyn std::error::Error>> {
     let file = std::fs::File::open(path)?;
     let len = file.metadata().ok().map(|m| m.len());
