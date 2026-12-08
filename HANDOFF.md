@@ -183,13 +183,13 @@ Status (2026-12-08):
 | P0-P4, P6 | Modell/Migration, account_menu, i18n, Boot, Split-Library, Switcher-Komponente | Sonnet/Qwen | fertig |
 | P11 | `mix_pipeline.rs`: `set_mixes_path`, `reset_mix_state` | Qwen FW | fertig (e2b7e3b4) |
 | P5 | `crates/kopuz/src/profile_switch.rs`: `ProfileSwitchCtx`, `ProfileSwitcherHost`; `components::profile_options` | Sonnet | fertig (c9c88948), Plan "Stand P5" |
-| P7 | `ProfileSwitcherHost` in Titlebar (children-Slot), schwebend bei System-Titelbar, Android-Header | Qwen PC | im Arbeitsbaum, Abnahme `cargo check -p kopuz` |
-| P8 | Konto hinzufuegen Desktop: `AddAccountPopup`, `start_yt_login_fresh`, `reader::profile_add` | Sonnet | fertig auf `t3/profiles-p8-add-account` (cb80142e), Merge nach P7 |
+| P7 | `ProfileSwitcherHost` in Titlebar (children-Slot), schwebend bei System-Titelbar, Android-Header | Qwen PC | fertig (c39820ac) |
+| P8 | Konto hinzufuegen Desktop: `AddAccountPopup`, `start_yt_login_fresh`, `reader::profile_add` | Sonnet | fertig (30ccb707), echter Google-Login ungetestet |
 | P9 | Android Add-Account + Cookie-Jar je Profil | Sonnet | offen (nach P8) |
 | P10 | YT-Hintergrunddienste je Profil (pot_minter restart, Cookie-Refresh, `yt_auto_refresh_started`) | Sonnet | offen |
 | P12 | Profil-Bereich in Einstellungen (umbenennen/loeschen) | Sonnet Design, Qwen Einbau | offen |
 | P13 | Review + Handtest mit Test-Config | Lead | offen |
-Abnahme gesamt: `cargo test -p reader -p config -p components -p kopuz` (zuletzt 308 gruen) + `cargo check -p kopuz`.
+Abnahme gesamt: `cargo test -p reader -p config -p components -p kopuz` (zuletzt 314 gruen) + `cargo check -p kopuz`.
 Nie gegen die echte Config starten (migriert echte Daten); Windows hat keinen Config-Dir-Override -> zweiter Windows-Benutzer
 oder WSL mit XDG_CONFIG_HOME/XDG_CACHE_HOME auf Kopie.
 Naechste Schritte fuer Qwen: keine eigenstaendigen; P12-Einbau erst nach Sonnet-Design.
