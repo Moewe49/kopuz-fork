@@ -180,7 +180,7 @@ fn remove_outside_listener_script(instance: u64) -> String {
 // --- components -------------------------------------------------------------
 
 #[component]
-fn ProfileAvatar(
+pub fn ProfileAvatar(
     id: String,
     display_name: String,
     avatar_src: Option<String>,

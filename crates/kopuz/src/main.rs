@@ -49,6 +49,8 @@ mod connectivity;
 #[cfg(target_os = "android")]
 mod pot_minter_android;
 #[cfg(not(target_arch = "wasm32"))]
+mod profile_settings;
+#[cfg(not(target_arch = "wasm32"))]
 mod profile_switch;
 mod queue_state;
 mod web_storage;
@@ -3506,6 +3508,8 @@ fn App() -> Element {
     };
     #[cfg(not(target_arch = "wasm32"))]
     provide_context(switch_ctx);
+    #[cfg(not(target_arch = "wasm32"))]
+    profile_settings::provide_profile_management(switch_ctx);
     // Once per launch: name + avatar of the active profile's YouTube account
     // (only when missing or stale; see `account_refresh_due`).
     #[cfg(not(target_arch = "wasm32"))]

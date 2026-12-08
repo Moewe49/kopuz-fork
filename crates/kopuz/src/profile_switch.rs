@@ -336,7 +336,6 @@ impl ProfileSwitchCtx {
     }
 
     /// Create a profile without a YouTube account; does not switch to it.
-    #[allow(dead_code)] // caller arrives with the settings section (P12)
     pub fn create_local_profile(self, name: &str) -> Result<Profile, ProfileActionError> {
         let mut store = self.profile_store;
         if *self.switching.peek() {
@@ -460,6 +459,20 @@ impl ProfileSwitchCtx {
 
         self.switch_profile(&profile.id).await?;
         Ok(AddOutcome::Added(profile.id))
+    }
+
+    /// Open the "Add account" sign-in dialog (toast instead when a switch is
+    /// running or profiles are unavailable).
+    pub fn open_add_account(self) {
+        if let Err(e) = self.ensure_idle() {
+            self.toast.show(i18n::t_with(
+                "profile_add_failed",
+                &[("error", e.to_string())],
+            ));
+            return;
+        }
+        let mut open = self.add_account_open;
+        open.set(true);
     }
 
     fn ensure_idle(self) -> Result<(), ProfileActionError> {
@@ -611,18 +624,9 @@ pub fn ProfileSwitcherHost(#[props(default = false)] compact: bool) -> Element {
             switching,
             compact,
             on_switch: move |id: String| ctx.begin_switch(id),
-            on_add_account: move |_| {
-                if let Err(e) = ctx.ensure_idle() {
-                    ctx.toast.show(i18n::t_with(
-                        "profile_add_failed",
-                        &[("error", e.to_string())],
-                    ));
-                    return;
-                }
-                let mut open = ctx.add_account_open;
-                open.set(true);
-            },
+            on_add_account: move |_| ctx.open_add_account(),
             on_manage: move |_| {
+                pages::settings_profiles::request_scroll_to_profiles();
                 let mut route = ctx.ui.current_route;
                 route.set(Route::Settings);
             },
