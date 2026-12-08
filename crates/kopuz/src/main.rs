@@ -3213,25 +3213,32 @@ fn App() -> Element {
                     .await;
                 }
 
-                current_lib.tracks.retain(|t| {
-                    let in_configured_root = configured_dirs.iter().any(|d| t.path.starts_with(d));
-                    let in_scannable_root = scannable_dirs.iter().any(|d| t.path.starts_with(d));
-
-                    in_configured_root && (!in_scannable_root || t.path.exists())
-                });
-
-                let valid_album_ids: std::collections::HashSet<_> = current_lib
-                    .tracks
-                    .iter()
-                    .map(|t| t.album_id.clone())
-                    .collect();
-                current_lib
-                    .albums
-                    .retain(|a| valid_album_ids.contains(&a.id));
+                // One `exists()` stat per track: off the UI thread.
+                let prune_dirs = configured_dirs.clone();
+                let prune_scannable = scannable_dirs.clone();
+                let Ok(pruned) = tokio::task::spawn_blocking(move || {
+                    let mut lib = current_lib;
+                    lib.tracks.retain(|t| {
+                        let in_configured_root = prune_dirs.iter().any(|d| t.path.starts_with(d));
+                        let in_scannable_root =
+                            prune_scannable.iter().any(|d| t.path.starts_with(d));
+                        in_configured_root && (!in_scannable_root || t.path.exists())
+                    });
+                    let valid_album_ids: std::collections::HashSet<_> =
+                        lib.tracks.iter().map(|t| t.album_id.clone()).collect();
+                    lib.albums.retain(|a| valid_album_ids.contains(&a.id));
+                    lib
+                })
+                .await
+                else {
+                    return;
+                };
+                let current_lib = pruned;
 
                 // Show the library immediately — before any cover fetching.
+                // The library effect persists every change off the UI thread;
+                // this used to also save the (MB-sized) JSON synchronously here.
                 library.set(current_lib.clone());
-                let _ = current_lib.save(&lib_path());
 
                 // Surface downloaded server-playlist folders
                 // (<download dir>/<Playlist Name>/) as Local playlists, so a
@@ -3267,9 +3274,10 @@ fn App() -> Element {
                             report.missing,
                             report.errors,
                         );
-                        let merged_lib = {
+                        // Writing the library signal is enough: its effect
+                        // saves the new state off the UI thread.
+                        {
                             let mut current = library.write();
-                            let mut changed = false;
 
                             for fetched_album in lib.albums.iter() {
                                 let Some(fetched_cover) = fetched_album.cover_path.clone() else {
@@ -3285,15 +3293,8 @@ fn App() -> Element {
                                 if current_album.cover_path.is_none() && !current_album.manual_cover
                                 {
                                     current_album.cover_path = Some(fetched_cover);
-                                    changed = true;
                                 }
                             }
-
-                            changed.then(|| current.clone())
-                        };
-
-                        if let Some(merged_lib) = merged_lib {
-                            let _ = merged_lib.save(&lib_path());
                         }
                     });
                 } else {
@@ -3304,8 +3305,7 @@ fn App() -> Element {
                 current_lib.tracks.clear();
                 current_lib.albums.clear();
                 current_lib.root_paths.clear();
-                library.set(current_lib.clone());
-                let _ = current_lib.save(&lib_path());
+                library.set(current_lib);
             }
         });
     });
