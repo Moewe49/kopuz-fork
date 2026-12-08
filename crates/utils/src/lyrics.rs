@@ -700,10 +700,10 @@ fn read_local_lrc(audio_path: &str) -> Option<String> {
             .as_ref()
             .map(|s| cand_name == format!("{s}.lrc"))
             .unwrap_or(false);
-        if matches_appended || matches_stem {
-            if let Ok(content) = std::fs::read_to_string(&path) {
-                return Some(content);
-            }
+        if (matches_appended || matches_stem)
+            && let Ok(content) = std::fs::read_to_string(&path)
+        {
+            return Some(content);
         }
     }
 
@@ -1181,10 +1181,8 @@ fn parse_lrc(lrc_text: &str) -> Vec<LyricLine> {
         if current_timestamps.is_empty() {
             let is_metadata_tag =
                 text.starts_with('[') && text.ends_with(']') && text.contains(':');
-            if !is_metadata_tag {
-                if let Some(last) = lines.last_mut() {
-                    add_translation(last, &text);
-                }
+            if !is_metadata_tag && let Some(last) = lines.last_mut() {
+                add_translation(last, &text);
             }
             continue;
         }
@@ -1203,14 +1201,14 @@ fn parse_lrc(lrc_text: &str) -> Vec<LyricLine> {
     let mut merged: Vec<LyricLine> = Vec::new();
 
     for line in lines {
-        if let Some(last) = merged.last_mut() {
-            if last.start_time == line.start_time {
-                add_translation(last, &line.text);
-                if let Some(extra) = &line.translation {
-                    add_translation(last, extra);
-                }
-                continue;
+        if let Some(last) = merged.last_mut()
+            && last.start_time == line.start_time
+        {
+            add_translation(last, &line.text);
+            if let Some(extra) = &line.translation {
+                add_translation(last, extra);
             }
+            continue;
         }
 
         merged.push(line);
