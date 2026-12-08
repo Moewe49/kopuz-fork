@@ -453,14 +453,27 @@ pub fn use_player_task(ctrl: PlayerController) {
                 #[cfg(target_os = "android")]
                 {
                     let update = crate::android_exo::take_ui_update();
-                    // The engine seeded an autoradio continuation itself (queue
-                    // ended while backgrounded) → adopt it as the UI queue before
-                    // reconciling the index onto it.
-                    if let Some(new_queue) = update.new_queue {
-                        ctrl.queue.set(new_queue);
-                        ctrl.shuffle.set(false);
-                        ctrl.shuffle_order.set(Vec::new());
-                        ctrl.current_queue_index.set(0);
+                    // The engine changed the queue itself while we may have been
+                    // suspended in the background.
+                    match update.new_queue {
+                        // It restarted on an autoradio continuation (the queue
+                        // ended): adopt it as the UI queue before reconciling
+                        // the index onto it.
+                        Some(crate::exo_radio::QueueUpdate::Replace(new_queue)) => {
+                            ctrl.queue.set(new_queue);
+                            ctrl.shuffle.set(false);
+                            ctrl.shuffle_order.set(Vec::new());
+                            ctrl.current_queue_index.set(0);
+                        }
+                        // It appended the continuation behind the last song,
+                        // which is still playing: keep the queue, the index and
+                        // the shuffle order, just add the tracks. (`add_to_queue`
+                        // also hands the engine the same list back — a no-op
+                        // adopt there, since the engine already holds it.)
+                        Some(crate::exo_radio::QueueUpdate::Append(extra)) => {
+                            ctrl.add_to_queue(extra);
+                        }
+                        None => {}
                     }
                     if let Some(idx) = update.current_index {
                         eprintln!("[exo-driver] reconcile -> idx {idx}");
