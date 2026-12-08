@@ -45,11 +45,7 @@ pub fn sanitize_header(input: &str) -> Result<String, String> {
         .collect::<Vec<_>>()
         .join("; ");
 
-    let has = |names: &[&str]| {
-        pairs
-            .iter()
-            .any(|(k, _)| names.iter().any(|n| k == n))
-    };
+    let has = |names: &[&str]| pairs.iter().any(|(k, _)| names.iter().any(|n| k == n));
     if !has(&REQUIRED_ANY_APISID) || !has(&REQUIRED_ANY_SID) {
         return Err(
             "Missing auth cookies (SAPISID/SID). Copy the FULL Cookie header from a signed-in \

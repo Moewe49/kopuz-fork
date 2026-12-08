@@ -1442,10 +1442,22 @@ mod tests {
             vec![pl("a"), pl("b")]
         )));
         // The library shelf is recognised so the home can put it first.
-        assert!(is_library_home_shelf(&shelf("From your library", vec![pl("a")])));
-        assert!(is_library_home_shelf(&shelf("Aus deiner Mediathek", vec![pl("a")])));
-        assert!(!is_library_home_shelf(&shelf("Listen again", vec![pl("a")])));
-        assert!(!is_library_home_shelf(&shelf("Forgotten favorites", vec![pl("a")])));
+        assert!(is_library_home_shelf(&shelf(
+            "From your library",
+            vec![pl("a")]
+        )));
+        assert!(is_library_home_shelf(&shelf(
+            "Aus deiner Mediathek",
+            vec![pl("a")]
+        )));
+        assert!(!is_library_home_shelf(&shelf(
+            "Listen again",
+            vec![pl("a")]
+        )));
+        assert!(!is_library_home_shelf(&shelf(
+            "Forgotten favorites",
+            vec![pl("a")]
+        )));
     }
 
     #[test]

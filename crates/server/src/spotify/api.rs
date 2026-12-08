@@ -43,7 +43,12 @@ pub(super) fn describe_error(status: reqwest::StatusCode, body: &str) -> String 
         (Some(m), Some(r)) if m != r => format!("{m} ({r})"),
         (Some(m), _) => m,
         (None, Some(r)) => r,
-        (None, None) => body.chars().take(200).collect::<String>().trim().to_string(),
+        (None, None) => body
+            .chars()
+            .take(200)
+            .collect::<String>()
+            .trim()
+            .to_string(),
     };
     if detail.is_empty() {
         format!("Spotify API {status}")
@@ -274,7 +279,11 @@ mod tests {
     fn does_not_repeat_itself_when_message_and_reason_agree() {
         let body = r#"{"error":{"status":403,"message":"Forbidden","reason":"Forbidden"}}"#;
         let msg = describe_error(reqwest::StatusCode::FORBIDDEN, body);
-        assert_eq!(msg.matches("Forbidden").count(), 2, "status + one detail, got: {msg}");
+        assert_eq!(
+            msg.matches("Forbidden").count(),
+            2,
+            "status + one detail, got: {msg}"
+        );
     }
 
     #[test]

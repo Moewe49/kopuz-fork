@@ -96,10 +96,7 @@ pub async fn list_playlists(cookies: &str) -> Result<Vec<YtPlaylistSummary>, Str
 /// playlist ID (without the `VL` prefix); we add it here. Follows
 /// `nextContinuationData` until exhausted so playlists longer than the
 /// first ~100-track page come through complete.
-pub async fn get_playlist_entries(
-    playlist_id: &str,
-    cookies: &str,
-) -> Result<Vec<Track>, String> {
+pub async fn get_playlist_entries(playlist_id: &str, cookies: &str) -> Result<Vec<Track>, String> {
     get_playlist_entries_with_meta(playlist_id, cookies)
         .await
         .map(|(tracks, _)| tracks)
@@ -168,7 +165,11 @@ where
     // Public playlists (the ones Discover surfaces) load anonymously.
     // Empty cookies (anon mode) → None so browse skips SAPISID auth
     // instead of erroring "SAPISID missing".
-    let auth = if cookies.is_empty() { None } else { Some(cookies) };
+    let auth = if cookies.is_empty() {
+        None
+    } else {
+        Some(cookies)
+    };
     let resp: Value = innertube::browse_maybe_auth(&browse_id, auth).await?;
     // Anonymous responses can't be "editable"; skip the tree walk.
     let editable = auth.is_some() && response_is_editable(&resp);
@@ -206,8 +207,7 @@ where
 fn has_sign_in_endpoint(v: &Value) -> bool {
     match v {
         Value::Object(map) => {
-            map.contains_key("signInEndpoint")
-                || map.values().any(has_sign_in_endpoint)
+            map.contains_key("signInEndpoint") || map.values().any(has_sign_in_endpoint)
         }
         Value::Array(items) => items.iter().any(has_sign_in_endpoint),
         _ => false,

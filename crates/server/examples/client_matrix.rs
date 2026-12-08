@@ -118,11 +118,17 @@ fn verdict(json: &serde_json::Value) -> String {
             }
         })
     });
-    let sabr = json.pointer("/streamingData/serverAbrStreamingUrl").is_some();
+    let sabr = json
+        .pointer("/streamingData/serverAbrStreamingUrl")
+        .is_some();
     format!(
         "{status:<16} plain={plain:<3} ciphered={ciphered:<3} sabr={:<5} {}",
         sabr,
-        if reason.len() > 44 { &reason[..44] } else { reason }
+        if reason.len() > 44 {
+            &reason[..44]
+        } else {
+            reason
+        }
     )
 }
 
@@ -145,16 +151,18 @@ async fn main() {
     };
 
     let arms: Vec<(&str, YouTubeClient, bool)> = vec![
-        ("2 ANDROID_VR bare", server::ytmusic::clients::ANDROID_VR_1_61_48, false),
+        (
+            "2 ANDROID_VR bare",
+            server::ytmusic::clients::ANDROID_VR_1_61_48,
+            false,
+        ),
         ("3 VISIONOS", VISIONOS, false),
         ("4 TV_DOWN ps4-ua +cookies", TV_DOWNGRADED, true),
         ("5 TV_DOWN cobalt-ua +cookies", TV_DOWNGRADED_COBALT, true),
     ];
 
-    let mut tally: Vec<(String, u32, u32)> = arms
-        .iter()
-        .map(|(l, _, _)| (l.to_string(), 0, 0))
-        .collect();
+    let mut tally: Vec<(String, u32, u32)> =
+        arms.iter().map(|(l, _, _)| (l.to_string(), 0, 0)).collect();
 
     // Interleaved: video-major, so a slow drift in reputation hits every arm
     // equally instead of poisoning whichever arm ran last.
@@ -171,7 +179,11 @@ async fn main() {
                 Ok(json) => {
                     let v = verdict(&json);
                     let ok = v.starts_with("OK");
-                    if ok { tally[i].1 += 1 } else { tally[i].2 += 1 }
+                    if ok {
+                        tally[i].1 += 1
+                    } else {
+                        tally[i].2 += 1
+                    }
                     println!("  {label:<30} {v}");
                 }
                 Err(e) => {
