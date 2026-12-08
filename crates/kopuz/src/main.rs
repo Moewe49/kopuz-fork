@@ -48,6 +48,8 @@ mod pot_minter_script;
 mod connectivity;
 #[cfg(target_os = "android")]
 mod pot_minter_android;
+#[cfg(not(target_arch = "wasm32"))]
+mod profile_switch;
 mod queue_state;
 mod web_storage;
 
@@ -977,6 +979,21 @@ fn update_button(
             "{label}"
         }
     }
+}
+
+/// Identity of the configured server for the "server changed -> drop synced
+/// data" watcher. Excludes the access token: tokens rotate without making it a
+/// different account, but their rotation would otherwise wipe synced playlists.
+/// The profile switch pre-sets the watcher's key with this same function.
+fn server_identity_key(config: &config::AppConfig) -> Option<String> {
+    config.server.as_ref().map(|server| {
+        format!(
+            "{:?}|{}|{}",
+            server.service,
+            server.url,
+            server.user_id.as_deref().unwrap_or_default(),
+        )
+    })
 }
 
 /// Writes the runtime config: shared settings to `path`, the active profile's
@@ -2014,7 +2031,11 @@ fn App() -> Element {
         reader::profile_boot::data_paths(&profile_store.read(), &config_dir.read())
     });
     #[cfg(not(target_arch = "wasm32"))]
-    config::plays::set_log_path(data_paths.read().plays_log.clone());
+    {
+        let paths = data_paths.read();
+        config::plays::set_log_path(paths.plays_log.clone());
+        pages::server::mix_pipeline::set_mixes_path(paths.mixes.clone());
+    }
     #[cfg(target_arch = "wasm32")]
     config::plays::set_log_path(config_dir().join("plays.jsonl"));
     utils::lyrics::manual::set_override_dir(config_dir().join("lyrics_overrides"));
@@ -2384,19 +2405,7 @@ fn App() -> Element {
             return;
         }
 
-        // Server identity excludes access_token: tokens rotate without making it a
-        // different account, but their rotation would otherwise wipe synced playlists.
-        let current_server_key = {
-            let conf = config.read();
-            conf.server.as_ref().map(|server| {
-                format!(
-                    "{:?}|{}|{}",
-                    server.service,
-                    server.url,
-                    server.user_id.as_deref().unwrap_or_default(),
-                )
-            })
-        };
+        let current_server_key = server_identity_key(&config.read());
 
         if !*server_playlist_key_initialized.read() {
             last_server_playlist_key.set(current_server_key);
@@ -2493,6 +2502,13 @@ fn App() -> Element {
 
             let latest_revision = *pending_config_revision.read();
             if latest_revision != pending_revision {
+                continue;
+            }
+
+            // A profile switch is running: it writes the outgoing profile
+            // itself, and this snapshot would land in the wrong profile.
+            if !*initial_load_done.peek() {
+                flushed_revision = latest_revision;
                 continue;
             }
 
@@ -2872,7 +2888,6 @@ fn App() -> Element {
     });
 
     use_future(move || {
-        let path = queue_state_path();
         async move {
             let mut flushed_revision = 0u64;
 
@@ -2893,8 +2908,17 @@ fn App() -> Element {
                     continue;
                 }
 
+                // A profile switch is running: it writes the outgoing queue
+                // itself, and this snapshot would land in the wrong profile.
+                if !*initial_load_done.peek() {
+                    flushed_revision = latest_revision;
+                    continue;
+                }
+
                 let snapshot = pending_queue_state_snapshot.read().clone();
-                persist_queue_state_snapshot(snapshot, path.clone()).await;
+                // Read at flush time: the path follows the active profile.
+                let path = queue_state_path.peek().clone();
+                persist_queue_state_snapshot(snapshot, path).await;
                 flushed_revision = latest_revision;
             }
         }
@@ -3438,6 +3462,60 @@ fn App() -> Element {
     provide_context(favorites_store);
     let toast_message = use_signal(|| None::<String>);
     provide_context(components::toast::ToastState(toast_message));
+    // Account switcher: `profile_epoch` keys the content row (every switch
+    // remounts it, so page-local state starts empty); the context carries
+    // everything `profile_switch` needs (`ProfileSwitcherHost` reads it).
+    #[cfg(not(target_arch = "wasm32"))]
+    let profile_switching = use_signal(|| false);
+    let profile_epoch = use_signal(|| 0u64);
+    #[cfg(not(target_arch = "wasm32"))]
+    let switch_ctx = profile_switch::ProfileSwitchCtx {
+        profile_store,
+        config,
+        library,
+        playlist_store,
+        favorites_store,
+        ctrl,
+        volume,
+        data_paths,
+        config_path,
+        initial_load_done,
+        switching: profile_switching,
+        profile_epoch,
+        last_server_playlist_key,
+        pending_config_snapshot,
+        pending_queue_state_snapshot,
+        toast: components::toast::ToastState(toast_message),
+        ui: profile_switch::UiResetSignals {
+            current_route,
+            selected_album_id,
+            selected_playlist_id,
+            discover_selected_playlist_id,
+            discover_selected_playlist_title,
+            selected_artist_name,
+            selected_artist_channel_id,
+            selected_mix_id,
+            search_query,
+            discover_now_playing,
+            discover_prefetch_cache,
+            generated_mixes,
+        },
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    provide_context(switch_ctx);
+    // Once per launch: name + avatar of the active profile's YouTube account
+    // (only when missing or stale; see `account_refresh_due`).
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut account_refreshed = use_signal(|| false);
+        use_effect(move || {
+            if !*initial_load_done.read() || *account_refreshed.peek() {
+                return;
+            }
+            account_refreshed.set(true);
+            switch_ctx.refresh_active_account();
+        });
+    }
     // SoundCloud "download" buttons drop a permalink here; the Downloads
     // (yt-dlp) page reads + clears it on open.
     let ytdlp_prefill_url = use_signal(|| None::<String>);
@@ -3772,6 +3850,7 @@ fn App() -> Element {
             }
             components::toast::ToastHost {}
             div {
+                key: "{profile_epoch}",
                 class: "{content_row_class}",
                 Sidebar {
                     current_route,
@@ -4549,5 +4628,39 @@ mod queue_state_position_tests {
     fn progress_clamps_to_track_duration() {
         let queue = vec![track("a")];
         assert_eq!(queue_state_position(&queue, 0, 150, true), Some((0, 100)));
+    }
+}
+
+#[cfg(test)]
+mod server_identity_key_tests {
+    use super::server_identity_key;
+
+    fn config_with_user(user_id: Option<&str>) -> config::AppConfig {
+        let mut server = config::MusicServer::new_with_service(
+            "s".into(),
+            "https://music.youtube.com".into(),
+            config::MusicService::YtMusic,
+        );
+        server.user_id = user_id.map(str::to_string);
+        server.access_token = Some("cookie-1".into());
+        config::AppConfig {
+            server: Some(server),
+            ..config::AppConfig::default()
+        }
+    }
+
+    #[test]
+    fn ignores_token_rotation_but_not_the_account() {
+        let mut cfg = config_with_user(Some("alice"));
+        let before = server_identity_key(&cfg);
+        assert!(before.is_some());
+        cfg.server.as_mut().unwrap().access_token = Some("rotated".into());
+        assert_eq!(server_identity_key(&cfg), before);
+        assert_ne!(server_identity_key(&config_with_user(Some("bob"))), before);
+    }
+
+    #[test]
+    fn no_server_has_no_identity() {
+        assert_eq!(server_identity_key(&config::AppConfig::default()), None);
     }
 }

@@ -47,6 +47,8 @@ pub struct DataPaths {
     pub playlists: PathBuf,
     pub queue_state: PathBuf,
     pub plays_log: PathBuf,
+    /// Generated "For You" mixes (`mixes.json`).
+    pub mixes: PathBuf,
 }
 
 /// Open the profile index in `config_dir`, migrating a single-user
@@ -107,6 +109,7 @@ pub fn data_paths_for(library: PathBuf, p: ProfilePaths) -> DataPaths {
         playlists: p.playlists,
         queue_state: p.queue_state,
         plays_log: p.plays_log,
+        mixes: p.mixes,
     }
 }
 
@@ -123,6 +126,7 @@ pub fn data_paths(store: &ProfileStore, config_dir: &Path) -> DataPaths {
             playlists: config_dir.join("playlists.json"),
             queue_state: config_dir.join("queue_state.json"),
             plays_log: config_dir.join("plays.jsonl"),
+            mixes: config_dir.join("mixes.json"),
         },
     }
 }
@@ -245,20 +249,6 @@ pub fn commit_switch(
     store
         .switch_to(outgoing.config, target_id)
         .map_err(|e| context("profile index", e))
-}
-
-/// Identity of the configured server for the "server changed -> drop synced
-/// data" watcher. Excludes the access token: tokens rotate without making it a
-/// different account.
-pub fn server_identity_key(config: &AppConfig) -> Option<String> {
-    config.server.as_ref().map(|server| {
-        format!(
-            "{:?}|{}|{}",
-            server.service,
-            server.url,
-            server.user_id.as_deref().unwrap_or_default(),
-        )
-    })
 }
 
 // --- account info refresh ---------------------------------------------------
@@ -950,17 +940,6 @@ mod tests {
         .unwrap_err();
         assert!(err.to_string().contains("unavailable"), "{err}");
         assert!(!config_path.exists(), "legacy files must not be touched");
-    }
-
-    #[test]
-    fn server_identity_ignores_token_rotation_but_not_the_account() {
-        let mut a = legacy_config();
-        let before = server_identity_key(&a);
-        a.server.as_mut().unwrap().access_token = Some("rotated".into());
-        assert_eq!(server_identity_key(&a), before);
-        a.server.as_mut().unwrap().user_id = Some("other-user".into());
-        assert_ne!(server_identity_key(&a), before);
-        assert_eq!(server_identity_key(&AppConfig::default()), None);
     }
 
     // --- account refresh ---------------------------------------------------

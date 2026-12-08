@@ -70,11 +70,7 @@ pub fn set_mixes_path(path: std::path::PathBuf) {
 }
 
 pub fn mixes_path() -> std::path::PathBuf {
-    if let Some(path) = MIXES_PATH
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
-    {
+    if let Some(path) = MIXES_PATH.lock().unwrap_or_else(|e| e.into_inner()).clone() {
         return path;
     }
     mixes_dir().join("mixes.json")
