@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import com.temidaradev.kopuz.MediaReceiver
 import com.temidaradev.kopuz.MediaSessionHelper
+import com.temidaradev.kopuz.RendererRecovery
 
 typealias BuildConfig = com.temidaradev.kopuz.BuildConfig
 
@@ -61,6 +62,24 @@ class MainActivity : WryActivity() {
     @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
     override fun onBackPressed() {
         MediaReceiver.nativeOnAction("back")
+    }
+
+    // Tell Rust whether the UI is live. Android suspends the Dioxus executor
+    // (and the WebView decipher solver running on it) while the activity is
+    // stopped; knowing that, stream resolves skip the solver instead of
+    // waiting 5-25 s on it for every background track.
+    override fun onStart() {
+        super.onStart()
+        MediaReceiver.nativeOnAction("ui_visible")
+        // If the WebView renderer died while we were away, this decides between
+        // restarting the process and (while music plays) keeping it alive.
+        RendererRecovery.onActivityStarted(this)
+    }
+
+    override fun onStop() {
+        MediaReceiver.nativeOnAction("ui_hidden")
+        RendererRecovery.onActivityStopped(this)
+        super.onStop()
     }
 
     override fun onDestroy() {

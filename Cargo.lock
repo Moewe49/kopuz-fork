@@ -3242,6 +3242,7 @@ dependencies = [
  "config",
  "dioxus",
  "discord-presence",
+ "futures-util",
  "i18n",
  "player",
  "radio",

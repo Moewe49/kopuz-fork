@@ -492,7 +492,7 @@ pub fn YtdlpPage(config: Signal<AppConfig>, mut trigger_rescan: Signal<usize>) -
                 };
 
                 if let Some(stdout) = child.stdout.take() {
-                    for line in std::io::BufReader::new(stdout).lines().flatten() {
+                    for line in std::io::BufReader::new(stdout).lines().map_while(Result::ok) {
                         if let Some(info) = parse_line(&line) {
                             let _ = tx.send(info);
                         }
@@ -501,7 +501,7 @@ pub fn YtdlpPage(config: Signal<AppConfig>, mut trigger_rescan: Signal<usize>) -
                 if let Some(stderr) = child.stderr.take() {
                     let errs: Vec<String> = std::io::BufReader::new(stderr)
                         .lines()
-                        .flatten()
+                        .map_while(Result::ok)
                         .filter(|l| l.contains("ERROR"))
                         .collect();
                     if !errs.is_empty() {

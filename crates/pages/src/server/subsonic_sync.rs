@@ -656,7 +656,7 @@ pub async fn fetch_subsonic_library(
         .into_iter()
         .map(|genre| (genre.clone(), genre))
         .collect();
-    genres_out.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+    genres_out.sort_by_key(|a| a.0.to_lowercase());
 
     let recent_ids = remote
         .get_newest_album_ids(RECENT_LIST_SIZE)

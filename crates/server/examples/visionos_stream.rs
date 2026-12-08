@@ -30,13 +30,19 @@ const VISIONOS: YouTubeClient = YouTubeClient {
 
 #[tokio::main]
 async fn main() {
-    let vid = std::env::args().nth(1).unwrap_or_else(|| "9bZkp7q19f0".into());
+    let vid = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "9bZkp7q19f0".into());
     let visitor = innertube::visitor_id(None).await.unwrap_or_default();
     let json = match innertube::player(
         VISIONOS,
         &vid,
         None,
-        PlayerExtras { content_pot: None, visitor_data: Some(&visitor), signature_timestamp: None },
+        PlayerExtras {
+            content_pot: None,
+            visitor_data: Some(&visitor),
+            signature_timestamp: None,
+        },
     )
     .await
     {
@@ -47,7 +53,9 @@ async fn main() {
         }
     };
 
-    let Some(fmts) = json.pointer("/streamingData/adaptiveFormats").and_then(|v| v.as_array())
+    let Some(fmts) = json
+        .pointer("/streamingData/adaptiveFormats")
+        .and_then(|v| v.as_array())
     else {
         eprintln!("no adaptiveFormats");
         return;
@@ -58,14 +66,20 @@ async fn main() {
     let audio: Vec<&serde_json::Value> = fmts
         .iter()
         .filter(|f| {
-            f.get("mimeType").and_then(|m| m.as_str()).is_some_and(|m| m.starts_with("audio/"))
+            f.get("mimeType")
+                .and_then(|m| m.as_str())
+                .is_some_and(|m| m.starts_with("audio/"))
         })
         .collect();
     println!("audio formats: {}", audio.len());
 
     let is_original = |f: &serde_json::Value| -> bool {
-        f.pointer("/audioTrack/audioIsDefault").and_then(|v| v.as_bool()).unwrap_or(false)
-            || f.pointer("/audioTrack/id").and_then(|v| v.as_str()).is_some_and(|s| s.contains("original"))
+        f.pointer("/audioTrack/audioIsDefault")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+            || f.pointer("/audioTrack/id")
+                .and_then(|v| v.as_str())
+                .is_some_and(|s| s.contains("original"))
     };
     let chosen = audio
         .iter()
@@ -80,7 +94,8 @@ async fn main() {
         "chosen itag={:?} mime={:?} track={:?} default={:?}",
         fmt.get("itag"),
         fmt.get("mimeType").and_then(|v| v.as_str()),
-        fmt.pointer("/audioTrack/displayName").and_then(|v| v.as_str()),
+        fmt.pointer("/audioTrack/displayName")
+            .and_then(|v| v.as_str()),
         fmt.pointer("/audioTrack/audioIsDefault"),
     );
     let Some(url) = fmt.get("url").and_then(|v| v.as_str()) else {
@@ -101,25 +116,57 @@ async fn main() {
         .await
         .ok()
         .and_then(|r| {
-            r.headers().get("content-range")?.to_str().ok()?.rsplit('/').next()?.parse::<u64>().ok()
+            r.headers()
+                .get("content-range")?
+                .to_str()
+                .ok()?
+                .rsplit('/')
+                .next()?
+                .parse::<u64>()
+                .ok()
         })
         .unwrap_or(0);
     println!("total = {total} bytes\n");
 
     let probes = [
-        ("start   0-512K", format!("bytes=0-{}", 524_287u64.min(total.saturating_sub(1)))),
-        ("mid-file 512K", format!("bytes={}-{}", total / 2, total / 2 + 524_287)),
-        ("last 600K", format!("bytes={}-{}", total.saturating_sub(600_000), total.saturating_sub(1))),
-        ("tail 160B (Cues)", format!("bytes={}-{}", total.saturating_sub(160), total.saturating_sub(1))),
+        (
+            "start   0-512K",
+            format!("bytes=0-{}", 524_287u64.min(total.saturating_sub(1))),
+        ),
+        (
+            "mid-file 512K",
+            format!("bytes={}-{}", total / 2, total / 2 + 524_287),
+        ),
+        (
+            "last 600K",
+            format!(
+                "bytes={}-{}",
+                total.saturating_sub(600_000),
+                total.saturating_sub(1)
+            ),
+        ),
+        (
+            "tail 160B (Cues)",
+            format!(
+                "bytes={}-{}",
+                total.saturating_sub(160),
+                total.saturating_sub(1)
+            ),
+        ),
     ];
     let mut all_ok = true;
     for (label, range) in probes {
         match client.get(url).header("Range", &range).send().await {
             Ok(r) => {
-                if !r.status().is_success() { all_ok = false }
+                if !r.status().is_success() {
+                    all_ok = false
+                }
                 println!("{label:<18} -> {} len={:?}", r.status(), r.content_length());
             }
-            Err(e) => { all_ok = false; println!("{label:<18} -> error {e}") }
+            Err(e) => {
+                all_ok = false;
+                println!("{label:<18} -> error {e}")
+            }
         }
     }
     println!(

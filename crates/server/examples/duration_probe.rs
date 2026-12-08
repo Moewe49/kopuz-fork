@@ -35,7 +35,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("  format          = {:?}", info.format);
     println!("  user_agent      = {}", info.user_agent);
     println!("  content_length  = {:?}", info.content_length);
-    println!("  duration_secs   = {:?}  ← THE FIELD UNDER TEST", info.duration_secs);
+    println!(
+        "  duration_secs   = {:?}  ← THE FIELD UNDER TEST",
+        info.duration_secs
+    );
     if info.duration_secs.is_none() {
         println!("\n  ⚠ duration_secs is None — pick_plain_format didn't populate it.");
     } else if info.duration_secs == Some(0) {

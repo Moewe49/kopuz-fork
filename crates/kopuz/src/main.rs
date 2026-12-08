@@ -1357,8 +1357,12 @@ fn build_queue_state_snapshot(
     shuffle_order: &[usize],
     shuffle_enabled: bool,
 ) -> Option<PersistedQueueState> {
-    let (current_idx, progress_secs) =
-        queue_state_position(queue, current_queue_index, current_song_progress, is_playing)?;
+    let (current_idx, progress_secs) = queue_state_position(
+        queue,
+        current_queue_index,
+        current_song_progress,
+        is_playing,
+    )?;
 
     Some(PersistedQueueState {
         version: 1,
@@ -1877,6 +1881,9 @@ fn App() -> Element {
     // returns the printed result. No external JS runtime, no yt-dlp, no
     // botguard — the decipher path uses the engine already loaded for the UI.
     use_hook(|| {
+        // The solver loop below sleeps with the activity on Android; this lets
+        // the engine fail fast there instead of making each resolve time out.
+        server::ytmusic::decipher::set_ui_awake_probe(player::systemint::ui_visible);
         let (engine, mut rx) = server::ytmusic::decipher::webview_channel();
         if server::ytmusic::decipher::set_engine(engine).is_err() {
             eprintln!("[yt-decipher] engine already registered — webview solver not active");
@@ -2794,7 +2801,14 @@ fn App() -> Element {
         if unchanged {
             return;
         }
-        let queue_state = build_queue_state_snapshot(&queue_ref, index, progress, playing, &shuffle_order_ref, shuffle_enabled);
+        let queue_state = build_queue_state_snapshot(
+            &queue_ref,
+            index,
+            progress,
+            playing,
+            &shuffle_order_ref,
+            shuffle_enabled,
+        );
         drop(queue_ref);
         drop(shuffle_order_ref);
         pending_queue_state_snapshot.set(queue_state);

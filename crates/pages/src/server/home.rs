@@ -701,12 +701,8 @@ pub fn JellyfinHome(
             return None;
         };
         let entry = hero_entry.read();
-        let Some((_, album_opt, _)) = entry.as_ref() else {
-            return None;
-        };
-        let Some(album) = album_opt.as_ref() else {
-            return None;
-        };
+        let (_, album_opt, _) = entry.as_ref()?;
+        let album = album_opt.as_ref()?;
         album.cover_path.as_ref().and_then(|cover_path| {
             utils::jellyfin_image::jellyfin_image_url_from_path(
                 &cover_path.to_string_lossy(),

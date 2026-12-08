@@ -268,6 +268,13 @@ pub fn QueueListView(
     let mut open_menu_idx = use_signal(|| None::<usize>);
     const QUEUE_REORDER_THRESHOLD_PX: f64 = 6.0;
     const QUEUE_ROW_DROP_SPLIT_Y_PX: f64 = 23.0;
+    let row_drop_index = move |queue_idx: usize, y: f64| {
+        if y >= QUEUE_ROW_DROP_SPLIT_Y_PX {
+            queue_idx + 1
+        } else {
+            queue_idx
+        }
+    };
     let queue_list_id = match layout {
         LayoutMode::Rightbar => RIGHTBAR_DROPZONE_ID,
         LayoutMode::Fullscreen => "fullscreen-queue-list",
@@ -689,7 +696,7 @@ pub fn QueueListView(
                 queue_count,
                 queue_duration,
                 current_queue_index,
-                layout: layout.clone(),
+                layout,
             }
 
             VirtualScrollView {
@@ -738,11 +745,7 @@ pub fn QueueListView(
                                     class: RIGHTBAR_QUEUE_DROP_TARGET_CLASS,
                                     onmouseenter: move |evt: MouseEvent| {
                                         let point = evt.element_coordinates();
-                                        let row_drop_index = if point.y >= QUEUE_ROW_DROP_SPLIT_Y_PX {
-                                            queue_idx + 1
-                                        } else {
-                                            queue_idx
-                                        };
+                                        let row_drop_index = row_drop_index(queue_idx, point.y);
                                         update_rightbar_drop_target(
                                             row_drop_index,
                                             queue_reorder_from,
@@ -753,11 +756,7 @@ pub fn QueueListView(
                                     },
                                     onmousemove: move |evt: MouseEvent| {
                                         let point = evt.element_coordinates();
-                                        let row_drop_index = if point.y >= QUEUE_ROW_DROP_SPLIT_Y_PX {
-                                            queue_idx + 1
-                                        } else {
-                                            queue_idx
-                                        };
+                                        let row_drop_index = row_drop_index(queue_idx, point.y);
                                         update_rightbar_drop_target(
                                             row_drop_index,
                                             queue_reorder_from,
@@ -791,11 +790,7 @@ pub fn QueueListView(
                                         evt.prevent_default();
                                         evt.stop_propagation();
                                         let point = evt.element_coordinates();
-                                        let row_drop_index = if point.y >= QUEUE_ROW_DROP_SPLIT_Y_PX {
-                                            queue_idx + 1
-                                        } else {
-                                            queue_idx
-                                        };
+                                        let row_drop_index = row_drop_index(queue_idx, point.y);
                                         update_rightbar_drop_target(
                                             row_drop_index,
                                             queue_reorder_from,
@@ -808,11 +803,7 @@ pub fn QueueListView(
                                         evt.prevent_default();
                                         evt.stop_propagation();
                                         let point = evt.element_coordinates();
-                                        let row_drop_index = if point.y >= QUEUE_ROW_DROP_SPLIT_Y_PX {
-                                            queue_idx + 1
-                                        } else {
-                                            queue_idx
-                                        };
+                                        let row_drop_index = row_drop_index(queue_idx, point.y);
                                         update_rightbar_drop_target(
                                             row_drop_index,
                                             queue_reorder_from,
@@ -827,11 +818,7 @@ pub fn QueueListView(
                                         pending_queue_reorder.set(None);
                                         is_queue_drag_over.set(false);
                                         let point = evt.element_coordinates();
-                                        let row_drop_index = if point.y >= QUEUE_ROW_DROP_SPLIT_Y_PX {
-                                            queue_idx + 1
-                                        } else {
-                                            queue_idx
-                                        };
+                                        let row_drop_index = row_drop_index(queue_idx, point.y);
                                         let drop_index = queue_drop_index.peek().unwrap_or(row_drop_index);
                                         queue_drop_index.set(None);
                                         insert_queue_tracks(drop_index, take_dragged_queue_tracks());
@@ -868,11 +855,7 @@ pub fn QueueListView(
                                         on_row_mouse_move: move |evt: MouseEvent| {
                                             evt.stop_propagation();
                                             let point = evt.element_coordinates();
-                                            let row_drop_index = if point.y >= QUEUE_ROW_DROP_SPLIT_Y_PX {
-                                                queue_idx + 1
-                                            } else {
-                                                queue_idx
-                                            };
+                                            let row_drop_index = row_drop_index(queue_idx, point.y);
 
                                             if queue_reorder_from.read().is_some() {
                                                 is_queue_drag_over.set(true);

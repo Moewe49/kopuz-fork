@@ -32,9 +32,8 @@ pub async fn fetch_playlist(token: &str, id: &str) -> Result<SpotifyPlaylist, St
     loop {
         let variables =
             format!(r#"{{"uri":"spotify:playlist:{id}","offset":{offset},"limit":{PAGE}}}"#);
-        let extensions = format!(
-            r#"{{"persistedQuery":{{"version":1,"sha256Hash":"{FETCH_PLAYLIST_HASH}"}}}}"#
-        );
+        let extensions =
+            format!(r#"{{"persistedQuery":{{"version":1,"sha256Hash":"{FETCH_PLAYLIST_HASH}"}}}}"#);
         let resp = client
             .get(PATHFINDER)
             .query(&[
@@ -138,12 +137,9 @@ mod tests {
         // "All Out 2000s" — a large editorial playlist (>100 tracks), so this
         // also exercises offset pagination across the old ~100 boundary.
         let id = "37i9dQZF1DX4o1oenSJRJd";
-        let pl = super::super::embed::fetch_public(
-            super::super::SpotifyEntityKind::Playlist,
-            id,
-        )
-        .await
-        .expect("fetch_public failed");
+        let pl = super::super::embed::fetch_public(super::super::SpotifyEntityKind::Playlist, id)
+            .await
+            .expect("fetch_public failed");
         eprintln!("name='{}' tracks={}", pl.name, pl.tracks.len());
         eprintln!(
             "first: {} — {}",

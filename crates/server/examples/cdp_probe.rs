@@ -9,11 +9,14 @@ use std::time::Duration;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
-    let id = std::env::args().nth(1).unwrap_or_else(|| "chrome".to_string());
+    let id = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "chrome".to_string());
     let browser = config::Browser::from_id(&id).expect("unknown browser id");
     let profile = std::env::temp_dir().join("kopuz_cdp_probe");
     println!("Probing {id} (profile: {})", profile.display());
-    let r = server::ytmusic::cdp::fetch_cookies(browser, &profile, true, Duration::from_secs(10)).await;
+    let r =
+        server::ytmusic::cdp::fetch_cookies(browser, &profile, true, Duration::from_secs(10)).await;
     match r {
         Ok(h) => println!("OK signed-in header ({} bytes)", h.len()),
         Err(e) => println!("Err: {e}"),

@@ -21,7 +21,11 @@ async fn run(label: &str, visitor: Option<&str>, spacing: Duration) -> (u32, u32
             VISIONOS,
             vid,
             None,
-            PlayerExtras { content_pot: None, visitor_data: visitor, signature_timestamp: None },
+            PlayerExtras {
+                content_pot: None,
+                visitor_data: visitor,
+                signature_timestamp: None,
+            },
         )
         .await;
         let status = match &res {
@@ -32,7 +36,11 @@ async fn run(label: &str, visitor: Option<&str>, spacing: Duration) -> (u32, u32
                 .to_string(),
             Err(e) => format!("ERR {e}"),
         };
-        if status == "OK" { ok += 1 } else { bad += 1 }
+        if status == "OK" {
+            ok += 1
+        } else {
+            bad += 1
+        }
         println!("  {label:<28} {vid}  {status}");
         tokio::time::sleep(spacing).await;
     }

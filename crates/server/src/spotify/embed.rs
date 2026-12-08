@@ -37,11 +37,12 @@ pub async fn fetch_public(kind: SpotifyEntityKind, id: &str) -> Result<SpotifyPl
     // Fall back to the inlined ≈100-track list if every token path fails.
     if let Some(token) = extract_access_token(&html) {
         let full = match kind {
-            SpotifyEntityKind::Playlist => match super::pathfinder::fetch_playlist(&token, id).await
-            {
-                Ok(pl) if !pl.tracks.is_empty() => Ok(pl),
-                _ => super::api::fetch_playlist(&token, id).await,
-            },
+            SpotifyEntityKind::Playlist => {
+                match super::pathfinder::fetch_playlist(&token, id).await {
+                    Ok(pl) if !pl.tracks.is_empty() => Ok(pl),
+                    _ => super::api::fetch_playlist(&token, id).await,
+                }
+            }
             SpotifyEntityKind::Album => super::api::fetch_album(&token, id).await,
         };
         if let Ok(pl) = full

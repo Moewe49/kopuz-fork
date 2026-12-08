@@ -54,6 +54,10 @@ android-patch:
     # single source set, so keeping both copies is a "Redeclaration" error.
     # Our android-src/java versions are authoritative — drop the dx dup.
     rm -rf {{android_release_base}}/kotlin/com/temidaradev/kopuz
+    # wry's generated RustWebViewClient has no onRenderProcessGone; without it a
+    # killed WebView renderer kills the whole app (and playback). Fails loudly if
+    # the generated file or anchor is missing.
+    python3 {{android_src}}/patch_webview_client.py {{android_release_base}}/kotlin
     @echo "Patching manifest and icons..."
     python3 {{android_src}}/patch_manifest.py {{android_release_base}}/AndroidManifest.xml
     # Pin debug signing to a STABLE committed keystore. `assembleDebug` otherwise

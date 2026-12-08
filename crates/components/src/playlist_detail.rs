@@ -137,7 +137,7 @@ pub fn PlaylistDetail(
                                 (&server.access_token, &server.user_id)
                             {
                                 Some((
-                                    server.service.clone(),
+                                    server.service,
                                     server.url.clone(),
                                     token.clone(),
                                     conf.device_id.clone(),

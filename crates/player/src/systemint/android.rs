@@ -16,6 +16,16 @@ pub fn take_back_pressed() -> bool {
     BACK_PENDING.swap(false, Ordering::SeqCst)
 }
 
+// Whether MainActivity is started (on screen). Android suspends the Dioxus
+// executor — and with it the WebView decipher solver — while it is stopped.
+// Set from MainActivity.onStart/onStop via nativeOnAction.
+static UI_VISIBLE: AtomicBool = AtomicBool::new(true);
+
+/// True while the activity is started; false between onStop and onStart.
+pub fn ui_visible() -> bool {
+    UI_VISIBLE.load(Ordering::Acquire)
+}
+
 #[derive(Debug, Clone, Copy)]
 pub enum SystemEvent {
     Play,
@@ -623,6 +633,9 @@ pub extern "system" fn Java_com_temidaradev_kopuz_MediaReceiver_nativeOnAction(
         "next" => dispatch_event(SystemEvent::Next),
         "prev" => dispatch_event(SystemEvent::Prev),
         "stop" => dispatch_event(SystemEvent::Stop),
+        // Activity lifecycle (MainActivity.onStart / onStop), not media commands.
+        "ui_visible" => UI_VISIBLE.store(true, Ordering::Release),
+        "ui_hidden" => UI_VISIBLE.store(false, Ordering::Release),
         // Hardware/gesture back — handled by the app router, not a media command.
         "back" => {
             BACK_PENDING.store(true, Ordering::SeqCst);
