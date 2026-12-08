@@ -4,6 +4,7 @@ pub mod replay_gain;
 pub use replay_gain::{ReplayGainInfo, ReplayGainMode, ReplayGainSettings, album_context};
 pub mod plays;
 pub mod profiles;
+pub mod services;
 
 pub use profiles::{
     DEFAULT_PROFILE_ID, MigrationOutcome, Profile, ProfileAccounts, ProfileData, ProfileError,

@@ -878,6 +878,8 @@ fn play_song_with_mix(
         ctrl.play_queue_linear(queue);
         return;
     }
+    // A profile switch while the radio loads leaves nothing to start it in.
+    let epoch = config::services::current_epoch();
     spawn(async move {
         let Some(cookies) = config
             .peek()
@@ -890,7 +892,11 @@ fn play_song_with_mix(
             return;
         };
         let yt = ::server::ytmusic::YouTubeMusicClient::with_cookies(cookies);
-        match yt.start_mix(&video_id).await {
+        let started = yt.start_mix(&video_id).await;
+        if !config::services::epoch_is_current(epoch) {
+            return;
+        }
+        match started {
             Ok(mix) if !mix.is_empty() => {
                 let mut cache_writer = cache;
                 cache_writer.write().insert(video_id, mix.clone());
@@ -899,12 +905,18 @@ fn play_song_with_mix(
                 // The radio is playing; the artist graph follows and is woven
                 // into what has not been reached yet, rather than delaying the
                 // start by several seconds of lookups.
+                // `spawn_forever` outlives a profile switch: the extras were
+                // fetched for the old profile's radio, not the queue the new
+                // profile has now.
                 dioxus::core::spawn_forever(async move {
                     let extra = ::server::recommend::song_radio_companion(
                         &mix,
                         &std::collections::HashSet::new(),
                     )
                     .await;
+                    if !config::services::epoch_is_current(epoch) {
+                        return;
+                    }
                     let mut ctrl = ctrl;
                     ctrl.blend_into_upcoming(extra);
                 });

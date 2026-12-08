@@ -1031,6 +1031,50 @@ fn persist_config_snapshot(config_snapshot: config::AppConfig, _path: std::path:
     save_web_config(&config_snapshot);
 }
 
+/// A background refresh started under `owner` may write into the live config
+/// only while the profile (and server) it started for is still the active one.
+/// Without this, a refresh that was awaiting the network when the user switched
+/// profiles would land its cookies in the new profile.
+#[cfg(not(target_arch = "wasm32"))]
+fn owner_holds(
+    config: &Signal<config::AppConfig>,
+    owner: &config::services::ServiceOwner,
+    what: &str,
+) -> bool {
+    let holds = owner.still_owns(&config.peek());
+    if !holds {
+        tracing::info!("[{what}] dropped a result: the active profile changed meanwhile");
+    }
+    holds
+}
+
+/// [`owner_holds`] plus: the jar must belong to the account of the profile's
+/// own server (a browser or an Android cookie jar can be signed in as someone
+/// else), see `config::services::jar_matches_profile_account`.
+#[cfg(not(target_arch = "wasm32"))]
+fn may_adopt_jar(
+    config: &Signal<config::AppConfig>,
+    owner: &config::services::ServiceOwner,
+    fresh: &str,
+    what: &str,
+) -> bool {
+    if !owner_holds(config, owner, what) {
+        return false;
+    }
+    let stored = config
+        .peek()
+        .server
+        .as_ref()
+        .and_then(|s| s.user_id.clone());
+    let fresh_id = server::ytmusic::derive_user_id(fresh);
+    let matches =
+        config::services::jar_matches_profile_account(stored.as_deref(), fresh_id.as_deref());
+    if !matches {
+        tracing::info!("[{what}] ignored a cookie jar of a different account");
+    }
+    matches
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 /// "Stay signed in automatically": pull a fresh YouTube cookie header from a
 /// signed-in desktop browser and adopt it as the active session. Runs on boot
@@ -1046,8 +1090,12 @@ async fn run_auto_refresh(mut config: Signal<config::AppConfig>) {
     if !active_yt || !config.peek().yt_auto_refresh {
         return;
     }
+    let owner = config::services::ServiceOwner::capture(&config.peek());
     match server::ytmusic::manual_cookies::extract_from_any_browser().await {
         Ok(fresh) => {
+            if !may_adopt_jar(&config, &owner, &fresh, "yt-auto") {
+                return;
+            }
             let user_id =
                 server::ytmusic::derive_user_id(&fresh).unwrap_or_else(|| "me".to_string());
             let mut cfg = config.write();
@@ -1093,8 +1141,12 @@ async fn run_oauth_refresh(mut config: Signal<config::AppConfig>) {
     if !active_yt || refresh_token.is_empty() || client_id.is_empty() {
         return;
     }
+    let owner = config::services::ServiceOwner::capture(&config.peek());
     match server::ytmusic::oauth::refresh(&client_id, &client_secret, &refresh_token).await {
         Ok((access, _ttl)) => {
+            if !owner_holds(&config, &owner, "yt-oauth") {
+                return;
+            }
             let sentinel = server::ytmusic::oauth::to_sentinel(&access);
             let mut cfg = config.write();
             if let Some(srv) = cfg.server.as_mut() {
@@ -1133,6 +1185,7 @@ async fn run_browser_refresh(mut config: Signal<config::AppConfig>) {
         (browser, srv.and_then(|s| s.id.clone()).unwrap_or_default())
     };
     let Some(browser) = browser else { return };
+    let owner = config::services::ServiceOwner::capture(&config.peek());
 
     let profile = server::ytmusic::isolated_profile::profile_dir(&server_id);
     if !profile.is_dir() {
@@ -1147,6 +1200,9 @@ async fn run_browser_refresh(mut config: Signal<config::AppConfig>) {
     .await
     {
         Ok(fresh) if !fresh.is_empty() => {
+            if !may_adopt_jar(&config, &owner, &fresh, "yt-browser") {
+                return;
+            }
             let user_id =
                 server::ytmusic::derive_user_id(&fresh).unwrap_or_else(|| "me".to_string());
             let mut cfg = config.write();
@@ -1169,6 +1225,7 @@ async fn run_browser_refresh(mut config: Signal<config::AppConfig>) {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 async fn run_rotation(mut config: Signal<config::AppConfig>) {
     let cookies = match config.peek().server.as_ref() {
         Some(s) if s.service == config::MusicService::YtMusic => s.access_token.clone(),
@@ -1179,6 +1236,7 @@ async fn run_rotation(mut config: Signal<config::AppConfig>) {
     if cookies.is_empty() {
         return;
     }
+    let owner = config::services::ServiceOwner::capture(&config.peek());
     let started = std::time::Instant::now();
     // Logging policy: noisy in the rare cases (jar rotated, error),
     // silent on the steady-state OK-no-change tick. The keepalive
@@ -1186,6 +1244,9 @@ async fn run_rotation(mut config: Signal<config::AppConfig>) {
     // per-tick OK line drowned stderr.
     match server::ytmusic::verify_session_keepalive::tick(&cookies).await {
         Ok(Some(updated)) => {
+            if !owner_holds(&config, &owner, "yt-keepalive") {
+                return;
+            }
             eprintln!(
                 "[yt-keepalive] verify_session OK in {:.1}s, jar updated ({}B → {}B)",
                 started.elapsed().as_secs_f32(),
@@ -2538,30 +2599,44 @@ fn App() -> Element {
     // from a signed-in browser on boot and every 15 min, so the session never
     // has to be pasted again. The keepalive loop above then keeps the adopted
     // cookies fresh between refreshes.
+    //
+    // Per profile: the slot holds the (profile epoch, server) the running loop
+    // belongs to. A switch changes the owner, so the effect starts a loop for
+    // the new profile right away (its first pass runs immediately instead of
+    // after the 15-minute wait) and the old one retires on its next wake-up.
     #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
-    let mut yt_auto_refresh_started = use_signal(|| false);
+    let mut yt_auto_refresh_owner = use_signal(|| None::<config::services::ServiceOwner>);
     #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
     use_effect(move || {
         if !*initial_load_done.read() {
             return;
         }
-        let want = config.read().yt_auto_refresh
-            && config
-                .read()
-                .server
-                .as_ref()
-                .map(|s| s.service == config::MusicService::YtMusic)
-                .unwrap_or(false);
-        if !want || *yt_auto_refresh_started.peek() {
+        let (want, owner) = {
+            let cfg = config.read();
+            (
+                config::services::YtServices::for_config(&cfg).auto_refresh,
+                config::services::ServiceOwner::capture(&cfg),
+            )
+        };
+        if !want || yt_auto_refresh_owner.peek().as_ref() == Some(&owner) {
             return;
         }
-        yt_auto_refresh_started.set(true);
+        yt_auto_refresh_owner.set(Some(owner.clone()));
         spawn(async move {
             run_auto_refresh(config).await;
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(15 * 60)).await;
-                if !config.peek().yt_auto_refresh {
-                    yt_auto_refresh_started.set(false);
+                if yt_auto_refresh_owner.peek().as_ref() != Some(&owner) {
+                    // Superseded by a newer loop (profile switch).
+                    return;
+                }
+                let keep_going = {
+                    let cfg = config.peek();
+                    config::services::YtServices::for_config(&cfg).auto_refresh
+                        && owner.still_owns(&cfg)
+                };
+                if !keep_going {
+                    yt_auto_refresh_owner.set(None);
                     return;
                 }
                 run_auto_refresh(config).await;
@@ -2574,45 +2649,55 @@ fn App() -> Element {
     // rotates the session cookies, and here we adopt each freshly-pulled jar as
     // the active session — so a phone stops hitting "cookies expired" every few
     // hours. (Desktop uses the managed-browser refresh + HTTP keepalive.)
+    //
+    // Per profile (see the desktop auto-refresh above): a switch re-owns the
+    // loop, nudges `YtRefresh` to re-pull at once, and drops a jar that was
+    // delivered for the previous profile.
     #[cfg(target_os = "android")]
-    let mut yt_refresh_started = use_signal(|| false);
+    let mut yt_refresh_owner = use_signal(|| None::<config::services::ServiceOwner>);
     #[cfg(target_os = "android")]
     use_effect(move || {
         if !*initial_load_done.read() {
             return;
         }
-        let want = config
-            .read()
-            .server
-            .as_ref()
-            .map(|s| {
-                s.service == config::MusicService::YtMusic
-                    && !s.yt_anonymous
-                    && s.access_token.as_deref().is_some_and(|t| !t.is_empty())
-            })
-            .unwrap_or(false);
-        if !want || *yt_refresh_started.peek() {
+        let (want, owner) = {
+            let cfg = config.read();
+            (
+                config::services::YtServices::for_config(&cfg).android_cookie_refresh,
+                config::services::ServiceOwner::capture(&cfg),
+            )
+        };
+        if !want || yt_refresh_owner.peek().as_ref() == Some(&owner) {
             return;
         }
-        yt_refresh_started.set(true);
-        // Stand up the offscreen keepalive WebView.
+        yt_refresh_owner.set(Some(owner.clone()));
+        // A jar the previous profile's loop had not adopted yet.
+        let _ = player::systemint::take_yt_refreshed_cookies();
+        // Stand up the offscreen keepalive WebView (already running: re-pull).
         player::systemint::start_yt_cookie_refresh();
         spawn(async move {
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                let still = config
-                    .peek()
-                    .server
-                    .as_ref()
-                    .map(|s| s.service == config::MusicService::YtMusic && !s.yt_anonymous)
-                    .unwrap_or(false);
-                if !still {
-                    yt_refresh_started.set(false);
+                if yt_refresh_owner.peek().as_ref() != Some(&owner) {
+                    return;
+                }
+                let keep_going = {
+                    let cfg = config.peek();
+                    config::services::YtServices::for_config(&cfg).android_cookie_refresh
+                        && owner.still_owns(&cfg)
+                };
+                if !keep_going {
+                    yt_refresh_owner.set(None);
                     return;
                 }
                 let Some(fresh) = player::systemint::take_yt_refreshed_cookies() else {
                     continue;
                 };
+                // Android's cookie jar is process-wide: until each profile has
+                // its own (P9) it may still hold the previous profile's login.
+                if !may_adopt_jar(&config, &owner, &fresh, "yt-refresh") {
+                    continue;
+                }
                 let uid = server::ytmusic::derive_user_id(&fresh);
                 let mut cfg = config.write();
                 let saved_id = cfg.server.as_ref().and_then(|s| s.id.clone());
@@ -2635,31 +2720,39 @@ fn App() -> Element {
 
     // OAuth "always signed in": when a refresh token is stored, mint a fresh
     // access token on boot and every 45 min (tokens live ~1h). No browser, so
-    // this runs on every platform including mobile.
+    // this runs on every platform including mobile. Per profile, like above.
     #[cfg(not(target_arch = "wasm32"))]
-    let mut yt_oauth_started = use_signal(|| false);
+    let mut yt_oauth_owner = use_signal(|| None::<config::services::ServiceOwner>);
     #[cfg(not(target_arch = "wasm32"))]
     use_effect(move || {
         if !*initial_load_done.read() {
             return;
         }
-        let want = !config.read().yt_oauth_refresh_token.is_empty()
-            && config
-                .read()
-                .server
-                .as_ref()
-                .map(|s| s.service == config::MusicService::YtMusic)
-                .unwrap_or(false);
-        if !want || *yt_oauth_started.peek() {
+        let (want, owner) = {
+            let cfg = config.read();
+            (
+                config::services::YtServices::for_config(&cfg).oauth_refresh,
+                config::services::ServiceOwner::capture(&cfg),
+            )
+        };
+        if !want || yt_oauth_owner.peek().as_ref() == Some(&owner) {
             return;
         }
-        yt_oauth_started.set(true);
+        yt_oauth_owner.set(Some(owner.clone()));
         spawn(async move {
             run_oauth_refresh(config).await;
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(45 * 60)).await;
-                if config.peek().yt_oauth_refresh_token.is_empty() {
-                    yt_oauth_started.set(false);
+                if yt_oauth_owner.peek().as_ref() != Some(&owner) {
+                    return;
+                }
+                let keep_going = {
+                    let cfg = config.peek();
+                    config::services::YtServices::for_config(&cfg).oauth_refresh
+                        && owner.still_owns(&cfg)
+                };
+                if !keep_going {
+                    yt_oauth_owner.set(None);
                     return;
                 }
                 run_oauth_refresh(config).await;
@@ -2670,41 +2763,39 @@ fn App() -> Element {
     // Managed-browser "auto-login": refresh the session headlessly via CDP on
     // boot and every 10 min, so a browser-login YT server stays alive without
     // any visible window or re-pasting. Desktop only (needs a real browser).
+    // Per profile, like above.
     #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
-    let mut yt_browser_refresh_started = use_signal(|| false);
+    let mut yt_browser_refresh_owner = use_signal(|| None::<config::services::ServiceOwner>);
     #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
     use_effect(move || {
         if !*initial_load_done.read() {
             return;
         }
-        let want = config
-            .read()
-            .server
-            .as_ref()
-            .map(|s| {
-                s.service == config::MusicService::YtMusic && !s.yt_manual && s.yt_browser.is_some()
-            })
-            .unwrap_or(false);
-        if !want || *yt_browser_refresh_started.peek() {
+        let (want, owner) = {
+            let cfg = config.read();
+            (
+                config::services::YtServices::for_config(&cfg).browser_refresh,
+                config::services::ServiceOwner::capture(&cfg),
+            )
+        };
+        if !want || yt_browser_refresh_owner.peek().as_ref() == Some(&owner) {
             return;
         }
-        yt_browser_refresh_started.set(true);
+        yt_browser_refresh_owner.set(Some(owner.clone()));
         spawn(async move {
             run_browser_refresh(config).await;
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(10 * 60)).await;
-                let still = config
-                    .peek()
-                    .server
-                    .as_ref()
-                    .map(|s| {
-                        s.service == config::MusicService::YtMusic
-                            && !s.yt_manual
-                            && s.yt_browser.is_some()
-                    })
-                    .unwrap_or(false);
-                if !still {
-                    yt_browser_refresh_started.set(false);
+                if yt_browser_refresh_owner.peek().as_ref() != Some(&owner) {
+                    return;
+                }
+                let keep_going = {
+                    let cfg = config.peek();
+                    config::services::YtServices::for_config(&cfg).browser_refresh
+                        && owner.still_owns(&cfg)
+                };
+                if !keep_going {
+                    yt_browser_refresh_owner.set(None);
                     return;
                 }
                 run_browser_refresh(config).await;
@@ -2713,7 +2804,7 @@ fn App() -> Element {
     });
 
     #[cfg(not(target_arch = "wasm32"))]
-    let mut yt_keepalive_identity = use_signal(|| None::<String>);
+    let mut yt_keepalive_identity = use_signal(|| None::<(String, config::services::ServiceOwner)>);
     #[cfg(not(target_arch = "wasm32"))]
     use_effect(move || {
         if !*initial_load_done.read() {
@@ -2725,13 +2816,17 @@ fn App() -> Element {
                 .flatten()
                 .filter(|t| !t.is_empty())
         });
+        // The loop belongs to the account *and* the profile/server it was
+        // started under, so switching away and back (same account, new epoch)
+        // retires the old loop instead of leaving two running.
         let live_identity = yt_cookies
             .as_deref()
-            .and_then(server::ytmusic::derive_user_id);
+            .and_then(server::ytmusic::derive_user_id)
+            .map(|id| (id, config::services::ServiceOwner::capture(&config.read())));
         if live_identity == *yt_keepalive_identity.peek() {
             return;
         }
-        // Identity changed (fresh sign-in, account switch, or
+        // Identity changed (fresh sign-in, account or profile switch, or
         // sign-out): the previously-running loop (if any) will read
         // the new identity on its next tick and exit. Update the
         // tracked identity; spawn a fresh loop only if we still have
@@ -2749,7 +2844,7 @@ fn App() -> Element {
                 // before they go stale, which is the main lever on how long a
                 // pasted session survives.
                 tokio::time::sleep(std::time::Duration::from_secs(180)).await;
-                if yt_keepalive_identity.peek().as_deref() != Some(my_identity.as_str()) {
+                if yt_keepalive_identity.peek().as_ref() != Some(&my_identity) {
                     return;
                 }
                 run_rotation(config).await;
