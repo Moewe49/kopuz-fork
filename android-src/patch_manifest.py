@@ -46,6 +46,15 @@ INSIDE_APPLICATION = """\
             </intent-filter>
         </service>"""
 
+# Helper activity for RendererRecovery: lives in its own process so it can relaunch
+# the app after the main process is killed (see RestartActivity.kt).
+RESTART_ACTIVITY = """        <activity
+            android:name="com.temidaradev.kopuz.RestartActivity"
+            android:process=":restart"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />"""
+
 def patch_manifest(path):
     if not os.path.exists(path):
         print(f"  skip (not found): {path}")
@@ -94,6 +103,9 @@ def patch_manifest(path):
         changed = True
     if 'MusicService' not in content:
         content = content.replace('    </application>', INSIDE_APPLICATION + '\n    </application>', 1)
+        changed = True
+    if 'RestartActivity' not in content:
+        content = content.replace('    </application>', RESTART_ACTIVITY + '\n    </application>', 1)
         changed = True
     if changed:
         with open(path, 'w') as f:

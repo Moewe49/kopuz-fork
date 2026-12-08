@@ -1,14 +1,17 @@
 package com.temidaradev.kopuz
 
 import android.annotation.SuppressLint
+import android.annotation.TargetApi
 import android.app.Activity
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -96,6 +99,9 @@ object PotMinter {
                 override fun onPageFinished(view: WebView, url: String) {
                     Log.i(TAG, "page loaded: $url")
                 }
+                @TargetApi(Build.VERSION_CODES.O)
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean =
+                    onRendererGone(view, detail)
                 override fun onReceivedError(
                     view: WebView,
                     request: android.webkit.WebResourceRequest,
@@ -119,6 +125,9 @@ object PotMinter {
                 override fun onPageFinished(view: WebView, url: String) {
                     Log.i(TAG, "page loaded (fallback): $url")
                 }
+                @TargetApi(Build.VERSION_CODES.O)
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean =
+                    onRendererGone(view, detail)
             }
         }
 
@@ -134,6 +143,18 @@ object PotMinter {
         webView = web
         web.loadUrl("$ORIGIN/")
         Log.i(TAG, "minter webview created, loading $ORIGIN")
+    }
+
+    // The shared WebView renderer died (OOM kill / WebView update / crash). Returning
+    // true is what keeps the app process — and the playback service — alive; if any
+    // WebView client in the process doesn't, Chromium kills the whole app. Drop the
+    // dead view so the next init() builds a fresh one (an in-flight mint just times
+    // out on the Rust side and falls back).
+    private fun onRendererGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        Log.w(TAG, "renderer gone (crashed=${detail.didCrash()}) — dropping minter webview")
+        RendererRecovery.discardHelperWebView(view)
+        if (webView === view) webView = null
+        return true
     }
 
     @JvmStatic

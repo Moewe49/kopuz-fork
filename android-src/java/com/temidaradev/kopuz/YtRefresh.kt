@@ -1,12 +1,15 @@
 package com.temidaradev.kopuz
 
 import android.annotation.SuppressLint
+import android.annotation.TargetApi
 import android.app.Activity
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -80,6 +83,16 @@ object YtRefresh {
         cm.setAcceptThirdPartyCookies(web, true)
 
         web.webViewClient = object : WebViewClient() {
+            // Shared renderer died: returning true keeps the app (and playback) alive.
+            // Drop the dead view; the next start() re-creates it.
+            @TargetApi(Build.VERSION_CODES.O)
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                Log.w(TAG, "renderer gone (crashed=${detail.didCrash()}) — dropping keepalive webview")
+                RendererRecovery.discardHelperWebView(view)
+                if (webView === view) webView = null
+                return true
+            }
+
             override fun onPageFinished(view: WebView, url: String) {
                 cm.flush()
                 val jar = cm.getCookie("https://music.youtube.com") ?: ""
@@ -125,13 +138,17 @@ object YtRefresh {
         web.loadUrl(URL)
     }
 
+    // One named runnable so a re-created WebView (after a renderer death) re-arms
+    // the timer instead of stacking a second reload chain.
+    private val tick = object : Runnable {
+        override fun run() {
+            reloadNow()
+            scheduleNext()
+        }
+    }
+
     private fun scheduleNext() {
-        main.postDelayed(
-            {
-                reloadNow()
-                scheduleNext()
-            },
-            INTERVAL_MS,
-        )
+        main.removeCallbacks(tick)
+        main.postDelayed(tick, INTERVAL_MS)
     }
 }

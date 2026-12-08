@@ -102,7 +102,10 @@ class PlaybackService : MediaSessionService() {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 // Any pause (notification, lock screen, headset, focus loss, sleep
                 // timer) ends the intent to play → nothing to bridge any more.
-                if (!playWhenReady) releaseBridge()
+                if (!playWhenReady) {
+                    releaseBridge()
+                    RendererRecovery.onPlaybackMaybeIdle()
+                }
                 // The end-of-track sleep timer paused us at the end of an item:
                 // one-shot, so the next track plays normally once resumed.
                 if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
@@ -126,6 +129,9 @@ class PlaybackService : MediaSessionService() {
                     // seeds autoradio / recovers the window over the network.
                     holdBridge("ended")
                     safeNative { nativeOnEnded() }
+                }
+                if (state == Player.STATE_ENDED || state == Player.STATE_IDLE) {
+                    RendererRecovery.onPlaybackMaybeIdle()
                 }
                 refreshNotification()
             }
@@ -179,7 +185,10 @@ class PlaybackService : MediaSessionService() {
     // pause/stop, or after BRIDGE_TIMEOUT_MS at the latest.
     private var bridgeWake: PowerManager.WakeLock? = null
     private var bridgeWifi: WifiManager.WifiLock? = null
-    private val bridgeTimeout = Runnable { releaseBridge() }
+    private val bridgeTimeout = Runnable {
+        releaseBridge()
+        RendererRecovery.onPlaybackMaybeIdle()
+    }
 
     private fun holdBridge(reason: String) {
         try {
@@ -310,6 +319,7 @@ class PlaybackService : MediaSessionService() {
         }
         mediaSession = null
         if (INSTANCE === this) INSTANCE = null
+        RendererRecovery.onPlaybackMaybeIdle()
         super.onDestroy()
     }
 
@@ -432,6 +442,26 @@ class PlaybackService : MediaSessionService() {
             try {
                 context.stopService(Intent(context, PlaybackService::class.java))
             } catch (_: Exception) {}
+        }
+
+        /**
+         * True while the user's intent to play is being served: audio buffering/
+         * playing, or the short ended/error handover to Rust (bridge lock held).
+         * False when paused, stopped or the service is gone. Main thread only
+         * (the player lives there); from any other thread it errs on "active" so
+         * callers never kill a playing app. Used by [RendererRecovery] to decide
+         * whether restarting the app process would cut off music.
+         */
+        @JvmStatic
+        fun isActive(): Boolean {
+            val svc = INSTANCE ?: return false
+            val p = svc.mediaSession?.player ?: return false
+            if (Looper.myLooper() != Looper.getMainLooper()) return true
+            if (!p.playWhenReady) return false
+            val state = p.playbackState
+            return state == Player.STATE_READY ||
+                state == Player.STATE_BUFFERING ||
+                svc.bridgeWake?.isHeld == true
         }
 
         /** Current playback position in ms (or -1 if no player). Polled by Rust for the UI. */
