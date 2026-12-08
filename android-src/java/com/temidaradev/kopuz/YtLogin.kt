@@ -10,6 +10,7 @@ import android.util.Log
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 
@@ -36,19 +37,29 @@ object YtLogin {
 
     @Volatile private var finished = false
 
+    /** True while the sign-in dialog is open; it owns the global cookie jar then. */
+    @Volatile var active = false
+        private set
+
     private const val DESKTOP_UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
             "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
     private const val SIGNIN_URL =
         "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmusic.youtube.com%2F"
 
+    /**
+     * [fresh]: start from a signed-out Google WebView. The cookie jar is global
+     * and shared by all profiles, so it is emptied first (and put back if the user
+     * cancels) — otherwise Google would sign in as whichever profile logged in last.
+     */
     @JvmStatic
-    fun start(context: Context) {
-        Handler(Looper.getMainLooper()).post { showDialog(context) }
+    fun start(context: Context, fresh: Boolean) {
+        Handler(Looper.getMainLooper()).post { showDialog(context, fresh) }
     }
 
-    private fun showDialog(context: Context) {
+    private fun showDialog(context: Context, fresh: Boolean) {
         finished = false
+        active = true
 
         val web = WebView(context)
         web.settings.apply {
@@ -60,6 +71,8 @@ object YtLogin {
         val cookies = CookieManager.getInstance()
         cookies.setAcceptCookie(true)
         cookies.setAcceptThirdPartyCookies(web, true)
+        // What the jar held before a fresh sign-in wiped it, for a cancel.
+        val previousJar = if (fresh) (cookies.getCookie("https://music.youtube.com") ?: "") else ""
 
         val dialog = Dialog(context, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         dialog.setContentView(
@@ -71,12 +84,15 @@ object YtLogin {
         )
         dialog.setCancelable(true)
         dialog.setOnDismissListener {
+            active = false
             web.destroy()
             // If the user backed out before we captured a session, report a cancel
             // so the Rust side stops waiting.
             if (!finished) {
                 finished = true
                 nativeOnYtCookies("")
+                // Nothing captured: give the jar back to the profile that owned it.
+                if (fresh) YtSession.restoreAndRefresh(context, previousJar)
             }
         }
 
@@ -110,6 +126,13 @@ object YtLogin {
         }
 
         dialog.show()
-        web.loadUrl(SIGNIN_URL)
+        if (fresh) {
+            cookies.removeAllCookies { _ ->
+                WebStorage.getInstance().deleteAllData()
+                web.loadUrl(SIGNIN_URL)
+            }
+        } else {
+            web.loadUrl(SIGNIN_URL)
+        }
     }
 }

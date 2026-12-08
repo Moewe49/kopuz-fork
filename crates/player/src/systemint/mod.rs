@@ -92,7 +92,8 @@ pub fn start_yt_login_in(dir_name: Option<String>) {
 /// Like [`start_yt_login`], but the desktop WebView gets a brand-new, empty
 /// profile directory that is deleted again afterwards, so nobody who is already
 /// signed in on this machine is signed in silently (adding a second account).
-/// Android has no per-login jar yet (plan P9) and behaves like [`start_yt_login`].
+/// On Android every sign-in starts from a signed-out WebView (its cookie jar is
+/// process-wide), so this is the same there as [`start_yt_login`].
 pub fn start_yt_login_fresh() {
     start_yt_login_with(true, None);
 }
@@ -115,8 +116,10 @@ fn start_yt_login_with(fresh: bool, dir_name: Option<String>) {
     }
     #[cfg(target_os = "android")]
     {
+        // The WebView jar is global to the app, so every Android sign-in starts
+        // signed out (`dir_name` is a desktop-only per-profile directory).
         let _ = (fresh, dir_name);
-        android::launch_login();
+        android::launch_login(true);
     }
     #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
     {
@@ -182,6 +185,16 @@ static YT_REFRESHED_COOKIES: Mutex<Option<String>> = Mutex::new(None);
 pub fn start_yt_cookie_refresh() {
     #[cfg(target_os = "android")]
     android::launch_refresh();
+}
+
+/// Android: the process-wide WebView cookie jar holds another profile's login.
+/// Replace its content with `cookies` (the active profile's own cookie header;
+/// `""` = just empty it) and make the keepalive WebView re-pull. No-op elsewhere.
+pub fn restore_yt_jar(cookies: &str) {
+    #[cfg(target_os = "android")]
+    android::restore_jar(cookies);
+    #[cfg(not(target_os = "android"))]
+    let _ = cookies;
 }
 
 /// Deliver a freshly-rotated cookie jar (Android JNI → here).

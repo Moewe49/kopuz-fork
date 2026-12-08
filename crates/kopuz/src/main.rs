@@ -2679,6 +2679,7 @@ fn App() -> Element {
         // Stand up the offscreen keepalive WebView (already running: re-pull).
         player::systemint::start_yt_cookie_refresh();
         spawn(async move {
+            let mut jar_restored = false;
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(5)).await;
                 if yt_refresh_owner.peek().as_ref() != Some(&owner) {
@@ -2696,9 +2697,22 @@ fn App() -> Element {
                 let Some(fresh) = player::systemint::take_yt_refreshed_cookies() else {
                     continue;
                 };
-                // Android's cookie jar is process-wide: until each profile has
-                // its own (P9) it may still hold the previous profile's login.
+                // Android's cookie jar is process-wide, so it may still hold the
+                // previous profile's login. Such a jar is never adopted; once per
+                // loop the profile's own cookies are put back instead (the next
+                // re-pull then returns the right account).
                 if !may_adopt_jar(&config, &owner, &fresh, "yt-refresh") {
+                    if !jar_restored && owner.still_owns(&config.peek()) {
+                        jar_restored = true;
+                        let stored = config
+                            .peek()
+                            .server
+                            .as_ref()
+                            .and_then(|s| s.access_token.clone());
+                        player::systemint::restore_yt_jar(
+                            config::services::restorable_jar(stored.as_deref()).unwrap_or(""),
+                        );
+                    }
                     continue;
                 }
                 let uid = server::ytmusic::derive_user_id(&fresh);

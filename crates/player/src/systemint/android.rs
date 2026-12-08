@@ -670,7 +670,9 @@ pub fn move_task_to_back() {
 
 /// Open the in-app YouTube sign-in WebView (YtLogin.start marshals to the UI
 /// thread). The captured cookies come back via `nativeOnYtCookies` below.
-pub fn launch_login() {
+/// `fresh`: start signed out (the WebView cookie jar is process-wide, shared by
+/// all profiles, and is emptied first; restored if the sign-in is cancelled).
+pub fn launch_login(fresh: bool) {
     init();
     let vm = match JVM.get() {
         Some(v) => v,
@@ -687,8 +689,8 @@ pub fn launch_login() {
         env.call_static_method(
             &class,
             "start",
-            "(Landroid/content/Context;)V",
-            &[JValue::Object(&activity)],
+            "(Landroid/content/Context;Z)V",
+            &[JValue::Object(&activity), JValue::Bool(fresh.into())],
         )?
         .v()?;
         Ok(())
@@ -739,6 +741,35 @@ pub fn launch_refresh() {
     })();
     if let Err(e) = result {
         eprintln!("[android] YtRefresh.start failed: {}", e);
+        clear_jni_exception(&mut env);
+    }
+}
+
+/// The process-wide WebView cookie jar holds another profile's login: put the
+/// active profile's own cookie header back (`""` = just empty the jar) and let the
+/// keepalive WebView re-pull (`YtSession.restoreAndRefresh`).
+pub fn restore_jar(cookies: &str) {
+    init();
+    let Some(vm) = JVM.get() else { return };
+    let Ok(mut env) = vm.attach_current_thread() else {
+        return;
+    };
+    let ctx = ndk_context::android_context();
+    let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
+    let result: Result<(), jni::errors::Error> = (|| {
+        let jcookies = env.new_string(cookies)?;
+        let class = find_app_class(&mut env, "com/temidaradev/kopuz/YtSession")?;
+        env.call_static_method(
+            &class,
+            "restoreAndRefresh",
+            "(Landroid/content/Context;Ljava/lang/String;)V",
+            &[JValue::Object(&activity), JValue::Object(&jcookies)],
+        )?
+        .v()?;
+        Ok(())
+    })();
+    if let Err(e) = result {
+        eprintln!("[android] YtSession.restoreAndRefresh failed: {}", e);
         clear_jni_exception(&mut env);
     }
 }

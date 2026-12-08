@@ -94,6 +94,9 @@ object YtRefresh {
             }
 
             override fun onPageFinished(view: WebView, url: String) {
+                // A sign-in dialog owns the global jar while it is open; whatever
+                // it holds then is not a session to adopt.
+                if (YtLogin.active) return
                 cm.flush()
                 val jar = cm.getCookie("https://music.youtube.com") ?: ""
                 // Only report a genuinely signed-in jar. `__Secure-3PSID` is the
@@ -129,6 +132,7 @@ object YtRefresh {
 
     private fun reloadNow() {
         val web = webView ?: return
+        if (YtLogin.active) return
         try {
             web.onResume()
             web.resumeTimers()

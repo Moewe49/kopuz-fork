@@ -137,6 +137,20 @@ pub fn jar_matches_profile_account(
     }
 }
 
+/// What to put back into Android's process-wide WebView cookie jar when it was
+/// found to hold another profile's login: the profile's own stored cookie
+/// header, or `None` (= just empty the jar, the next sign-in starts clean) when
+/// the profile has none that could carry a session (empty, an `oauth:` token, or
+/// without the two auth cookies the refresh WebView looks for).
+pub fn restorable_jar(stored_token: Option<&str>) -> Option<&str> {
+    let token = stored_token?.trim();
+    let usable = !token.is_empty()
+        && !token.starts_with("oauth:")
+        && token.contains("__Secure-3PSID")
+        && token.contains("__Secure-3PAPISID");
+    usable.then_some(token)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -236,5 +250,19 @@ mod tests {
         assert!(jar_matches_profile_account(Some("me"), Some("yt-bbb")));
         assert!(jar_matches_profile_account(None, Some("yt-bbb")));
         assert!(jar_matches_profile_account(Some("yt-aaa"), None));
+    }
+
+    #[test]
+    fn restorable_jar_needs_a_cookie_session() {
+        let jar = " __Secure-3PSID=a; __Secure-3PAPISID=b ";
+        assert_eq!(
+            restorable_jar(Some(jar)),
+            Some("__Secure-3PSID=a; __Secure-3PAPISID=b")
+        );
+        assert_eq!(restorable_jar(None), None);
+        assert_eq!(restorable_jar(Some("  ")), None);
+        assert_eq!(restorable_jar(Some("oauth:abc")), None);
+        assert_eq!(restorable_jar(Some("SAPISID=x; SID=y")), None);
+        assert_eq!(restorable_jar(Some("__Secure-3PSID=a")), None);
     }
 }

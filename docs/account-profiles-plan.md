@@ -221,7 +221,7 @@ Parallel-Regel: Qwen-Pakete im selben Checkout nach Crate trennen; `cargo fmt`/`
 - **Ablauf:** Menue „Konto hinzufuegen“ -> `ProfileSwitchCtx.add_account_open` -> `AddAccountHost` (einmal in `App`, neben `ToastHost`) zeigt `components::settings_popups::AddAccountPopup` (Google-Button + Cookie-Paste-Fallback, nicht Android). Anmelden startet `player::systemint::start_yt_login_fresh()`; `yt_webview_login` nutzt dafuer ein **neues** Verzeichnis `<cache>/yt-login-fresh-<uuid>` (vorher `sweep_fresh_login_dirs`, nachher nach Schliessen des WebViews geloescht). Settings-Login (`start_yt_login()`) unveraendert (`cache/yt-login`).
 - Danach `ProfileSwitchCtx::begin_add_account(cookies)`: `sanitize_header` -> `validate_cookies` -> `derive_user_id` -> Duplikat-Check (`reader::profile_add::find_duplicate_account`, vergleicht gespeicherte Cookies/`user_id` aller Profile + Live-Cookies des aktiven) -> bei Treffer Toast `profile_already_added` + `switch_profile` -> sonst `ProfileStore::create("Default", yt_account_data)` (Cookies nur in den neuen Profildateien) -> `fetch_account` + `apply_account_info` (Name/Avatar) -> `switch_profile`. Abbruch/Fenster zu/Timeout -> Toast `profile_signin_cancelled`, nichts angelegt. Fehler -> `profile_add_failed`.
 - `cancel_yt_login()` schliesst ein noch offenes Anmeldefenster, wenn der Dialog verworfen wird (auch beim Schliessen nach Erfolg: dann No-op).
-- Android (P9): `start_yt_login_fresh` verhaelt sich dort wie `start_yt_login` (Cookie-Jar je Profil fehlt noch).
+- Android (P9): siehe „Stand P9“.
 - Neue i18n-Schluessel: `profile_add_hint`, `profile_add_signin`, `profile_add_waiting`, `profile_add_paste`, `profile_add_paste_button` (en + de).
 
 ## Stand P10 (YT-Hintergrunddienste je Profil)
@@ -232,6 +232,12 @@ Parallel-Regel: Qwen-Pakete im selben Checkout nach Crate trennen; `cargo fmt`/`
 - **`spawn_forever`-Schreiber mit Epochen-Pruefung:** `mix_pipeline::run` (Relay-Antwort, Build, Publish; `RUNNING` wird beim Wechsel freigegeben und nur von der eigenen Epoche zurueckgesetzt), Radio-Nachladen `blend_into_upcoming` in `discover.rs`, `search_results.rs`, `track_menu.rs`.
 - **Bewusst nicht angefasst:** Download-Worker/Playlist-Download (globale Queue, kein Profilzustand), Jam-Schleife (eigener Zustand), Audio-Analyse-Schleife (liest `config` je Durchlauf, schreibt in gemeinsamen Vektor-Store).
 - **Offen:** Android-Gesamtbau ungeprueft; Cookie-Jar je Profil auf Android (P9), solange gilt der Konto-Abgleich als Schutz (fremdes Jar wird ignoriert, Re-Login noetig).
+
+## Stand P9 (Android, Cookie-Jar je Profil)
+
+- **Anmeldung startet immer ausgeloggt:** `start_yt_login`/`_in`/`_fresh` rufen auf Android `YtLogin.start(context, fresh=true)`. Der prozessweite `CookieManager`-Jar wird per `removeAllCookies` (+ `WebStorage.deleteAllData`) geleert, bevor Google laedt; bricht der Nutzer ab, stellt `YtSession.restoreAndRefresh` den vorherigen Jar wieder her. Erfasste Cookies gehen wie bisher nur an den Aufrufer (neues Profil bzw. aktives Profil in den Einstellungen).
+- **Kein Durchsickern des Jars:** `YtLogin.active` sperrt `YtRefresh` (Reload + Report), solange der Dialog offen ist. Der `YtRefresh`-Loop in `main.rs` uebernimmt einen Jar eines anderen Kontos weiterhin nie (`may_adopt_jar`); stattdessen ruft er je Loop einmal `player::systemint::restore_yt_jar(config::services::restorable_jar(token))` -> `YtSession.restoreAndRefresh`: Jar leeren, die eigenen Cookies des Profils setzen (`.youtube.com`, Secure, Max-Age 400 d), `YtRefresh` neu laden. Ohne brauchbare Cookies (leer/`oauth:`/ohne 3PSID+3PAPISID) wird der Jar nur geleert. Ein zum Konto passender Jar bleibt unberuehrt (Einzelprofil-Nutzer merken nichts).
+- **Risiko / Geraetetest:** wiederhergestellt werden nur die `music.youtube.com`-Cookies (kein `.google.com`-Login); ob Google die Sitzung weiter rotiert, ist offen (Fallback: Re-Login ueber „Konto hinzufuegen“/Einstellungen). Cookie-Einfuegen bleibt auf Android aus.
 
 ---
 

@@ -185,7 +185,7 @@ Status (2026-12-08):
 | P5 | `crates/kopuz/src/profile_switch.rs`: `ProfileSwitchCtx`, `ProfileSwitcherHost`; `components::profile_options` | Sonnet | fertig (c9c88948), Plan "Stand P5" |
 | P7 | `ProfileSwitcherHost` in Titlebar (children-Slot), schwebend bei System-Titelbar, Android-Header | Qwen PC | fertig (c39820ac) |
 | P8 | Konto hinzufuegen Desktop: `AddAccountPopup`, `start_yt_login_fresh`, `reader::profile_add` | Sonnet | fertig (30ccb707), echter Google-Login ungetestet |
-| P9 | Android Add-Account + Cookie-Jar je Profil | Sonnet | offen; Rust-Android-Build lokal moeglich (siehe unten) |
+| P9 | Android Add-Account + Cookie-Jar je Profil | Sonnet | Code fertig (Branch feat/profiles-p9-android); Rust per dx-Build geprueft, Kotlin nur von CI kompiliert, Geraetetest offen |
 | P10 | YT-Hintergrunddienste je Profil (pot_minter restart, Cookie-Refresh, `yt_auto_refresh_started`) | Sonnet | fertig (acd45b32); pot_minter-Restart unnoetig (Minter anonym); Android-Rust-Pfad kompiliert (dx-Build 643/643), nicht ausgefuehrt |
 | P12 | Profil-Bereich in Einstellungen (umbenennen/loeschen) | Sonnet | fertig (544933a9), P12b (Settings-Login je Profil, yt_server_id-Sync) fertig |
 | P13 | Review + Handtest mit Test-Config | Sonnet (Review), Nutzer (Handtest) | Review fertig: 6 Funde; 1,2,3,6 behoben (115aaff4); 5 (unix 0600) behoben; 4 (Legacy-Kopien beim Loeschen von default mitloeschen, Nutzerentscheidung a) behoben; Handtest offen |
