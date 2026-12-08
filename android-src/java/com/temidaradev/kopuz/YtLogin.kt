@@ -25,9 +25,9 @@ import android.webkit.WebViewClient
  *
  * Gotcha handled here: Google refuses sign-in inside an *embedded* WebView
  * ("this browser or app may not be secure") when it detects the `; wv` WebView
- * UA marker. We override the User-Agent with a plain desktop-Chrome string so the
- * standard web sign-in proceeds — and that's also the WEB_REMIX context the app's
- * YT backend speaks, so the cookies we capture are exactly the ones it needs.
+ * UA marker or a UA that contradicts the WebView's Client Hints. We use the
+ * WebView's own UA without the WebView markers (see [signInUserAgent]); the
+ * cookies we capture are the same ones the app's YT backend needs.
  */
 object YtLogin {
     private const val TAG = "YtLogin"
@@ -52,6 +52,23 @@ object YtLogin {
      * and shared by all profiles, so it is emptied first (and put back if the user
      * cancels) — otherwise Google would sign in as whichever profile logged in last.
      */
+    /**
+     * The WebView's own UA minus the WebView markers (`; wv`, `Version/4.0`).
+     * A fixed desktop string contradicts the Client Hints the WebView sends
+     * (Android, mobile, its real Chromium version), and Google rejects that
+     * mismatch as "this browser or app may not be secure". Falls back to the
+     * fixed string if the default UA cannot be read.
+     */
+    private fun signInUserAgent(context: Context): String = try {
+        android.webkit.WebSettings.getDefaultUserAgent(context)
+            .replace("; wv", "")
+            .replace(" Version/4.0", "")
+            .takeIf { it.contains("Chrome/") } ?: DESKTOP_UA
+    } catch (e: Exception) {
+        Log.w(TAG, "default user agent unavailable: ${e.message}")
+        DESKTOP_UA
+    }
+
     @JvmStatic
     fun start(context: Context, fresh: Boolean) {
         Handler(Looper.getMainLooper()).post { showDialog(context, fresh) }
@@ -65,7 +82,7 @@ object YtLogin {
         web.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
-            userAgentString = DESKTOP_UA
+            userAgentString = signInUserAgent(context)
         }
 
         val cookies = CookieManager.getInstance()
