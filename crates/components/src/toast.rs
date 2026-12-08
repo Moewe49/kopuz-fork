@@ -8,10 +8,11 @@ use dioxus::prelude::*;
 #[derive(Clone, Copy)]
 pub struct ToastState(pub Signal<Option<String>>);
 
-/// Show `msg` for ~3 seconds. No-ops if the context isn't wired.
-pub fn show_toast(msg: impl Into<String>) {
-    if let Some(state) = try_consume_context::<ToastState>() {
-        let mut sig = state.0;
+impl ToastState {
+    /// Show `msg` for ~3 seconds. Usable from tasks that run outside the
+    /// component tree (the context lookup of [`show_toast`] fails there).
+    pub fn show(self, msg: impl Into<String>) {
+        let mut sig = self.0;
         let msg = msg.into();
         sig.set(Some(msg.clone()));
         // `spawn_forever`, not `spawn`: a plain `spawn` binds the future to the
@@ -28,6 +29,13 @@ pub fn show_toast(msg: impl Into<String>) {
                 sig.set(None);
             }
         });
+    }
+}
+
+/// Show `msg` for ~3 seconds. No-ops if the context isn't wired.
+pub fn show_toast(msg: impl Into<String>) {
+    if let Some(state) = try_consume_context::<ToastState>() {
+        state.show(msg);
     }
 }
 

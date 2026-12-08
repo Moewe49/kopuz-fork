@@ -27,6 +27,7 @@ pub mod playlist_detail;
 pub mod playlist_modal;
 pub mod playlist_popups;
 pub mod playlist_share;
+pub mod profile_options;
 pub mod profile_switcher;
 pub mod queue_drag;
 pub mod queue_list_view;
