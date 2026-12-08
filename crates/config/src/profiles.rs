@@ -697,7 +697,30 @@ impl ProfileStore {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(e.into()),
         }
+        if id == DEFAULT_PROFILE_ID {
+            // The migrated installation's pre-profiles copies hold its cookies
+            // and tokens; deleting the profile must not leave them behind.
+            self.remove_legacy_copies(&paths);
+        }
         Ok(removed)
+    }
+
+    /// Best effort: delete the migration backup and the root-level files the
+    /// `default` profile was migrated from.
+    fn remove_legacy_copies(&self, paths: &ProfilePaths) {
+        let backup = self.config_dir.join(LEGACY_CONFIG_BACKUP);
+        let copies = paths
+            .legacy_sidecars(&self.config_dir)
+            .into_iter()
+            .map(|(from, _)| from)
+            .chain(std::iter::once(backup));
+        for file in copies {
+            match fs::remove_file(&file) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => eprintln!("Could not remove {file:?}: {e}"),
+            }
+        }
     }
 
     // -- data ---------------------------------------------------------------
@@ -1219,6 +1242,39 @@ mod tests {
         assert_eq!(removed.id, p.id);
         assert!(!dir.exists());
         assert_eq!(store.list().len(), 1);
+    }
+
+    #[test]
+    fn removing_default_also_removes_the_migration_copies() {
+        let tmp = TempDir::new();
+        fs::write(tmp.0.join("config.json"), "{}").unwrap();
+        fs::write(tmp.0.join("favorites.json"), "{}").unwrap();
+        fs::write(tmp.0.join("mixes.json"), "{}").unwrap();
+        let mut store = ProfileStore::open(&tmp.0).unwrap();
+        store.migrate_legacy(&legacy_config(), 1).unwrap();
+        let backup = tmp.0.join(LEGACY_CONFIG_BACKUP);
+        assert!(backup.is_file());
+
+        let other = store.create("Sister", &ProfileData::default(), 2).unwrap();
+        store.switch_to(&legacy_config(), &other.id).unwrap();
+        store.remove(DEFAULT_PROFILE_ID).unwrap();
+
+        assert!(!backup.exists());
+        assert!(!tmp.0.join("favorites.json").exists());
+        assert!(!tmp.0.join("mixes.json").exists());
+        // The shared config.json is not profile data and stays.
+        assert!(tmp.0.join("config.json").is_file());
+    }
+
+    #[test]
+    fn removing_another_profile_keeps_the_migration_copies() {
+        let tmp = TempDir::new();
+        fs::write(tmp.0.join("config.json"), "{}").unwrap();
+        let mut store = ProfileStore::open(&tmp.0).unwrap();
+        store.migrate_legacy(&legacy_config(), 1).unwrap();
+        let other = store.create("Sister", &ProfileData::default(), 2).unwrap();
+        store.remove(&other.id).unwrap();
+        assert!(tmp.0.join(LEGACY_CONFIG_BACKUP).is_file());
     }
 
     #[test]
