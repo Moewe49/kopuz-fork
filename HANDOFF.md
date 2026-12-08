@@ -171,3 +171,13 @@ Sonnet-Kandidat (Design, nicht an Qwen): reader-Scan ist O(n^2) - `Library::add_
 `tracks.iter().position(path)` und metadata.rs Z.212/576 per `albums.iter().find(id)` pro gescanntem Track. Braucht Index in Library,
 der bei allen Mutationen konsistent bleibt (viele Stellen aendern lib.tracks direkt) -> erst Design, dann Pakete.
 Nicht machen (geprueft): radio/registry.rs tokio::fs (kein fs-Feature, WASM), reader/scanner.rs existing_paths (ist HashSet).
+
+## Account-Profile / Konto-Umschalter (Branch feat/account-switcher)
+
+Plan + Paketliste: `docs/account-profiles-plan.md`. Schnittstelle (committet): `crates/config/src/profiles.rs`
+(`ProfileStore`, `ProfileData`, `migrate_legacy`, `switch_to`, `save_active`). Abnahme: `cargo test -p config` (56 ok) +
+`cargo check -p kopuz`. Verhalten der App ist noch unveraendert (nichts ruft `profiles` auf).
+Status: P0 Schnittstellen fertig. Offen: P1 account_menu/Avatar (Sonnet), P2 i18n en+de (Qwen), P3 Boot/Persistenz (Sonnet),
+P4 Server-Bibliothek abspalten (Sonnet), P5 switch_profile (Sonnet), P6 Komponente (Sonnet), P7 Einbau an 3 Stellen (Qwen),
+P8 Add-Account Desktop, P9 Android + Cookie-Jar, P10 Hintergrunddienste, P11 Mixes-Pfad (Qwen), P12 Einstellungen, P13 Review.
+Naechste Schritte fuer Qwen (in Reihenfolge): P2 (Texte in Anhang B des Plans), dann P11, dann P7 (erst nach P6).
