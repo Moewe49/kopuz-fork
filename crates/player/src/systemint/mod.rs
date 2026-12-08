@@ -28,11 +28,18 @@ pub use android::{
     exo_replace_upcoming, exo_resume, exo_seek, exo_set_pause_at_end, exo_set_upcoming,
     exo_set_volume, exo_stop, exo_trim_upcoming_from, get_android_music_dir, get_files_dir, init,
     install_apk, move_task_to_back, peek_exo_ui, request_permissions, set_background_handler,
-    stop_session, take_back_pressed, take_exo_events, update_now_playing, wake_run_loop,
+    stop_session, take_back_pressed, take_exo_events, ui_visible, update_now_playing,
+    wake_run_loop,
 };
 
 #[cfg(not(target_os = "android"))]
 pub fn request_permissions() {}
+
+/// Desktop windows keep their WebView running when hidden.
+#[cfg(not(target_os = "android"))]
+pub fn ui_visible() -> bool {
+    true
+}
 
 #[cfg(not(target_os = "android"))]
 pub fn get_android_music_dir() -> Option<String> {

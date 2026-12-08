@@ -136,7 +136,13 @@ pub async fn resolve(video_id: &str, cookies: Option<&str>) -> Result<YtStreamIn
         //
         // So the only honest signal is whether a pot-free fallback — VISIONOS
         // or ANDROID_VR+pot — recently produced a playable stream.
-        let skip = uid.as_deref().is_some_and(known_non_premium) && pot_path_recently_worked();
+        //
+        // Also skip it while the solver cannot answer (Android app in the
+        // background): the attempt would cost a watch-page fetch plus a
+        // WEB_REMIX request only to fail — and before the solver knew about the
+        // background it stalled every resolve 5-25 s (car-drive log, 2026-12-08).
+        let skip = (uid.as_deref().is_some_and(known_non_premium) && pot_path_recently_worked())
+            || !decipher::solver_ready();
         if !skip {
             match try_native_decipher(video_id, cookies).await {
                 Ok(info) if is_premium_itag(info.itag) => {

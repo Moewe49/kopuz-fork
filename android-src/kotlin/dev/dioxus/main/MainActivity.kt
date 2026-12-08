@@ -63,6 +63,20 @@ class MainActivity : WryActivity() {
         MediaReceiver.nativeOnAction("back")
     }
 
+    // Tell Rust whether the UI is live. Android suspends the Dioxus executor
+    // (and the WebView decipher solver running on it) while the activity is
+    // stopped; knowing that, stream resolves skip the solver instead of
+    // waiting 5-25 s on it for every background track.
+    override fun onStart() {
+        super.onStart()
+        MediaReceiver.nativeOnAction("ui_visible")
+    }
+
+    override fun onStop() {
+        MediaReceiver.nativeOnAction("ui_hidden")
+        super.onStop()
+    }
+
     override fun onDestroy() {
         if (instance === this) instance = null
         super.onDestroy()

@@ -70,9 +70,36 @@ pub trait JsEngine: Send + Sync {
             parse_solver_output(&stdout)
         })
     }
+
+    /// Whether a solve can be answered right now. A subprocess engine always
+    /// can; the WebView engine cannot while the app is in the background.
+    fn ready(&self) -> bool {
+        true
+    }
 }
 
 static ENGINE: OnceLock<Box<dyn JsEngine>> = OnceLock::new();
+
+/// Reports whether the app UI (and with it the WebView solver loop) is awake.
+/// Installed by the platform layer; without one the UI counts as awake.
+static UI_AWAKE_PROBE: OnceLock<fn() -> bool> = OnceLock::new();
+
+/// Install the UI-awake probe (Android: activity started vs. stopped). Lets the
+/// WebView engine fail at once in the background instead of timing out.
+pub fn set_ui_awake_probe(probe: fn() -> bool) {
+    let _ = UI_AWAKE_PROBE.set(probe);
+}
+
+fn ui_awake() -> bool {
+    UI_AWAKE_PROBE.get().is_none_or(|probe| probe())
+}
+
+/// Whether the registered engine can decipher right now. Callers on a hot
+/// path (stream resolve) skip the whole decipher attempt — watch-page fetch,
+/// WEB_REMIX request, solve — when this is false.
+pub fn solver_ready() -> bool {
+    engine().ready()
+}
 
 /// Register the JS engine to use for deciphering. Intended for the UI layer
 /// to install a WebView-backed engine at startup. No-op (returns `Err`) if an
@@ -382,9 +409,7 @@ fn player_url_from_iframe_api(body: &str) -> Option<String> {
         && hash
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
-    ok.then(|| {
-        format!("https://www.youtube.com/s/player/{hash}/player_ias.vflset/en_US/base.js")
-    })
+    ok.then(|| format!("https://www.youtube.com/s/player/{hash}/player_ias.vflset/en_US/base.js"))
 }
 
 async fn fetch_player_js(video_id: &str) -> Result<(String, u64), String> {
@@ -430,10 +455,22 @@ fn detect_runtime() -> Option<Runtime> {
     static RT: OnceLock<Option<Runtime>> = OnceLock::new();
     *RT.get_or_init(|| {
         const CANDIDATES: &[Runtime] = &[
-            Runtime { bin: "deno", args: &["run", "--quiet", "--no-prompt"] },
-            Runtime { bin: "node", args: &[] },
-            Runtime { bin: "bun", args: &["run"] },
-            Runtime { bin: "qjs", args: &[] },
+            Runtime {
+                bin: "deno",
+                args: &["run", "--quiet", "--no-prompt"],
+            },
+            Runtime {
+                bin: "node",
+                args: &[],
+            },
+            Runtime {
+                bin: "bun",
+                args: &["run"],
+            },
+            Runtime {
+                bin: "qjs",
+                args: &[],
+            },
         ];
         CANDIDATES.iter().copied().find(|c| {
             std::process::Command::new(c.bin)
@@ -565,6 +602,18 @@ const ASLEEP_RETRY: Duration = Duration::from_secs(60);
 const ASLEEP_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl JsEngine for ChannelEngine {
+    /// Not ready while the UI sleeps, nor inside the back-off window after a
+    /// solve went unanswered (see [`ASLEEP_RETRY`]).
+    fn ready(&self) -> bool {
+        let backing_off = self
+            .asleep_since
+            .lock()
+            .ok()
+            .and_then(|g| *g)
+            .is_some_and(|at| at.elapsed() < ASLEEP_RETRY);
+        ui_awake() && !backing_off
+    }
+
     fn run<'a>(&'a self, program: String) -> BoxFuture<'a, Result<String, String>> {
         Box::pin(async move {
             // The solver loop is a task on the Dioxus executor, which Android
@@ -572,6 +621,9 @@ impl JsEngine for ChannelEngine {
             // then hung the caller — the single-threaded exo engine — until the
             // app came back: no refill, no event handling, so ExoPlayer played
             // out what it had and sat on its last item with no Next button.
+            if !ui_awake() {
+                return Err("webview solver asleep (app in background)".to_string());
+            }
             let timeout = match self.asleep_since.lock().ok().and_then(|g| *g) {
                 Some(at) if at.elapsed() < ASLEEP_RETRY => {
                     return Err("webview solver asleep (app in background)".to_string());
@@ -619,8 +671,7 @@ impl JsEngine for ChannelEngine {
                     .lock()
                     .map(|k| k.as_deref() != Some(key.as_str()))
                     .unwrap_or(true);
-                let script =
-                    resident_script(boot, &key, send_player.then_some(base_js), requests)?;
+                let script = resident_script(boot, &key, send_player.then_some(base_js), requests)?;
                 let out = self.run(script).await?;
                 let reply: Value = serde_json::from_str(out.trim()).map_err(|e| {
                     let head: String = out.chars().take(160).collect();
@@ -897,7 +948,10 @@ mod tests {
             { "type": "result", "data": { "SCRAMBLED": "UNSCRAMBLED" } }
         ]);
         assert_eq!(lookup(&responses, "OLD").as_deref(), Some("NEW"));
-        assert_eq!(lookup(&responses, "SCRAMBLED").as_deref(), Some("UNSCRAMBLED"));
+        assert_eq!(
+            lookup(&responses, "SCRAMBLED").as_deref(),
+            Some("UNSCRAMBLED")
+        );
         assert_eq!(lookup(&responses, "MISSING"), None);
     }
 
@@ -931,12 +985,7 @@ mod tests {
             .and_then(|v| v.as_array())
             .expect("formats")
             .iter()
-            .filter(|f| {
-                f["mimeType"]
-                    .as_str()
-                    .unwrap_or("")
-                    .starts_with("audio/")
-            })
+            .filter(|f| f["mimeType"].as_str().unwrap_or("").starts_with("audio/"))
             .max_by_key(|f| f["bitrate"].as_u64().unwrap_or(0))
             .expect("audio format");
         assert!(
