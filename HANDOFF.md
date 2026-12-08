@@ -176,8 +176,9 @@ Nicht machen (geprueft): radio/registry.rs tokio::fs (kein fs-Feature, WASM), re
 
 Plan + Paketliste: `docs/account-profiles-plan.md`. Schnittstelle (committet): `crates/config/src/profiles.rs`
 (`ProfileStore`, `ProfileData`, `migrate_legacy`, `switch_to`, `save_active`). Abnahme: `cargo test -p config` (56 ok) +
-`cargo check -p kopuz`. Verhalten der App ist noch unveraendert (nichts ruft `profiles` auf).
-Status: P0 Schnittstellen fertig. Offen: P1 account_menu/Avatar (Sonnet), P2 i18n en+de (Qwen), P3 Boot/Persistenz (Sonnet),
-P4 Server-Bibliothek abspalten (Sonnet), P5 switch_profile (Sonnet), P6 Komponente (Sonnet), P7 Einbau an 3 Stellen (Qwen),
+`cargo check -p kopuz`. Die App bootet jetzt ueber Profile (P3/P4): Alt-Installation -> `profiles/default/`, nichts geloescht.
+Status: P0, P2, P3, P4 fertig (Branch feat/profiles-p3p4-boot; Logik+Tests `crates/reader/src/profile_boot.rs`,
+`server_library.rs`; Hinweise fuer P5 im Plan, Abschnitt "Stand P3/P4"). Offen: P1 account_menu/Avatar (Sonnet),
+P5 switch_profile (Sonnet), P6 Komponente (Sonnet), P7 Einbau an 3 Stellen (Qwen),
 P8 Add-Account Desktop, P9 Android + Cookie-Jar, P10 Hintergrunddienste, P11 Mixes-Pfad (Qwen), P12 Einstellungen, P13 Review.
 Naechste Schritte fuer Qwen (in Reihenfolge): P2 (Texte in Anhang B des Plans), dann P11, dann P7 (erst nach P6).

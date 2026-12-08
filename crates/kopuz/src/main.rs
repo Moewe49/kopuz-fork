@@ -979,8 +979,15 @@ fn update_button(
     }
 }
 
+/// Writes the runtime config: shared settings to `path`, the active profile's
+/// account/listening data into its profile directory (everything into `path`
+/// while profiles are unavailable, see `reader::profile_boot`).
 #[cfg(not(target_arch = "wasm32"))]
-fn persist_config_snapshot(config_snapshot: config::AppConfig, path: std::path::PathBuf) {
+fn persist_config_snapshot(
+    config_snapshot: config::AppConfig,
+    path: std::path::PathBuf,
+    profiles: config::ProfileStore,
+) {
     #[cfg(not(target_os = "android"))]
     let config_snapshot = {
         let mut snapshot = config_snapshot;
@@ -988,7 +995,10 @@ fn persist_config_snapshot(config_snapshot: config::AppConfig, path: std::path::
         snapshot
     };
     spawn(async move {
-        let result = tokio::task::spawn_blocking(move || config_snapshot.save(&path)).await;
+        let result = tokio::task::spawn_blocking(move || {
+            reader::profile_boot::persist_config(&profiles, &config_snapshot, &path)
+        })
+        .await;
         match result {
             Ok(Ok(())) => {}
             Ok(Err(e)) => tracing::error!("Failed to save config: {}", e),
@@ -1985,7 +1995,27 @@ fn App() -> Element {
         #[cfg(target_arch = "wasm32")]
         std::path::PathBuf::from("./config")
     });
-    let lib_path = use_memo(move || config_dir().join("library.json"));
+    // Account profiles (desktop + Android; the web build keeps its single
+    // implicit profile). Opening migrates a pre-profiles installation into
+    // `profiles/default/` once and never deletes old files; if the profile
+    // store is unusable it stays uninitialised and every path below falls back
+    // to the legacy single-user files (see `reader::profile_boot`).
+    #[cfg(not(target_arch = "wasm32"))]
+    let profile_store = use_signal(|| reader::profile_boot::open_store(&config_dir.peek()));
+    // For the account switcher / profile settings (read and, via the switch
+    // flow, replaced there).
+    #[cfg(not(target_arch = "wasm32"))]
+    use_context_provider(move || profile_store);
+    // Files of the active profile (favourites, playlists, queue, play log,
+    // server library). Shared files (`config.json`, local `library.json`) do
+    // not move with the profile.
+    #[cfg(not(target_arch = "wasm32"))]
+    let data_paths = use_memo(move || {
+        reader::profile_boot::data_paths(&profile_store.read(), &config_dir.read())
+    });
+    #[cfg(not(target_arch = "wasm32"))]
+    config::plays::set_log_path(data_paths.read().plays_log.clone());
+    #[cfg(target_arch = "wasm32")]
     config::plays::set_log_path(config_dir().join("plays.jsonl"));
     utils::lyrics::manual::set_override_dir(config_dir().join("lyrics_overrides"));
     let config_path = use_memo(move || config_dir().join("config.json"));
@@ -2026,11 +2056,29 @@ fn App() -> Element {
         }
     });
     #[allow(unused_variables)]
-    let playlist_path = use_memo(move || config_dir().join("playlists.json"));
+    let playlist_path = use_memo(move || {
+        #[cfg(not(target_arch = "wasm32"))]
+        let path = data_paths.read().playlists.clone();
+        #[cfg(target_arch = "wasm32")]
+        let path = config_dir().join("playlists.json");
+        path
+    });
     let mut playlist_store = use_signal(reader::PlaylistStore::default);
     #[allow(unused_variables)]
-    let favorites_path = use_memo(move || config_dir().join("favorites.json"));
-    let queue_state_path = use_memo(move || config_dir().join("queue_state.json"));
+    let favorites_path = use_memo(move || {
+        #[cfg(not(target_arch = "wasm32"))]
+        let path = data_paths.read().favorites.clone();
+        #[cfg(target_arch = "wasm32")]
+        let path = config_dir().join("favorites.json");
+        path
+    });
+    let queue_state_path = use_memo(move || {
+        #[cfg(not(target_arch = "wasm32"))]
+        let path = data_paths.read().queue_state.clone();
+        #[cfg(target_arch = "wasm32")]
+        let path = config_dir().join("queue_state.json");
+        path
+    });
     let mut favorites_store = use_signal(FavoritesStore::default);
     let mut initial_load_done = use_signal(|| false);
     #[allow(unused_variables)]
@@ -2449,6 +2497,9 @@ fn App() -> Element {
             }
 
             if let Some(snapshot) = pending_config_snapshot.read().clone() {
+                #[cfg(not(target_arch = "wasm32"))]
+                persist_config_snapshot(snapshot, config_path(), profile_store.peek().clone());
+                #[cfg(target_arch = "wasm32")]
                 persist_config_snapshot(snapshot, config_path());
             }
             flushed_revision = latest_revision;
@@ -2736,9 +2787,14 @@ fn App() -> Element {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let lib_snapshot = library.read().clone();
-            let path = lib_path();
+            // Local part -> shared library.json, account part -> the active
+            // profile's server_library.json.
+            let paths = data_paths.peek().clone();
             spawn(async move {
-                let result = tokio::task::spawn_blocking(move || lib_snapshot.save(&path)).await;
+                let result = tokio::task::spawn_blocking(move || {
+                    reader::profile_boot::save_library(&lib_snapshot, &paths)
+                })
+                .await;
                 if let Ok(Err(e)) = result {
                     tracing::error!("Failed to save library: {}", e);
                 }
@@ -2948,7 +3004,8 @@ fn App() -> Element {
     use_hook(move || {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let lib_path = lib_path();
+            let paths = data_paths.peek().clone();
+            let profiles = profile_store.peek().clone();
             let config_path = config_path();
             let playlist_path = playlist_path();
             let favorites_path = favorites_path();
@@ -2956,15 +3013,17 @@ fn App() -> Element {
             let mut ctrl = ctrl;
 
             spawn(async move {
-                let lib_path_c = lib_path.clone();
                 let config_path_c = config_path.clone();
                 let playlist_path_c = playlist_path.clone();
                 let favorites_path_c = favorites_path.clone();
                 let queue_state_path_c = queue_state_path.clone();
 
                 let (lib_res, cfg_res, pl_res, fav_res, queue_res) = tokio::join!(
-                    tokio::task::spawn_blocking(move || reader::Library::load(&lib_path_c)),
-                    tokio::task::spawn_blocking(move || config::AppConfig::load(&config_path_c)),
+                    tokio::task::spawn_blocking(move || reader::profile_boot::load_library(&paths)),
+                    tokio::task::spawn_blocking(move || {
+                        // Shared config.json with the active profile's data overlaid.
+                        reader::profile_boot::load_config(&profiles, &config_path_c)
+                    }),
                     tokio::task::spawn_blocking(move || reader::PlaylistStore::load(
                         &playlist_path_c
                     )),
