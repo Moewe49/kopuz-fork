@@ -36,20 +36,25 @@ pub fn Sidebar(props: SidebarProps) -> Element {
     }
 }
 
-/// Inline style for the Android off-canvas drawer. A collapsed drawer used to
-/// be `width: 0` while still carrying `border-r`: borders are not part of the
-/// content width, so a 1px full-height line stayed painted on the left screen
-/// edge. `visibility: hidden` removes the whole box (border included) and, as
-/// it is discrete, flips only at the end of the width transition so the close
-/// animation still plays.
+/// Inline style for the Android off-canvas drawer.
+///
+/// The drawer slides with `transform`, at a fixed width. It used to animate
+/// `width` from 0 to 280px, which re-laid-out the drawer and everything in it
+/// on every frame of the 300ms transition; a transform runs on the compositor
+/// without layout or paint.
+///
+/// `visibility: hidden` removes the collapsed box entirely (no 1px border left
+/// on the screen edge, no hit-testing) and, being discrete, flips only at the
+/// end of the transition so the close animation still plays.
 pub fn android_drawer_style(collapsed: bool, extra: &str) -> String {
-    let (width, visibility) = if collapsed {
-        ("0px", "hidden")
+    let (transform, visibility) = if collapsed {
+        ("translateX(-100%)", "hidden")
     } else {
-        ("280px", "visible")
+        ("translateX(0)", "visible")
     };
     format!(
-        "position: fixed; left: 0; top: 0; z-index: 100; height: 100%; width: {width}; visibility: {visibility};{extra}"
+        "position: fixed; left: 0; top: 0; z-index: 100; height: 100%; width: 280px; \
+         transform: {transform}; visibility: {visibility}; will-change: transform;{extra}"
     )
 }
 
@@ -60,13 +65,14 @@ mod tests {
     #[test]
     fn collapsed_drawer_is_hidden_not_just_zero_width() {
         let s = android_drawer_style(true, "");
-        assert!(s.contains("width: 0px"));
+        assert!(s.contains("translateX(-100%)"));
         assert!(s.contains("visibility: hidden"));
     }
 
     #[test]
     fn open_drawer_is_visible() {
         let s = android_drawer_style(false, " background: red;");
+        assert!(s.contains("translateX(0)"));
         assert!(s.contains("width: 280px"));
         assert!(s.contains("visibility: visible"));
         assert!(s.ends_with("background: red;"));

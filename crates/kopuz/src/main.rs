@@ -792,6 +792,94 @@ fn sweep_update_leftovers() {
     }
 }
 
+/// Keeps input events that no Android handler needs away from Dioxus.
+///
+/// Dioxus delivers every DOM event of a type that has a listener anywhere in
+/// the tree as a *synchronous* XHR to Rust (wry's shouldInterceptRequest on
+/// Android): the WebView's UI thread blocks until the VirtualDom has handled
+/// it, ~8 ms per event on a Pixel. The app tree always carries desktop-only
+/// mouse listeners (sidebar resize grips, row mouse-drag), so every tap paid a
+/// blocking round-trip for its touch-synthesized `mousedown` and `mouseup`
+/// before the `click` even started, and every scroll over a track list paid one
+/// per `touchmove` frame.
+///
+/// - Touch-synthesized mouse events stop at the window (a real mouse still gets
+///   through). `click`, `contextmenu` and the touch events are untouched, as
+///   are default actions (focus, `:active`).
+/// - `touchmove`: every handler in the app only asks "has the finger moved past
+///   the 10 px slop?" (to cancel a long-press), so only the first move past it
+///   is forwarded per touch.
+/// - Touch events are delivered to Rust *asynchronously*. Their handlers only
+///   arm or cancel the long-press timer; none needs the browser to wait for a
+///   `preventDefault` (the click handlers already swallow the click after a
+///   long-press). That takes the blocking round-trip off `touchstart` and
+///   `touchend` of every tap. Clicks and everything else stay synchronous.
+///   If a future Dioxus no longer exposes `window.interpreter` the hook simply
+///   never fires and events go the normal way.
+///
+/// Runs from `<head>`, before the interpreter registers its listeners, and
+/// again on any WebView reload.
+#[cfg(target_os = "android")]
+const ANDROID_INPUT_FILTER: &str = r#"<script>
+(function () {
+  function synthetic(e) {
+    return e.sourceCapabilities ? e.sourceCapabilities.firesTouchEvents : true;
+  }
+  ["mousedown", "mouseup", "mousemove", "mouseover", "mouseout"].forEach(function (t) {
+    window.addEventListener(t, function (e) {
+      if (synthetic(e)) e.stopImmediatePropagation();
+    }, true);
+  });
+  var SLOP = 10, x0 = 0, y0 = 0, sent = false;
+  window.addEventListener("touchstart", function (e) {
+    var t = e.touches[0];
+    if (t) { x0 = t.clientX; y0 = t.clientY; }
+    sent = false;
+  }, true);
+  window.addEventListener("touchmove", function (e) {
+    var t = e.touches[0];
+    if (!sent && t && Math.hypot(t.clientX - x0, t.clientY - y0) > SLOP) {
+      sent = true;
+      return;
+    }
+    e.stopImmediatePropagation();
+  }, true);
+
+  var ASYNC = { touchstart: 1, touchend: 1, touchmove: 1, touchcancel: 1 };
+  function sendAsync(path, body) {
+    var bytes = new TextEncoder().encode(JSON.stringify(body));
+    var bin = "";
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    var xhr = new XMLHttpRequest();
+    xhr.open("POST", path, true);
+    xhr.setRequestHeader("Content-Type", "application/json");
+    xhr.setRequestHeader("dioxus-data", btoa(bin));
+    xhr.send();
+  }
+  function patch(ip) {
+    if (!ip || typeof ip.sendSerializedEvent !== "function" || ip.__kzAsyncTouch) return;
+    var orig = ip.sendSerializedEvent;
+    ip.sendSerializedEvent = function (body) {
+      if (body && ASYNC[body.name] && !this.liveview && this.eventsPath) {
+        sendAsync(this.eventsPath, body);
+        return undefined;
+      }
+      return orig.apply(this, arguments);
+    };
+    ip.__kzAsyncTouch = true;
+  }
+  var current;
+  try {
+    Object.defineProperty(window, "interpreter", {
+      configurable: true,
+      enumerable: true,
+      get: function () { return current; },
+      set: function (v) { current = v; patch(v); }
+    });
+  } catch (err) {}
+})();
+</script>"#;
+
 /// Passed by the updater to the new process it starts.
 #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
 const RELAUNCHED_ARG: &str = "--relaunched-after-update";
@@ -1698,6 +1786,7 @@ fn main() {
 
         let config = dioxus::mobile::Config::new()
             .with_background_color((0, 0, 0, 255))
+            .with_custom_head(ANDROID_INPUT_FILTER.to_string())
             // artwork://local?p=<percent-encoded-absolute-path> — the Android WebView mostly
             // receives base64 data URLs from utils, but keep a synchronous handler for any
             // code path that still emits artwork:// URLs.
