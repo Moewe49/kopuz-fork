@@ -707,8 +707,8 @@ impl ProfileStore {
     pub fn load_data(&self, id: &str) -> Result<ProfileData, ProfileError> {
         let paths = self.paths_checked(id)?;
         Ok(ProfileData {
-            accounts: read_json_or_default(&paths.account),
-            listening: read_json_or_default(&paths.listening),
+            accounts: read_json_or_default(&paths.account)?,
+            listening: read_json_or_default(&paths.listening)?,
         })
     }
 
@@ -821,16 +821,16 @@ fn write_json<T: Serialize>(path: &Path, value: &T, pretty: bool) -> Result<(), 
     Ok(())
 }
 
-fn read_json_or_default<T: DeserializeOwned + Default>(path: &Path) -> T {
+/// Missing file -> defaults; unparsable file -> `.bak` copy + defaults. Any
+/// other read error (file locked by antivirus/sync, permissions) is returned:
+/// defaulting there would let the next save overwrite the real data.
+fn read_json_or_default<T: DeserializeOwned + Default>(path: &Path) -> io::Result<T> {
     let text = match fs::read_to_string(path) {
         Ok(t) => t,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return T::default(),
-        Err(e) => {
-            eprintln!("Failed to read {path:?}: {e}");
-            return T::default();
-        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(T::default()),
+        Err(e) => return Err(e),
     };
-    match serde_json::from_str(&text) {
+    Ok(match serde_json::from_str(&text) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("Failed to parse {path:?}: {e}");
@@ -840,7 +840,7 @@ fn read_json_or_default<T: DeserializeOwned + Default>(path: &Path) -> T {
             }
             T::default()
         }
-    }
+    })
 }
 
 #[cfg(test)]
@@ -978,6 +978,34 @@ mod tests {
             .unwrap();
         assert_eq!(rebuilt.profile_data(), legacy.profile_data());
         assert_eq!(rebuilt.theme, "sunset");
+    }
+
+    #[test]
+    fn unreadable_account_file_is_an_error_not_a_logged_out_profile() {
+        let tmp = TempDir::new();
+        let mut store = ProfileStore::open(&tmp.0).unwrap();
+        store.migrate_legacy(&legacy_config(), 1).unwrap();
+        let account = store.paths(DEFAULT_PROFILE_ID).unwrap().account;
+        // A directory in its place: reading fails with something other than
+        // NotFound, like a file locked by antivirus or a sync client.
+        fs::remove_file(&account).unwrap();
+        fs::create_dir(&account).unwrap();
+
+        assert!(matches!(
+            store.load_data(DEFAULT_PROFILE_ID),
+            Err(ProfileError::Io(_))
+        ));
+    }
+
+    #[test]
+    fn missing_account_file_still_gives_defaults() {
+        let tmp = TempDir::new();
+        let mut store = ProfileStore::open(&tmp.0).unwrap();
+        store.migrate_legacy(&legacy_config(), 1).unwrap();
+        fs::remove_file(store.paths(DEFAULT_PROFILE_ID).unwrap().account).unwrap();
+
+        let data = store.load_data(DEFAULT_PROFILE_ID).unwrap();
+        assert_eq!(data.accounts, Default::default());
     }
 
     #[test]

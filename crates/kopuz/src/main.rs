@@ -1576,6 +1576,9 @@ fn main() {
     }
 
     #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+    std::thread::spawn(yt_webview_login::sweep_leftovers);
+
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     {
         let log_dir = directories::ProjectDirs::from("com", "temidaradev", "kopuz")
             .map(|dirs| dirs.cache_dir().join("logs"))

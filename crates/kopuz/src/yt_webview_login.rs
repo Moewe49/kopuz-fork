@@ -120,21 +120,28 @@ fn close_session() {
     let fresh_dir = session.as_ref().and_then(|sess| sess.fresh_dir.clone());
     drop(session);
     if let Some(dir) = fresh_dir {
-        remove_fresh_dir(&dir);
+        // Off the UI thread: WebView2 can hold the files for a few seconds.
+        std::thread::spawn(move || remove_fresh_dir(&dir));
     }
 }
 
+/// Sweep one-off sign-in profiles a previous run could not delete (they hold
+/// a signed-in Google session). Called once at startup.
+pub(crate) fn sweep_leftovers() {
+    reader::profile_add::sweep_fresh_login_dirs(&login_cache_base());
+}
+
 /// Best effort: on Windows the WebView2 browser process can outlive the window
-/// for a moment, and a leftover is swept at the next fresh sign-in anyway.
+/// for a while; a leftover is swept at the next start or fresh sign-in.
 fn remove_fresh_dir(dir: &Path) {
-    for _ in 0..5 {
+    for attempt in 0..20u64 {
         match std::fs::remove_dir_all(dir) {
             Ok(()) => return,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
-            Err(_) => std::thread::sleep(Duration::from_millis(100)),
+            Err(_) => std::thread::sleep(Duration::from_millis(250 + attempt * 50)),
         }
     }
-    tracing::debug!("[yt-login] one-off profile directory not removed yet");
+    tracing::warn!("[yt-login] one-off profile directory not removed; swept at next start");
 }
 
 /// Stand up the sign-in window + WebView once a login has been requested and none

@@ -183,6 +183,11 @@ impl ProfileSwitchCtx {
             // A second click while one switch runs: ignore.
             return Ok(());
         }
+        if !*self.initial_load_done.peek() {
+            // Boot still loading: the signals hold defaults, saving them would
+            // overwrite the active profile's files.
+            return Err(ProfileActionError::Busy);
+        }
         let (old_paths, target_paths) = {
             let store = self.profile_store.peek();
             if !store.is_initialised() {
@@ -463,7 +468,19 @@ impl ProfileSwitchCtx {
             }
         }
 
-        self.switch_profile(&profile.id).await?;
+        if let Err(e) = self.switch_profile(&profile.id).await {
+            // Plan: a failed add leaves nothing behind (the profile is not
+            // active, so removing it is allowed).
+            let removed = store.with_mut(|s| {
+                reader::profile_manage::remove_profile(s, &profile.id, |server_id| {
+                    let _ = ::server::ytmusic::isolated_profile::delete_profile(server_id);
+                })
+            });
+            if let Err(re) = removed {
+                tracing::warn!("could not roll back the new profile: {re}");
+            }
+            return Err(e);
+        }
         Ok(AddOutcome::Added(profile.id))
     }
 
@@ -482,7 +499,7 @@ impl ProfileSwitchCtx {
     }
 
     fn ensure_idle(self) -> Result<(), ProfileActionError> {
-        if *self.switching.peek() {
+        if *self.switching.peek() || !*self.initial_load_done.peek() {
             return Err(ProfileActionError::Busy);
         }
         if !self.profile_store.peek().is_initialised() {
@@ -621,7 +638,7 @@ pub fn ProfileSwitcherHost(#[props(default = false)] compact: bool) -> Element {
     };
     let active_id = current.active_id().to_string();
     drop(current);
-    let switching = *ctx.switching.read();
+    let switching = *ctx.switching.read() || !*ctx.initial_load_done.read();
 
     rsx! {
         ProfileSwitcher {
