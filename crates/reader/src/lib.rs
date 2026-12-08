@@ -12,6 +12,7 @@ pub mod song_radio;
 pub mod replaygain;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scanner;
+pub mod server_library;
 pub mod share;
 pub mod styles;
 pub mod taste;
@@ -24,5 +25,6 @@ pub use metadata::{read, read_cover, write_tags};
 pub use models::{
     Album, CoverChange, FavoritesStore, Library, PlaylistFolder, PlaylistStore, Track, TrackEdits,
 };
+pub use server_library::{ServerLibrary, Takeover, take_over_server_part};
 #[cfg(not(target_arch = "wasm32"))]
 pub use scanner::scan_directory;
