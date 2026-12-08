@@ -47,6 +47,25 @@ fn error_text(e: &ProfileError) -> String {
     }
 }
 
+/// Delete the persistent in-app sign-in WebView profile of a removed profile
+/// (it holds that profile's Google session). Best effort and off the UI thread:
+/// the delete retries for a few seconds while WebView2 lets go of its files.
+#[cfg(not(target_arch = "wasm32"))]
+fn remove_login_dir_in_background(profile_id: String) {
+    let Some(dirs) = directories::ProjectDirs::from("com", "temidaradev", "kopuz") else {
+        return;
+    };
+    let base = dirs.cache_dir().to_path_buf();
+    std::thread::spawn(move || {
+        if !reader::profile_add::remove_profile_login_dir(&base, &profile_id) {
+            tracing::warn!("sign-in data of a removed profile could not be deleted");
+        }
+    });
+}
+
+#[cfg(target_arch = "wasm32")]
+fn remove_login_dir_in_background(_profile_id: String) {}
+
 /// Stored name as shown (the migrated `Default` is localised).
 fn display_name(name: &str) -> String {
     if name == config::profiles::DEFAULT_PROFILE_NAME {
@@ -373,13 +392,16 @@ pub fn ProfileSettings() -> Element {
                     on_cancel: move |_| pending_delete.set(None),
                     on_confirm: move |_| {
                         pending_delete.set(None);
-                        mutate(&|s: &mut ProfileStore| {
+                        let removed = mutate(&|s: &mut ProfileStore| {
                             reader::profile_manage::remove_profile(s, &del_id, |server_id| {
                                 // The isolated browser profile of the YouTube server.
                                 let _ = ::server::ytmusic::isolated_profile::delete_profile(server_id);
                             })
                             .map(|_| ())
                         });
+                        if removed {
+                            remove_login_dir_in_background(del_id.clone());
+                        }
                     },
                 }
             }

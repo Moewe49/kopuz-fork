@@ -272,3 +272,10 @@ profile_settings_title = Profiles | Profile
 profile_signed_in_as = Signed in as { $name } | Angemeldet als { $name }
 ```
 (`profile_default_name` ist reine Anzeige: Die UI ersetzt den gespeicherten Namen `Default` durch die lokalisierte Variante.)
+
+## Stand P12b (YouTube-Konto in einem lokalen Profil verknuepfen)
+
+- **Login-Verzeichnis je Profil:** Der Settings-Login (Google-Button in `ServerServiceFields`) nutzt `reader::profile_add::persistent_login_dir_name(active_id)`: Profil `default` -> `yt-login` (Altbestand bleibt angemeldet), sonst `yt-login-p-<id>` (bewusst nicht `yt-login-<id>`, sonst koennte eine id `fresh-…` vom `yt-login-fresh-*`-Sweep geloescht werden). Weg: `player::systemint::start_yt_login_in(Some(name))` -> `take_yt_login_dir()` -> `yt_webview_login::open_if_wanted` (Name wird erneut mit `is_persistent_login_dir_name` geprueft, sonst `yt-login`).
+- **Profil loeschen:** `settings_profiles` ruft nach erfolgreichem `remove_profile` `reader::profile_add::remove_profile_login_dir` in einem Hintergrund-Thread (Retry, WebView2 haelt Dateien kurz).
+- **Verknuepfung:** `profile_boot::sync_yt_server_id` setzt/loescht `Profile.yt_server_id` passend zum YT-Server der Laufzeit-Config; `refresh_active_account` ruft es zuerst auf, `main.rs` loest es (und den Name/Avatar-Abruf) bei jeder Aenderung der YT-Anmeldung des aktiven Profils aus.
+- Kein eigener „YouTube-Konto verknuepfen“-Knopf: der bestehende „Server hinzufuegen -> YouTube Music“-Dialog der Einstellungen ist der Weg.

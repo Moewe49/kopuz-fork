@@ -3608,16 +3608,33 @@ fn App() -> Element {
     provide_context(switch_ctx);
     #[cfg(not(target_arch = "wasm32"))]
     profile_settings::provide_profile_management(switch_ctx);
-    // Once per launch: name + avatar of the active profile's YouTube account
-    // (only when missing or stale; see `account_refresh_due`).
+    // Name + avatar of the active profile's YouTube account (only when missing
+    // or stale; see `account_refresh_due`): once per launch, and again whenever
+    // the profile's YouTube sign-in changes, e.g. after signing in to YouTube in
+    // Settings on a local profile (which also links it as an account profile).
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let mut account_refreshed = use_signal(|| false);
+        let yt_signin_key = use_memo(move || {
+            let cfg = config.read();
+            cfg.server
+                .as_ref()
+                .filter(|s| s.service == config::MusicService::YtMusic)
+                .map(|s| {
+                    (
+                        s.id.clone(),
+                        s.user_id.clone(),
+                        s.access_token.as_ref().is_some_and(|t| !t.is_empty()),
+                    )
+                })
+        });
+        let mut last_refreshed_key =
+            use_signal(|| None::<Option<(Option<String>, Option<String>, bool)>>);
         use_effect(move || {
-            if !*initial_load_done.read() || *account_refreshed.peek() {
+            let key = yt_signin_key();
+            if !*initial_load_done.read() || *last_refreshed_key.peek() == Some(key.clone()) {
                 return;
             }
-            account_refreshed.set(true);
+            last_refreshed_key.set(Some(key));
             switch_ctx.refresh_active_account();
         });
     }

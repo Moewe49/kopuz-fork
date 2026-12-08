@@ -16,6 +16,18 @@ pub const YT_MUSIC_URL: &str = "https://music.youtube.com";
 /// Prefix of the one-off WebView directories used by the add-account sign-in.
 pub const FRESH_LOGIN_DIR_PREFIX: &str = "yt-login-fresh-";
 
+/// Persistent Settings sign-in WebView directory of the default (migrated)
+/// profile. Existing installs signed in here, so it keeps this name.
+pub const LEGACY_LOGIN_DIR: &str = "yt-login";
+
+/// Prefix of the persistent Settings sign-in WebView directory of every other
+/// profile. Deliberately not `yt-login-<id>`: a profile id such as `fresh-x`
+/// would then be swept as a one-off directory (see [`FRESH_LOGIN_DIR_PREFIX`]).
+pub const PROFILE_LOGIN_DIR_PREFIX: &str = "yt-login-p-";
+
+/// Longest profile id part kept in a login directory name (ids are <= 64).
+const MAX_LOGIN_ID_LEN: usize = 64;
+
 /// Name a profile gets before the account's real name is known.
 pub const PLACEHOLDER_NAME: &str = DEFAULT_PROFILE_NAME;
 
@@ -107,6 +119,58 @@ pub fn fresh_login_dir_name(nonce: &str) -> String {
         safe
     };
     format!("{FRESH_LOGIN_DIR_PREFIX}{safe}")
+}
+
+/// Directory name (a single path component under the login cache) of the
+/// persistent WebView profile the *Settings* YouTube sign-in uses for profile
+/// `profile_id`. Every profile gets its own, so a second profile is never
+/// signed in silently with the Google session of the first one. The default
+/// profile keeps the pre-profiles name [`LEGACY_LOGIN_DIR`].
+pub fn persistent_login_dir_name(profile_id: &str) -> String {
+    if profile_id == config::DEFAULT_PROFILE_ID {
+        return LEGACY_LOGIN_DIR.to_string();
+    }
+    let safe: String = profile_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        .take(MAX_LOGIN_ID_LEN)
+        .collect();
+    let safe = if safe.is_empty() {
+        "x".to_string()
+    } else {
+        safe
+    };
+    format!("{PROFILE_LOGIN_DIR_PREFIX}{safe}")
+}
+
+/// Whether `name` is a directory [`persistent_login_dir_name`] could have made.
+pub fn is_persistent_login_dir_name(name: &str) -> bool {
+    name == LEGACY_LOGIN_DIR
+        || name
+            .strip_prefix(PROFILE_LOGIN_DIR_PREFIX)
+            .is_some_and(|rest| {
+                !rest.is_empty()
+                    && rest.len() <= MAX_LOGIN_ID_LEN
+                    && rest
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+            })
+}
+
+/// Delete the persistent sign-in WebView directory of profile `profile_id`
+/// under `base` (best effort: retries a few times because WebView2 can hold
+/// its files briefly). Blocks for up to a few seconds: call off the UI thread.
+/// Returns whether the directory is gone.
+pub fn remove_profile_login_dir(base: &Path, profile_id: &str) -> bool {
+    let dir = base.join(persistent_login_dir_name(profile_id));
+    for attempt in 0..10u64 {
+        match std::fs::remove_dir_all(&dir) {
+            Ok(()) => return true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return true,
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(200 + attempt * 50)),
+        }
+    }
+    false
 }
 
 /// Whether `name` is a directory [`fresh_login_dir_name`] could have made.
@@ -250,5 +314,81 @@ mod tests {
         assert!(tmp.0.join("yt-login-fresh-file").is_file());
         assert!(!tmp.0.join("yt-login-fresh-1").exists());
         assert_eq!(sweep_fresh_login_dirs(&tmp.0.join("missing")), 0);
+    }
+
+    #[test]
+    fn default_profile_keeps_the_legacy_login_dir() {
+        assert_eq!(
+            persistent_login_dir_name(config::DEFAULT_PROFILE_ID),
+            "yt-login"
+        );
+    }
+
+    #[test]
+    fn other_profiles_get_their_own_login_dir() {
+        let a = persistent_login_dir_name("3f2a-uuid");
+        let b = persistent_login_dir_name("9c1d-uuid");
+        assert_eq!(a, "yt-login-p-3f2a-uuid");
+        assert_ne!(a, b);
+        assert_ne!(a, LEGACY_LOGIN_DIR);
+    }
+
+    #[test]
+    fn login_dir_name_is_a_single_plain_component() {
+        for id in ["../evil", r"a/b\c", "", "..", "ä ö", &"x".repeat(200)] {
+            let name = persistent_login_dir_name(id);
+            assert!(is_persistent_login_dir_name(&name), "{name}");
+            assert!(!name.contains(['/', '\\', '.', ' ']), "{name}");
+            assert!(name.len() <= PROFILE_LOGIN_DIR_PREFIX.len() + 64);
+        }
+    }
+
+    #[test]
+    fn persistent_login_dir_names_are_never_swept_as_fresh_ones() {
+        for id in ["fresh-abc", "fresh-", "default", "yt-login-fresh-x"] {
+            let name = persistent_login_dir_name(id);
+            assert!(!is_fresh_login_dir_name(&name), "{name}");
+        }
+        assert!(!is_persistent_login_dir_name(&fresh_login_dir_name("n")));
+        assert!(!is_persistent_login_dir_name("yt-login-"));
+        assert!(!is_persistent_login_dir_name("yt-login-p-"));
+        assert!(!is_persistent_login_dir_name("yt-login-p-a/b"));
+        assert!(!is_persistent_login_dir_name("other"));
+    }
+
+    #[test]
+    fn sweep_keeps_persistent_login_dirs_and_removes_fresh_ones() {
+        let tmp = TempDir::new();
+        let keep = [
+            persistent_login_dir_name("default"),
+            persistent_login_dir_name("fresh-abc"),
+            persistent_login_dir_name("p2"),
+        ];
+        for name in &keep {
+            fs::create_dir_all(tmp.0.join(name)).unwrap();
+        }
+        fs::create_dir_all(tmp.0.join(fresh_login_dir_name("n1"))).unwrap();
+
+        assert_eq!(sweep_fresh_login_dirs(&tmp.0), 1);
+        for name in &keep {
+            assert!(tmp.0.join(name).is_dir(), "{name} must survive the sweep");
+        }
+    }
+
+    #[test]
+    fn removing_a_profile_login_dir_touches_only_that_profile() {
+        let tmp = TempDir::new();
+        let (gone, kept, legacy) = (
+            tmp.0.join(persistent_login_dir_name("p1")),
+            tmp.0.join(persistent_login_dir_name("p2")),
+            tmp.0.join(LEGACY_LOGIN_DIR),
+        );
+        for dir in [&gone, &kept, &legacy] {
+            fs::create_dir_all(dir.join("Default")).unwrap();
+        }
+        assert!(remove_profile_login_dir(&tmp.0, "p1"));
+        assert!(!gone.exists() && kept.is_dir() && legacy.is_dir());
+        // Missing directory: still a success.
+        assert!(remove_profile_login_dir(&tmp.0, "p1"));
     }
 }

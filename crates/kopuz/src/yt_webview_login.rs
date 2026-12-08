@@ -151,6 +151,7 @@ fn open_if_wanted<T: 'static>(target: &EventLoopWindowTarget<T>) {
     let Some(fresh) = player::systemint::take_yt_login_want() else {
         return;
     };
+    let requested_dir = player::systemint::take_yt_login_dir();
     if STATE.with(|s| s.borrow().is_some()) {
         // A window is already open — treat the extra request as a no-op rather
         // than stacking a second window.
@@ -172,9 +173,10 @@ fn open_if_wanted<T: 'static>(target: &EventLoopWindowTarget<T>) {
     };
     let window_id = window.id();
 
-    // Settings sign-in: a dedicated, persistent profile so a returning user may
-    // land already signed in, and so a future silent refresh could reuse it.
-    // Kept separate from the app's own WebView data dir (two WebView2
+    // Settings sign-in: a dedicated, persistent profile *per account profile*
+    // (`yt-login` for the default one, `yt-login-p-<id>` otherwise) so a returning
+    // user may land already signed in, but a second profile never inherits the
+    // Google session of another. Kept separate from the app's own WebView data dir (two WebView2
     // environments must not share one user-data folder).
     //
     // Add-account sign-in (`fresh`): a brand-new empty directory per attempt, so
@@ -187,7 +189,12 @@ fn open_if_wanted<T: 'static>(target: &EventLoopWindowTarget<T>) {
         let dir = base.join(reader::profile_add::fresh_login_dir_name(&nonce));
         (dir.clone(), Some(dir))
     } else {
-        (base.join("yt-login"), None)
+        // Only names `persistent_login_dir_name` can produce are used; anything
+        // else (never expected) falls back to the legacy shared directory.
+        let name = requested_dir
+            .filter(|n| reader::profile_add::is_persistent_login_dir_name(n))
+            .unwrap_or_else(|| reader::profile_add::LEGACY_LOGIN_DIR.to_string());
+        (base.join(name), None)
     };
     let _ = std::fs::create_dir_all(&profile);
     let mut web_context = WebContext::new(Some(profile));
