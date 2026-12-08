@@ -3469,6 +3469,8 @@ fn App() -> Element {
     let profile_switching = use_signal(|| false);
     let profile_epoch = use_signal(|| 0u64);
     #[cfg(not(target_arch = "wasm32"))]
+    let add_account_open = use_signal(|| false);
+    #[cfg(not(target_arch = "wasm32"))]
     let switch_ctx = profile_switch::ProfileSwitchCtx {
         profile_store,
         config,
@@ -3500,6 +3502,7 @@ fn App() -> Element {
             discover_prefetch_cache,
             generated_mixes,
         },
+        add_account_open,
     };
     #[cfg(not(target_arch = "wasm32"))]
     provide_context(switch_ctx);
@@ -3853,6 +3856,16 @@ fn App() -> Element {
                 playlist_store: playlist_store,
             }
             components::toast::ToastHost {}
+            {
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    rsx! { profile_switch::AddAccountHost {} }
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    rsx! {}
+                }
+            }
             div {
                 key: "{profile_epoch}",
                 class: "{content_row_class}",

@@ -208,6 +208,114 @@ pub fn LoginPopup(
     }
 }
 
+/// "Add account" sign-in of the account switcher (plan P8): the YouTube
+/// sign-in of the server dialog in profile mode. It only collects a session;
+/// what becomes of it (profile, duplicate check, switch) is the caller's job.
+///
+/// `on_result` gets `Some(cookie header)` once a session was captured (or
+/// pasted) and `None` when the user cancelled, closed the sign-in window or it
+/// timed out. The in-app window starts from an empty profile (`fresh`), so an
+/// account that is already signed in on this machine is not signed in again.
+#[component]
+pub fn AddAccountPopup(on_result: EventHandler<Option<String>>) -> Element {
+    let mut busy = use_signal(|| false);
+    let mut pasted = use_signal(String::new);
+    // Android signs in through its own dialog and has no cookie header to paste.
+    let can_paste = cfg!(not(target_os = "android"));
+
+    // Dismissing the dialog also closes a sign-in window that is still open.
+    #[cfg(not(target_arch = "wasm32"))]
+    use_drop(player::systemint::cancel_yt_login);
+
+    let start = move |_| {
+        if *busy.peek() {
+            return;
+        }
+        busy.set(true);
+        #[cfg(not(target_arch = "wasm32"))]
+        spawn(async move {
+            player::systemint::start_yt_login_fresh();
+            // ~6 min, like the sign-in window's own timeout.
+            for _ in 0..1200u32 {
+                utils::sleep(std::time::Duration::from_millis(300)).await;
+                if let Some(result) = player::systemint::take_yt_login_result() {
+                    busy.set(false);
+                    let cookies = result.trim().to_string();
+                    on_result.call((!cookies.is_empty()).then_some(cookies));
+                    return;
+                }
+            }
+            busy.set(false);
+            on_result.call(None);
+        });
+        #[cfg(target_arch = "wasm32")]
+        {
+            busy.set(false);
+            on_result.call(None);
+        }
+    };
+
+    rsx! {
+        div {
+            class: "overlay",
+            onclick: move |_| on_result.call(None),
+            div {
+                class: "popup",
+                onclick: |e| e.stop_propagation(),
+
+                h2 { "{i18n::t(\"profile_add_account\")}" }
+                p { class: "text-xs text-white/60 mb-3", "{i18n::t(\"profile_add_hint\")}" }
+
+                button {
+                    class: "w-full px-3 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 mb-2",
+                    disabled: *busy.read(),
+                    onclick: start,
+                    if *busy.read() {
+                        i { class: "fa-solid fa-arrows-rotate fa-spin" }
+                        "{i18n::t(\"profile_add_waiting\")}"
+                    } else {
+                        i { class: "fa-brands fa-google" }
+                        "{i18n::t(\"profile_add_signin\")}"
+                    }
+                }
+
+                if can_paste {
+                    div { class: "text-[10px] text-white/30 uppercase tracking-wider mb-2",
+                        "{i18n::t(\"profile_add_paste\")}"
+                    }
+                    textarea {
+                        class: "w-full h-20 bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-white text-xs font-mono placeholder:text-white/30 focus:outline-none focus:border-indigo-400 resize-y",
+                        placeholder: "VISITOR_INFO1_LIVE=…; SID=…; SAPISID=…; …",
+                        value: "{pasted()}",
+                        disabled: *busy.read(),
+                        oninput: move |e| pasted.set(e.value()),
+                        onkeydown: move |e| e.stop_propagation(),
+                    }
+                }
+
+                div { class: "actions",
+                    button {
+                        onclick: move |_| on_result.call(None),
+                        "{i18n::t(\"cancel\")}"
+                    }
+                    if can_paste {
+                        button {
+                            disabled: *busy.read() || pasted.read().trim().is_empty(),
+                            onclick: move |_| {
+                                let cookies = pasted.peek().trim().to_string();
+                                if !cookies.is_empty() {
+                                    on_result.call(Some(cookies));
+                                }
+                            },
+                            "{i18n::t(\"profile_add_paste_button\")}"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[component]
 pub fn AddRegistryPopup(
     registry_url: Signal<String>,

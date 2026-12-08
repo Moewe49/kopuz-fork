@@ -7,6 +7,8 @@ pub mod jamlive;
 pub mod metadata;
 pub mod models;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod profile_add;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod profile_boot;
 pub mod rediscover;
 pub mod song_radio;

@@ -55,12 +55,21 @@ use std::sync::Mutex;
 
 static YT_LOGIN_RESULT: Mutex<Option<String>> = Mutex::new(None);
 
-/// Desktop: set by [`start_yt_login`] so the app's event-loop pump knows to open
-/// the in-app sign-in WebView on its next tick (the WebView must be created on
-/// the main/event-loop thread, which this crate can't reach directly). Android
-/// launches its dialog inline instead, so it doesn't use this flag.
+/// Desktop: what [`start_yt_login`] / [`start_yt_login_fresh`] asked the app's
+/// event-loop pump to do on its next tick (the WebView must be created on the
+/// main/event-loop thread, which this crate can't reach directly). Android
+/// launches its dialog inline instead, so it doesn't use this.
 #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
-static YT_LOGIN_WANT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static YT_LOGIN_REQUEST: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+#[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
+const LOGIN_REQ_NONE: u8 = 0;
+#[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
+const LOGIN_REQ_PERSISTENT: u8 = 1;
+#[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
+const LOGIN_REQ_FRESH: u8 = 2;
+/// Desktop: the sign-in window should be closed without a result.
+#[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
+static YT_LOGIN_CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Begin the in-app YouTube sign-in. This opens a real Google/YT sign-in in an
 /// in-app WebView — no external browser to install, no F12/cookie-paste — and
@@ -69,20 +78,65 @@ static YT_LOGIN_WANT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 /// flag the app's event-loop pump acts on (see `kopuz::yt_webview_login`). Poll
 /// [`take_yt_login_result`] for the captured cookies either way.
 pub fn start_yt_login() {
+    start_yt_login_with(false);
+}
+
+/// Like [`start_yt_login`], but the desktop WebView gets a brand-new, empty
+/// profile directory that is deleted again afterwards, so nobody who is already
+/// signed in on this machine is signed in silently (adding a second account).
+/// Android has no per-login jar yet (plan P9) and behaves like [`start_yt_login`].
+pub fn start_yt_login_fresh() {
+    start_yt_login_with(true);
+}
+
+fn start_yt_login_with(fresh: bool) {
     if let Ok(mut slot) = YT_LOGIN_RESULT.lock() {
         *slot = None;
     }
     #[cfg(target_os = "android")]
-    android::launch_login();
+    {
+        let _ = fresh;
+        android::launch_login();
+    }
     #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
-    YT_LOGIN_WANT.store(true, std::sync::atomic::Ordering::Relaxed);
+    {
+        YT_LOGIN_CANCEL.store(false, std::sync::atomic::Ordering::Relaxed);
+        let request = if fresh {
+            LOGIN_REQ_FRESH
+        } else {
+            LOGIN_REQ_PERSISTENT
+        };
+        YT_LOGIN_REQUEST.store(request, std::sync::atomic::Ordering::Relaxed);
+    }
+    #[cfg(any(target_os = "ios", target_arch = "wasm32"))]
+    let _ = fresh;
 }
 
-/// Desktop event-loop pump: returns `true` once per [`start_yt_login`], the
-/// signal to stand up the in-app sign-in WebView.
+/// Close an open sign-in window (or drop a request not yet acted on) without
+/// producing a result. No-op off desktop.
+pub fn cancel_yt_login() {
+    #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
+    {
+        YT_LOGIN_REQUEST.store(LOGIN_REQ_NONE, std::sync::atomic::Ordering::Relaxed);
+        YT_LOGIN_CANCEL.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Desktop event-loop pump: `Some(fresh)` once per [`start_yt_login`] /
+/// [`start_yt_login_fresh`], the signal to stand up the in-app sign-in WebView.
 #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
-pub fn take_yt_login_want() -> bool {
-    YT_LOGIN_WANT.swap(false, std::sync::atomic::Ordering::Relaxed)
+pub fn take_yt_login_want() -> Option<bool> {
+    match YT_LOGIN_REQUEST.swap(LOGIN_REQ_NONE, std::sync::atomic::Ordering::Relaxed) {
+        LOGIN_REQ_PERSISTENT => Some(false),
+        LOGIN_REQ_FRESH => Some(true),
+        _ => None,
+    }
+}
+
+/// Desktop event-loop pump: `true` once per [`cancel_yt_login`].
+#[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
+pub fn take_yt_login_cancel() -> bool {
+    YT_LOGIN_CANCEL.swap(false, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Poll the in-app sign-in result: `None` while the user is still signing in,
