@@ -60,8 +60,29 @@ pub fn mixes_dir() -> std::path::PathBuf {
         .unwrap_or_else(|| std::path::PathBuf::from("./config"))
 }
 
+/// Per-profile override of [`mixes_path`], set by the account switcher
+/// (`config::plays::set_log_path` follows the same pattern).
+static MIXES_PATH: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+
+/// Point the mix set at the active profile's `mixes.json`.
+pub fn set_mixes_path(path: std::path::PathBuf) {
+    *MIXES_PATH.lock().unwrap_or_else(|e| e.into_inner()) = Some(path);
+}
+
 pub fn mixes_path() -> std::path::PathBuf {
+    if let Some(path) = MIXES_PATH
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+    {
+        return path;
+    }
     mixes_dir().join("mixes.json")
+}
+
+/// Forget what the previous profile's pipeline reported (profile switch).
+pub fn reset_mix_state() {
+    *MIX_STATE.write() = MixState::Idle;
 }
 
 /// Record a mix set on disk, whoever built it.
