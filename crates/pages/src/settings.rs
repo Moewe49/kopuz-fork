@@ -623,6 +623,8 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
             }
 
             div { class: "space-y-8",
+                crate::settings_profiles::ProfileSettings {}
+
                 section {
                     h2 {
                         class: "text-lg font-semibold text-white/80 mb-4 border-b border-white/5 pb-2",

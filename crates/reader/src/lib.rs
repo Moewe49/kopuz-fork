@@ -10,6 +10,7 @@ pub mod models;
 pub mod profile_add;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod profile_boot;
+pub mod profile_manage;
 pub mod rediscover;
 pub mod song_radio;
 #[cfg(not(target_arch = "wasm32"))]

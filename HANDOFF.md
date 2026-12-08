@@ -193,3 +193,9 @@ Abnahme gesamt: `cargo test -p reader -p config -p components -p kopuz` (zuletzt
 Nie gegen die echte Config starten (migriert echte Daten); Windows hat keinen Config-Dir-Override -> zweiter Windows-Benutzer
 oder WSL mit XDG_CONFIG_HOME/XDG_CACHE_HOME auf Kopie.
 Naechste Schritte fuer Qwen: keine eigenstaendigen; P12-Einbau erst nach Sonnet-Design.
+
+## P12 – Einstellungen „Profile“ (fertig)
+- `pages::settings_profiles::ProfileSettings` (Abschnitt oben in Settings, Anker `settings-profiles`); Kontext `ProfileManagement` wird von `kopuz::profile_settings::provide_profile_management` aus `ProfileSwitchCtx` bereitgestellt (ohne Kontext = Web-Build: kein Abschnitt; Legacy-Modus: Hinweistext).
+- Logik + Tests: `reader::profile_manage::{rename_profile, remove_profile}` (Loeschen entfernt Profilverzeichnis, danach `isolated_profile::delete_profile` je YT-Server; aktives/letztes Profil verweigert).
+- „Manage profiles“ im Switcher setzt `request_scroll_to_profiles()`.
+- Nicht umgesetzt: „YouTube-Konto verknuepfen“ fuer lokale Profile (Plan Abschnitt 5) – kein Paket-Auftrag in P12.
