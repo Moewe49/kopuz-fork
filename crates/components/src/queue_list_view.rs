@@ -696,7 +696,7 @@ pub fn QueueListView(
                 queue_count,
                 queue_duration,
                 current_queue_index,
-                layout: layout.clone(),
+                layout,
             }
 
             VirtualScrollView {

@@ -111,7 +111,7 @@ pub fn Rightbar(
 
                 while let Ok(val) = eval.recv::<Value>().await {
                     if let Some(w) = val.as_f64() {
-                        let new_width = w.max(280.0).min(600.0);
+                        let new_width = w.clamp(280.0, 600.0);
                         width.set(new_width as usize);
                     } else if val.as_str() == Some("stop") {
                         is_resizing.set(false);
