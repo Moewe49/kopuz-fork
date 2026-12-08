@@ -24,6 +24,7 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
+use crate::exo_radio::{self, QueueUpdate};
 use crate::sleep_timer::{ListenTracker, transition_is_natural};
 
 /// ExoPlayer's MEDIA_ITEM_TRANSITION_REASON_SEEK (seekToNext/Previous, seekTo(item)).
@@ -53,13 +54,23 @@ const FLUSH_EVERY: usize = 3;
 /// unplayable (region-locked / removed) and skipped for good.
 const MAX_RESOLVE_ATTEMPTS: u32 = 3;
 
-/// How many slots a refill may resolve back-to-back before it starts pacing.
+/// How many slots a refill resolves at once (one "wave"). The resolves of a wave
+/// overlap on the network; the waves themselves still run one after another and
+/// in queue order, so everything that depended on the old strictly-sequential
+/// pass (stop at the first failure, per-slot attempts, the generation checks)
+/// is evaluated per wave, in slot order.
+///
+/// A deep fill used to resolve its 20 slots one at a time — ~0.6s each, 11s in
+/// which the engine loop could not even look at a car's Next key.
+const RESOLVE_CONCURRENCY: usize = 4;
+
+/// How many slots a refill may resolve before it starts pacing: the first wave.
 ///
 /// Enough to get audio out and a couple of tracks queued behind it; everything
 /// past that can afford to wait. See [`RESOLVE_SPACING`].
-const BURST_FREE: usize = 3;
+const BURST_FREE: usize = RESOLVE_CONCURRENCY;
 
-/// Gap between resolves once a refill is past [`BURST_FREE`].
+/// Gap between waves once a refill is past [`BURST_FREE`].
 ///
 /// A cold start filled the whole look-ahead window as fast as it could — 20
 /// tracks, each trying a PO-token mint, ANDROID_VR, TVHTML5 and the bare
@@ -165,12 +176,35 @@ fn err_tracker() -> &'static Mutex<(String, u32)> {
     T.get_or_init(|| Mutex::new((String::new(), 0)))
 }
 
-/// A queue the engine seeded itself (end-of-queue autoradio) — handed to the
-/// Dioxus driver so it replaces the UI queue. Behind a lock because it carries
-/// owned `Track`s, not a scalar.
-fn new_queue_slot() -> &'static Mutex<Option<Vec<Track>>> {
-    static Q: OnceLock<Mutex<Option<Vec<Track>>>> = OnceLock::new();
+/// A queue change the engine made itself — either the end-of-queue autoradio
+/// restart (replace) or the ahead-of-time continuation (append) — handed to the
+/// Dioxus driver so the UI follows. Behind a lock because it carries owned
+/// `Track`s, not a scalar.
+fn new_queue_slot() -> &'static Mutex<Option<QueueUpdate<Track>>> {
+    static Q: OnceLock<Mutex<Option<QueueUpdate<Track>>>> = OnceLock::new();
     Q.get_or_init(|| Mutex::new(None))
+}
+
+/// Queue `update` for the driver, folding it into one it has not read yet.
+fn push_ui_queue_update(update: QueueUpdate<Track>) {
+    let mut slot = new_queue_slot().lock().unwrap_or_else(|e| e.into_inner());
+    let merged = exo_radio::merge_ui_update(slot.take(), update);
+    *slot = Some(merged);
+}
+
+/// A UI queue edit is being applied to the mirror. An appended continuation the
+/// driver has not adopted yet is based on the queue from BEFORE that edit, so
+/// the edit wins: the continuation is dropped from the mirror with the rest of
+/// the old tail and must not reach the UI either (it would then show songs the
+/// engine no longer has). Re-arms the ahead fetch for the edited queue.
+fn discard_pending_ui_append() {
+    let mut slot = new_queue_slot().lock().unwrap_or_else(|e| e.into_inner());
+    if matches!(*slot, Some(QueueUpdate::Append(_))) {
+        *slot = None;
+        *radio_prefetch_attempted()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
+    }
 }
 
 /// Whether end-of-queue autoradio is enabled (mirrors config.autoradio). Set by
@@ -246,9 +280,11 @@ pub struct UiUpdate {
     pub position_ms: i64,
     pub duration_ms: i64,
     pub ended: bool,
-    /// The engine replaced the queue itself (autoradio continuation) — the
-    /// driver adopts it as the new UI queue.
-    pub new_queue: Option<Vec<Track>>,
+    /// The engine changed the queue itself: it restarted on an autoradio
+    /// continuation (`Replace` — the driver adopts it as the new UI queue) or
+    /// appended one behind the last track (`Append` — the driver adds it and
+    /// keeps the current song).
+    pub new_queue: Option<QueueUpdate<Track>>,
 }
 
 /// Read the latest playback state (called by the Dioxus driver on its thread).
@@ -361,6 +397,9 @@ fn engine_tx() -> &'static Sender<Cmd> {
                             eprintln!("[exo] stall retry");
                             handle_cmd(Cmd::PlayFrom { position_ms: 0 }).await;
                         }
+                        // The playing item is the last one → fetch the radio
+                        // continuation now and append it (see `radio_ahead_tick`).
+                        radio_ahead_tick();
                         let deadline = SLEEP_DEADLINE.load(Ordering::Acquire);
                         if deadline != 0 && sleep_now_secs() >= deadline {
                             SLEEP_DEADLINE.store(0, Ordering::Release);
@@ -560,6 +599,13 @@ enum Flush {
 /// ran dry. A slot that has burned [`MAX_RESOLVE_ATTEMPTS`] is genuinely dead
 /// (region-locked, removed) and is skipped permanently instead.
 ///
+/// Slots are resolved [`RESOLVE_CONCURRENCY`] at a time (a "wave") and absorbed in
+/// slot order — see [`absorb_wave`]. The engine loop is blocked for the whole
+/// pass, so a wave is what bounds how long a car's Next key waits behind it.
+/// ExoPlayer events cannot be drained between waves without re-entering the
+/// event handlers from inside a refill, which this does not attempt;
+/// [`apply_live_ui`] keeps the UI on the playing song meanwhile.
+///
 /// Bails out early if the queue was replaced underneath it (see [`QUEUE_GEN`]).
 async fn refill_window(from: usize, to: usize, cookies: &Option<String>, flush: Flush) {
     let gen_at_start = QUEUE_GEN.load(Ordering::Acquire);
@@ -578,7 +624,7 @@ async fn refill_window(from: usize, to: usize, cookies: &Option<String>, flush: 
         // actually playing (a skip meanwhile used to leave it frozen on the old
         // title with the new song's position — the bar ran off the end).
         apply_live_ui();
-        // Pace everything past the first few — see [`RESOLVE_SPACING`]. The
+        // Pace everything past the first wave — see [`RESOLVE_SPACING`]. The
         // generation check below then doubles as the post-sleep re-check, since
         // the queue can be replaced while this pass is waiting.
         if resolved_in_pass >= BURST_FREE {
@@ -588,29 +634,85 @@ async fn refill_window(from: usize, to: usize, cookies: &Option<String>, flush: 
             eprintln!("[exo] refill {from}..={to} abandoned — queue changed");
             return;
         }
-        let track = {
-            let m = mirror().lock().unwrap_or_else(|e| e.into_inner());
-            m.tracks.get(i).cloned()
-        };
-        let Some(track) = track else { break };
-        let resolved = resolve_item(&track, i, cookies, &offline).await;
-        // The resolve took seconds; the queue may have changed underneath it.
+        let wave_end = to.min(i + RESOLVE_CONCURRENCY - 1);
+        let wave = wave_tracks(i, wave_end);
+        if wave.is_empty() {
+            break;
+        }
+        let results = resolve_wave(&wave, i, cookies, &offline).await;
+        // The resolves took seconds; the queue may have changed underneath them.
         // A generation bump means a newer pass owns the mirror now — touching
-        // `resolved_upto`/`attempts` or flushing would undo its reset. A queue
-        // edit that did not bump it (an append-only adopt) may still have put
-        // a different song into this very slot: redo the slot then, or the old
-        // song would be handed to ExoPlayer under the slot's new index.
+        // `resolved_upto`/`attempts` or flushing would undo its reset.
         if QUEUE_GEN.load(Ordering::Acquire) != gen_at_start {
             eprintln!("[exo] refill {from}..={to} abandoned after resolve — queue changed");
             return;
         }
+        let (consumed, stop) = absorb_wave(i, &wave, results, &mut pending, &mut replace_pending);
+        resolved_in_pass += consumed;
+        i += consumed;
+        if stop {
+            break;
+        }
+    }
+    if !pending.is_empty() || replace_pending {
+        send_items(pending, &mut replace_pending);
+    }
+}
+
+/// The mirror's tracks `[first..=last]` (fewer if the queue shrank meanwhile).
+fn wave_tracks(first: usize, last: usize) -> Vec<Track> {
+    let m = mirror().lock().unwrap_or_else(|e| e.into_inner());
+    (first..=last)
+        .map_while(|i| m.tracks.get(i).cloned())
+        .collect()
+}
+
+/// Resolve one wave's tracks concurrently. The results come back in slot order,
+/// whichever resolve finished first. `first` is the mirror index of `wave[0]`.
+async fn resolve_wave(
+    wave: &[Track],
+    first: usize,
+    cookies: &Option<String>,
+    offline: &HashMap<String, String>,
+) -> Vec<Option<serde_json::Value>> {
+    futures_util::future::join_all(
+        wave.iter()
+            .enumerate()
+            .map(|(k, track)| resolve_item(track, first + k, cookies, offline)),
+    )
+    .await
+}
+
+/// Fold a resolved wave into the mirror, slot by slot in queue order, handing
+/// ExoPlayer a batch whenever [`FLUSH_EVERY`] items are ready. `first` is the
+/// mirror index of `wave[0]`.
+///
+/// Returns how many slots were consumed and whether the pass must stop there:
+/// * a slot whose song changed while the wave resolved ends the wave early and
+///   is NOT consumed, so the next wave redoes it (an append-only queue edit
+///   does not bump [`QUEUE_GEN`], yet may have put another song into the slot —
+///   handing the old one to ExoPlayer under the slot's new index would play the
+///   wrong song);
+/// * a failed slot that still has retries left stops the pass and is NOT
+///   consumed, leaving it unclaimed for the next pass. Later results of the
+///   wave are discarded with it: `resolved_upto` is a contiguous high-water
+///   mark, and the stream cache makes re-resolving them next pass cheap.
+fn absorb_wave(
+    first: usize,
+    wave: &[Track],
+    results: Vec<Option<serde_json::Value>>,
+    pending: &mut Vec<serde_json::Value>,
+    replace_pending: &mut bool,
+) -> (usize, bool) {
+    for (k, (track, resolved)) in wave.iter().zip(results).enumerate() {
+        let i = first + k;
         let slot_changed = {
             let m = mirror().lock().unwrap_or_else(|e| e.into_inner());
             m.tracks.get(i).map(|t| &t.path) != Some(&track.path)
         };
         if slot_changed {
             eprintln!("[exo] refill: slot {i} changed while resolving — redo");
-            continue;
+            return (k, false);
         }
         match resolved {
             Some(item) => {
@@ -628,7 +730,7 @@ async fn refill_window(from: usize, to: usize, cookies: &Option<String>, flush: 
                 };
                 if tries < MAX_RESOLVE_ATTEMPTS {
                     eprintln!("[exo] refill: slot {i} unresolved (try {tries}) — retry next pass");
-                    break;
+                    return (k, true);
                 }
                 eprintln!("[exo] refill: slot {i} unresolvable after {tries} tries — skipping");
                 let mut m = mirror().lock().unwrap_or_else(|e| e.into_inner());
@@ -636,14 +738,10 @@ async fn refill_window(from: usize, to: usize, cookies: &Option<String>, flush: 
             }
         }
         if pending.len() >= FLUSH_EVERY {
-            send_items(std::mem::take(&mut pending), &mut replace_pending);
+            send_items(std::mem::take(pending), replace_pending);
         }
-        resolved_in_pass += 1;
-        i += 1;
     }
-    if !pending.is_empty() || replace_pending {
-        send_items(pending, &mut replace_pending);
-    }
+    (wave.len(), false)
 }
 
 /// Mirror what the still-queued ExoPlayer events say into the atomics the UI
@@ -882,49 +980,64 @@ async fn handle_trim_refill(from: usize, old: &[std::path::PathBuf]) {
     }
 }
 
-/// End-of-queue continuation: seed a YT radio from the WHOLE finished playlist,
-/// on the engine thread (so it works while backgrounded — the Dioxus driver's
-/// autoradio doesn't). Publishes the radio as the new UI queue and starts it.
-/// Returns true if a radio actually started.
-async fn seed_autoradio() -> bool {
-    // The finished queue itself, not just its ids: the artist-graph half of the
-    // blend works from artist names. Seed selection now lives in
-    // `server::recommend`, so both engines spread their seeds the same way
-    // instead of each having its own index arithmetic.
-    let (finished, exclude, cookies) = {
-        let m = mirror().lock().unwrap_or_else(|e| e.into_inner());
-        if m.tracks.is_empty() {
-            return false;
-        }
-        // Exclude everything that played, keyed for every source (videoId for
-        // YouTube, the whole path for SoundCloud / local) rather than only
-        // YouTube ids — otherwise a SoundCloud queue seeds nothing and stops
-        // dead at the end, which is the "no autoradio after SoundCloud" bug.
-        let exclude: std::collections::HashSet<String> = m
-            .tracks
-            .iter()
-            .map(|t| ::server::recommend::track_key(&t.path))
-            .collect();
-        (m.tracks.clone(), exclude, m.cookies.clone())
-    };
-    let cookies = cookies.unwrap_or_default();
-    let key = radio_seed_key(&finished);
-    // Prefer a continuation prefetched while the last track was still playing —
-    // that keeps the ~3s network fetch (and the first-track stream resolve) OUT
-    // of the transition, so the radio starts with no gap. Falls back to a fresh
-    // fetch if none was prepared, or the queue changed since it was.
-    //
-    // Same blend as the desktop engine either way: YouTube's radio woven with the
-    // ListenBrainz artist graph, both fetched concurrently, the graph on a
-    // deadline so a slow lookup never delays the music.
-    let radio = match take_prefetched_radio(&key) {
-        Some(r) => r,
-        None => ::server::recommend::blended_continuation(&finished, &cookies, &exclude).await,
-    };
-    if radio.is_empty() {
-        return false;
+/// Everything a continuation fetch is seeded from, snapshotted from the mirror
+/// so the fetch can run without holding it.
+struct RadioSeed {
+    /// The finished queue itself, not just its ids: the artist-graph half of the
+    /// blend works from artist names. Seed selection lives in
+    /// `server::recommend`, so both engines spread their seeds the same way
+    /// instead of each having its own index arithmetic.
+    finished: Vec<Track>,
+    /// Everything that played, keyed for every source (videoId for YouTube, the
+    /// whole path for SoundCloud / local) rather than only YouTube ids —
+    /// otherwise a SoundCloud queue seeds nothing and stops dead at the end,
+    /// which is the "no autoradio after SoundCloud" bug.
+    exclude: std::collections::HashSet<String>,
+    cookies: String,
+    /// [`radio_seed_key`] of `finished`.
+    key: String,
+}
+
+/// Snapshot `m` as a seed, or `None` for an empty queue.
+fn seed_from(m: &Mirror) -> Option<RadioSeed> {
+    if m.tracks.is_empty() {
+        return None;
     }
-    *new_queue_slot().lock().unwrap_or_else(|e| e.into_inner()) = Some(radio.clone());
+    let exclude = m
+        .tracks
+        .iter()
+        .map(|t| ::server::recommend::track_key(&t.path))
+        .collect();
+    Some(RadioSeed {
+        finished: m.tracks.clone(),
+        exclude,
+        cookies: m.cookies.clone().unwrap_or_default(),
+        key: radio_seed_key(&m.tracks),
+    })
+}
+
+/// The fetch half of the continuation: the radio for `seed`, taken from a
+/// prefetch made for this exact tail if there is one, else fetched now. Empty
+/// when nothing could be produced.
+///
+/// Same blend as the desktop engine either way: YouTube's radio woven with the
+/// ListenBrainz artist graph, both fetched concurrently, the graph on a deadline
+/// so a slow lookup never delays the music.
+async fn fetch_continuation(seed: &RadioSeed) -> Vec<Track> {
+    match take_prefetched_radio(&seed.key) {
+        Some(radio) => radio,
+        None => {
+            ::server::recommend::blended_continuation(&seed.finished, &seed.cookies, &seed.exclude)
+                .await
+        }
+    }
+}
+
+/// The apply half for the end of the queue: `radio` becomes the whole queue and
+/// starts from its first track. The driver adopts it via
+/// `take_ui_update().new_queue` (`Replace`).
+fn apply_radio_replace(radio: Vec<Track>) {
+    push_ui_queue_update(QueueUpdate::Replace(radio.clone()));
     QUEUE_GEN.fetch_add(1, Ordering::AcqRel);
     {
         let mut m = mirror().lock().unwrap_or_else(|e| e.into_inner());
@@ -935,43 +1048,93 @@ async fn seed_autoradio() -> bool {
     }
     DURATION_MS.store(0, Ordering::Release);
     let _ = engine_tx().send(Cmd::PlayFrom { position_ms: 0 });
+}
+
+/// The apply half for the ahead-of-time continuation: append `radio` behind the
+/// last track, which keeps playing, and have the window topped up so ExoPlayer
+/// gets the new items like any other refill. `fetched_for` is the tail key the
+/// radio was fetched for.
+///
+/// Returns false (and applies nothing) if the queue moved on since: a queue edit
+/// changes the tail, and the edit wins. The check and the append happen under
+/// the mirror lock, which is also what [`sync_queue`] edits under, so no edit
+/// can land between them. An append hands ExoPlayer nothing it already holds, so
+/// it needs no [`QUEUE_GEN`] bump — an in-flight refill carries on and the
+/// `Refill` below picks the new slots up.
+fn apply_radio_append(radio: Vec<Track>, fetched_for: &str) -> bool {
+    {
+        let mut m = mirror().lock().unwrap_or_else(|e| e.into_inner());
+        let now_key = radio_seed_key(&m.tracks);
+        let enabled = AUTORADIO_ON.load(Ordering::Acquire);
+        if !exo_radio::append_applicable(enabled, fetched_for, &now_key, m.index, m.tracks.len()) {
+            eprintln!("[exo] radio ahead: queue changed during the fetch — dropped");
+            return false;
+        }
+        m.tracks.extend(radio.iter().cloned());
+    }
+    eprintln!("[exo] radio ahead: appended {} tracks", radio.len());
+    push_ui_queue_update(QueueUpdate::Append(radio));
+    let generation = QUEUE_GEN.load(Ordering::Acquire);
+    let _ = engine_tx().send(Cmd::Refill { generation });
     true
 }
 
-// --- Ahead-of-time autoradio prefetch ------------------------------------------
-// The end-of-queue continuation used to fetch (`blended_continuation`, ~3s of
-// network) only once the last track had ALREADY ended — an audible gap when a
-// single song rolls into its radio. These prefetch it on a background thread
-// while the last track is still playing, and warm its first stream, so
-// `seed_autoradio` can start it near-instantly.
+/// End-of-queue continuation: seed a radio from the WHOLE finished playlist, on
+/// the engine thread (so it works while backgrounded — the Dioxus driver's
+/// autoradio doesn't). This is the FALLBACK for a continuation that was not
+/// appended ahead of time (see [`radio_ahead_tick`]): it uses a finished
+/// prefetch if one is waiting, else fetches cold. Returns true if a radio
+/// actually started.
+async fn seed_autoradio() -> bool {
+    let seed = {
+        let m = mirror().lock().unwrap_or_else(|e| e.into_inner());
+        seed_from(&m)
+    };
+    let Some(seed) = seed else {
+        return false;
+    };
+    let radio = fetch_continuation(&seed).await;
+    if radio.is_empty() {
+        return false;
+    }
+    apply_radio_replace(radio);
+    true
+}
 
-/// Start the prefetch this many ms before the last track's end.
-const AUTORADIO_PREFETCH_LEAD_MS: i64 = 30_000;
-/// A prefetch is in flight (its own thread + runtime); don't start a second.
+// --- Ahead-of-time autoradio ----------------------------------------------------
+// The end-of-queue continuation used to be fetched only once the last track had
+// ALREADY ended — ~3s of silence, and while that last track played ExoPlayer had
+// no next item, so a car's / notification's Next did nothing. The desktop engine
+// fetches it ahead of time, but from the Dioxus driver, which Android suspends in
+// the background. So the engine does it itself: as soon as the playing item is
+// the last one (a transition into it, or a queue edit that leaves it last) the
+// continuation is fetched on a helper thread and APPENDED behind it.
+
+/// A fetch is in flight (its own thread + runtime); don't start a second.
 static RADIO_PREFETCH_INFLIGHT: AtomicBool = AtomicBool::new(false);
 
-/// A continuation prepared for a specific queue tail, waiting for the queue to
-/// end so `seed_autoradio` can adopt it with no fetch.
+/// A continuation prepared for a specific queue tail, waiting to be appended
+/// (or, failing that, adopted by `seed_autoradio`).
 fn prefetched_radio() -> &'static Mutex<Option<(String, Vec<Track>)>> {
     static P: OnceLock<Mutex<Option<(String, Vec<Track>)>>> = OnceLock::new();
     P.get_or_init(|| Mutex::new(None))
 }
 
-/// The queue tail a prefetch was last fired for, so it fires exactly once per
-/// tail even as `State` ticks keep arriving.
+/// The queue tail a fetch was last started for, so it fires exactly once per
+/// last-track however often the engine loop ticks.
 fn radio_prefetch_attempted() -> &'static Mutex<Option<String>> {
     static K: OnceLock<Mutex<Option<String>>> = OnceLock::new();
     K.get_or_init(|| Mutex::new(None))
 }
 
 /// Signature of a queue's tail (length + last path). Changes whenever the queue
-/// is replaced or grows, which invalidates a stale prefetch.
+/// is replaced or grows, which invalidates a stale fetch.
 fn radio_seed_key(tracks: &[Track]) -> String {
     let last = tracks
         .last()
         .map(|t| t.path.to_string_lossy().into_owned())
         .unwrap_or_default();
-    format!("{}:{last}", tracks.len())
+    exo_radio::seed_key(tracks.len(), &last)
 }
 
 /// Take a prefetched continuation only if it was prepared for this exact tail.
@@ -983,76 +1146,99 @@ fn take_prefetched_radio(key: &str) -> Option<Vec<Track>> {
     }
 }
 
-/// Called on every ExoPlayer position tick. When the LAST queued track is within
-/// the lead window of its end and autoradio is on, fetch the continuation now on
-/// a background thread (so the single-threaded engine loop keeps running) and
-/// warm its first stream, ready for `seed_autoradio` to start gaplessly.
-fn maybe_prefetch_autoradio(position_ms: i64, duration_ms: i64) {
-    if !AUTORADIO_ON.load(Ordering::Acquire) {
-        return;
+/// Run once per engine-loop pass: start the continuation fetch if the playing
+/// item has just become the last one, and append a finished one. Both checks are
+/// a lock and a comparison, so this costs nothing on the passes where there is
+/// nothing to do.
+fn radio_ahead_tick() {
+    if let Some(seed) = claim_radio_fetch() {
+        spawn_radio_fetch(seed);
     }
-    if duration_ms <= 0 || duration_ms - position_ms > AUTORADIO_PREFETCH_LEAD_MS {
-        return;
+    append_ready_radio();
+}
+
+/// If a fetch is due, mark the tail as attempted and return its seed.
+fn claim_radio_fetch() -> Option<RadioSeed> {
+    let m = mirror().lock().unwrap_or_else(|e| e.into_inner());
+    let key = radio_seed_key(&m.tracks);
+    let mut attempted = radio_prefetch_attempted()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let due = exo_radio::fetch_due(&exo_radio::FetchState {
+        enabled: AUTORADIO_ON.load(Ordering::Acquire),
+        session_active: session_active(),
+        index: m.index,
+        len: m.tracks.len(),
+        key: &key,
+        attempted: attempted.as_deref(),
+        inflight: RADIO_PREFETCH_INFLIGHT.load(Ordering::Acquire),
+    });
+    if !due {
+        return None;
     }
-    if RADIO_PREFETCH_INFLIGHT.load(Ordering::Acquire) {
-        return;
-    }
-    let (finished, exclude, cookies, key) = {
-        let m = mirror().lock().unwrap_or_else(|e| e.into_inner());
-        if m.tracks.is_empty() || m.index + 1 < m.tracks.len() {
-            return; // not on the last track — nothing to continue from yet
-        }
-        let key = radio_seed_key(&m.tracks);
-        let exclude: std::collections::HashSet<String> = m
-            .tracks
-            .iter()
-            .map(|t| ::server::recommend::track_key(&t.path))
-            .collect();
-        (
-            m.tracks.clone(),
-            exclude,
-            m.cookies.clone().unwrap_or_default(),
-            key,
-        )
-    };
-    // Fire once per tail: skip if we already fetched (or are fetching) for it.
-    {
-        let mut att = radio_prefetch_attempted()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if att.as_deref() == Some(key.as_str()) {
-            return;
-        }
-        *att = Some(key.clone());
-    }
+    let seed = seed_from(&m)?;
+    *attempted = Some(key);
+    Some(seed)
+}
+
+/// Fetch `seed`'s continuation on a helper thread with its own runtime, so the
+/// single-threaded engine loop keeps handling ExoPlayer's events meanwhile, and
+/// leave it in [`prefetched_radio`].
+fn spawn_radio_fetch(seed: RadioSeed) {
     RADIO_PREFETCH_INFLIGHT.store(true, Ordering::Release);
     std::thread::spawn(move || {
-        let rt = match tokio::runtime::Builder::new_current_thread()
+        let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
-            .build()
-        {
-            Ok(rt) => rt,
-            Err(_) => {
-                RADIO_PREFETCH_INFLIGHT.store(false, Ordering::Release);
-                return;
-            }
+            .build();
+        let Ok(rt) = rt else {
+            RADIO_PREFETCH_INFLIGHT.store(false, Ordering::Release);
+            return;
         };
         rt.block_on(async move {
-            let radio =
-                ::server::recommend::blended_continuation(&finished, &cookies, &exclude).await;
+            let radio = ::server::recommend::blended_continuation(
+                &seed.finished,
+                &seed.cookies,
+                &seed.exclude,
+            )
+            .await;
             if !radio.is_empty() {
-                // Warm the first track's stream so the flip to the radio doesn't
-                // then pay a cold resolve (YouTube only — the resolve cache is
-                // what makes `seed_autoradio`'s PlayFrom instant).
+                // Warm the first track's stream so it doesn't then pay a cold
+                // resolve (YouTube only).
                 if let Some(vid) = radio.first().and_then(video_id) {
-                    let yt = ::server::ytmusic::YouTubeMusicClient::with_cookies(cookies.clone());
+                    let yt =
+                        ::server::ytmusic::YouTubeMusicClient::with_cookies(seed.cookies.clone());
                     let _ = yt.get_stream(&vid).await;
                 }
-                *prefetched_radio().lock().unwrap_or_else(|e| e.into_inner()) = Some((key, radio));
+                *prefetched_radio().lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some((seed.key.clone(), radio));
+            } else {
+                eprintln!("[exo] radio ahead: nothing fetched — the end-of-queue seed retries");
             }
             RADIO_PREFETCH_INFLIGHT.store(false, Ordering::Release);
         });
     });
+}
+
+/// Append a finished fetch to the queue if it is still for the current tail and
+/// the playing item is still the last. Left in place otherwise: the playing item
+/// may come back to the last slot, and `seed_autoradio` can still use it.
+fn append_ready_radio() {
+    if !AUTORADIO_ON.load(Ordering::Acquire) || !session_active() {
+        return;
+    }
+    let (key, on_last) = {
+        let m = mirror().lock().unwrap_or_else(|e| e.into_inner());
+        (
+            radio_seed_key(&m.tracks),
+            exo_radio::is_last(m.index, m.tracks.len()),
+        )
+    };
+    if !on_last {
+        return;
+    }
+    if let Some(radio) = take_prefetched_radio(&key) {
+        apply_radio_append(radio, &key);
+    }
 }
 
 fn reset_listen() {
@@ -1234,8 +1420,6 @@ async fn handle_event(ev: ExoEvent) {
             if duration_ms > 0 {
                 DURATION_MS.store(duration_ms, Ordering::Release);
             }
-            // Start the autoradio fetch before the last track ends → no gap.
-            maybe_prefetch_autoradio(position_ms, duration_ms);
         }
         ExoEvent::Ended => {
             record_finished_play(true, false);
@@ -1455,6 +1639,7 @@ pub fn sync_queue(
     if tracks.is_empty() || !session_active() {
         return;
     }
+    discard_pending_ui_append();
     let restart = {
         let mut m = mirror().lock().unwrap_or_else(|e| e.into_inner());
         // Where ExoPlayer really is: a transition still queued behind a busy
