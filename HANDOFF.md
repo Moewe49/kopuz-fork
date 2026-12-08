@@ -185,10 +185,10 @@ Status (2026-12-08):
 | P5 | `crates/kopuz/src/profile_switch.rs`: `ProfileSwitchCtx`, `ProfileSwitcherHost`; `components::profile_options` | Sonnet | fertig (c9c88948), Plan "Stand P5" |
 | P7 | `ProfileSwitcherHost` in Titlebar (children-Slot), schwebend bei System-Titelbar, Android-Header | Qwen PC | fertig (c39820ac) |
 | P8 | Konto hinzufuegen Desktop: `AddAccountPopup`, `start_yt_login_fresh`, `reader::profile_add` | Sonnet | fertig (30ccb707), echter Google-Login ungetestet |
-| P9 | Android Add-Account + Cookie-Jar je Profil | Sonnet | offen (nach P10/P12) |
+| P9 | Android Add-Account + Cookie-Jar je Profil | Sonnet | blockiert: kein Android-NDK auf dem PC, Code waere unkompiliert |
 | P10 | YT-Hintergrunddienste je Profil (pot_minter restart, Cookie-Refresh, `yt_auto_refresh_started`) | Sonnet | fertig (acd45b32); pot_minter-Restart unnoetig (Minter anonym); Android-Pfad nie kompiliert (kein NDK auf PC) |
 | P12 | Profil-Bereich in Einstellungen (umbenennen/loeschen) | Sonnet | fertig (544933a9), Konto-verknuepfen fuer lokale Profile offen (P12b) |
-| P13 | Review + Handtest mit Test-Config | Lead | offen |
+| P13 | Review + Handtest mit Test-Config | Sonnet (Review), Nutzer (Handtest) | Review in Arbeit |
 Abnahme gesamt: `cargo test -p reader -p config -p components -p kopuz` (zuletzt 353 gruen, inkl. -p pages) + `cargo check -p kopuz`.
 Nie gegen die echte Config starten (migriert echte Daten); Windows hat keinen Config-Dir-Override -> zweiter Windows-Benutzer
 oder WSL mit XDG_CONFIG_HOME/XDG_CACHE_HOME auf Kopie.
