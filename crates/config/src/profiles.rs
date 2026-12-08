@@ -803,7 +803,9 @@ fn legacy_yt_server_id(legacy: &AppConfig) -> Option<String> {
 
 fn copy_atomic(from: &Path, to: &Path) -> io::Result<()> {
     let tmp = atomic::sibling_with_suffix(to, ".tmp");
-    let result = fs::copy(from, &tmp).and_then(|_| fs::rename(&tmp, to));
+    let result = fs::copy(from, &tmp)
+        .and_then(|_| atomic::restrict_to_owner(&tmp))
+        .and_then(|_| fs::rename(&tmp, to));
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
     }
