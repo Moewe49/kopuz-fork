@@ -25,6 +25,7 @@
 use crate::queue_state::PersistedQueueState;
 use components::profile_options::{profile_options, profile_options_without_avatars};
 use components::profile_switcher::ProfileSwitcher;
+use components::settings_popups::AddAccountPopup;
 use components::toast::ToastState;
 use config::{AppConfig, MusicService, Profile, ProfileData, ProfileStore};
 use dioxus::prelude::*;
@@ -139,6 +140,8 @@ pub struct ProfileSwitchCtx {
     pub pending_queue_state_snapshot: Signal<Option<PersistedQueueState>>,
     pub toast: ToastState,
     pub ui: UiResetSignals,
+    /// The "Add account" sign-in dialog ([`AddAccountHost`]) is open.
+    pub add_account_open: Signal<bool>,
 }
 
 /// Re-enables persistence and clears `switching` however the flow ends
@@ -347,6 +350,128 @@ impl ProfileSwitchCtx {
             .map_err(|e| ProfileActionError::Io(e.to_string()))
     }
 
+    /// Add the YouTube account behind `cookies` as a new profile and switch to
+    /// it; an account that already is a profile is only switched to. Runs in the
+    /// background, every failure ends as a toast and creates nothing half-done.
+    pub fn begin_add_account(self, cookies: String) {
+        dioxus::core::spawn_forever(async move {
+            match self.add_account(cookies).await {
+                Ok(AddOutcome::Added(id)) => tracing::info!("added account as profile {id}"),
+                Ok(AddOutcome::AlreadyPresent(id)) => {
+                    self.toast.show(i18n::t("profile_already_added"));
+                    if let Err(e) = self.switch_profile(&id).await {
+                        tracing::error!("profile switch to {id} failed: {e}");
+                        self.toast.show(i18n::t_with(
+                            "profile_switch_failed",
+                            &[("error", e.to_string())],
+                        ));
+                    }
+                }
+                Err(e) => {
+                    tracing::error!("adding an account failed: {e}");
+                    self.toast.show(i18n::t_with(
+                        "profile_add_failed",
+                        &[("error", e.to_string())],
+                    ));
+                }
+            }
+        });
+    }
+
+    /// Plan section 6: sign in first (done by the caller), then
+    /// validate -> duplicate check -> create the profile with the cookies in
+    /// *its* files only -> name/avatar -> switch. Cookies never reach a log or
+    /// an error message.
+    async fn add_account(self, cookies: String) -> Result<AddOutcome, ProfileActionError> {
+        self.ensure_idle()?;
+        let header = ::server::ytmusic::manual_cookies::sanitize_header(&cookies)
+            .map_err(ProfileActionError::Io)?;
+        ::server::ytmusic::YouTubeMusicClient::with_cookies(header.clone())
+            .validate_cookies()
+            .await
+            .map_err(|_| ProfileActionError::Io(i18n::t("yt_paste_invalid")))?;
+        let user_id = ::server::ytmusic::derive_user_id(&header).ok_or_else(|| {
+            ProfileActionError::Io("the session has no account identifier".to_string())
+        })?;
+
+        // Already a profile? (reads the profiles' files, so off the UI thread)
+        let snapshot = self.profile_store.peek().clone();
+        let live = yt_cookies(&self.config.peek());
+        let wanted = user_id.clone();
+        let existing = tokio::task::spawn_blocking(move || {
+            reader::profile_add::find_duplicate_account(
+                &snapshot,
+                &wanted,
+                ::server::ytmusic::derive_user_id,
+                live.as_deref(),
+            )
+        })
+        .await
+        .map_err(|e| ProfileActionError::Io(e.to_string()))?;
+        if let Some(id) = existing {
+            return Ok(AddOutcome::AlreadyPresent(id));
+        }
+
+        // Create synchronously after the last wait: a switch started meanwhile
+        // would write back a store without the new profile.
+        self.ensure_idle()?;
+        let data = reader::profile_add::yt_account_data(&header, &user_id);
+        let mut store = self.profile_store;
+        let (profile, dir) = {
+            let created = store
+                .with_mut(|s| {
+                    s.create(
+                        reader::profile_add::PLACEHOLDER_NAME,
+                        &data,
+                        config::plays::now_secs(),
+                    )
+                })
+                .map_err(|e| ProfileActionError::Io(e.to_string()))?;
+            let dir = store.peek().paths(&created.id).map(|p| p.dir);
+            (created, dir)
+        };
+
+        // Name and avatar. Failing here only leaves the placeholder name; the
+        // refresh after the switch tries again.
+        if let Some(dir) = dir {
+            match ::server::ytmusic::account::fetch_account(&header, &dir).await {
+                Ok(fetched) => {
+                    if let Some(e) = &fetched.avatar_error {
+                        tracing::debug!("avatar of the new profile not stored: {e}");
+                    }
+                    if !*self.switching.peek() {
+                        let applied = store.with_mut(|s| {
+                            profile_boot::apply_account_info(
+                                s,
+                                &profile.id,
+                                fetched.info.name.as_deref(),
+                                fetched.info.avatar_url.as_deref(),
+                                fetched.avatar_file.as_deref(),
+                            )
+                        });
+                        if let Err(e) = applied {
+                            tracing::warn!("could not store the new account's info: {e}");
+                        }
+                    }
+                }
+                Err(e) => tracing::debug!("account info of the new profile unavailable: {e}"),
+            }
+        }
+
+        self.switch_profile(&profile.id).await?;
+        Ok(AddOutcome::Added(profile.id))
+    }
+
+    fn ensure_idle(self) -> Result<(), ProfileActionError> {
+        if *self.switching.peek() {
+            return Err(ProfileActionError::Busy);
+        }
+        if !self.profile_store.peek().is_initialised() {
+            return Err(ProfileActionError::Unavailable);
+        }
+        Ok(())
+    }
+
     /// Fetch the active profile's YouTube name and avatar if they are missing
     /// or stale (placeholder name, no avatar, avatar older than a week). Never
     /// blocks and never fails loudly: without it the UI shows initials.
@@ -399,6 +524,14 @@ impl ProfileSwitchCtx {
             }
         });
     }
+}
+
+/// Result of [`ProfileSwitchCtx::add_account`].
+enum AddOutcome {
+    /// A new profile was created (its id) and is now active.
+    Added(String),
+    /// The account already is this profile.
+    AlreadyPresent(String),
 }
 
 /// The YouTube cookie header of the active server, if it is a cookie session.
@@ -479,16 +612,42 @@ pub fn ProfileSwitcherHost(#[props(default = false)] compact: bool) -> Element {
             compact,
             on_switch: move |id: String| ctx.begin_switch(id),
             on_add_account: move |_| {
-                // P8 replaces this with the sign-in flow.
-                tracing::info!("add account requested (not implemented yet)");
-                ctx.toast.show(i18n::t_with(
-                    "profile_add_failed",
-                    &[("error", "not available yet".to_string())],
-                ));
+                if let Err(e) = ctx.ensure_idle() {
+                    ctx.toast.show(i18n::t_with(
+                        "profile_add_failed",
+                        &[("error", e.to_string())],
+                    ));
+                    return;
+                }
+                let mut open = ctx.add_account_open;
+                open.set(true);
             },
             on_manage: move |_| {
                 let mut route = ctx.ui.current_route;
                 route.set(Route::Settings);
+            },
+        }
+    }
+}
+
+/// The "Add account" sign-in dialog. Mounted once at the top of `App`
+/// (a fixed overlay inside the title bar would be clipped by its
+/// `backdrop-filter`); the switcher menu only opens it.
+#[component]
+pub fn AddAccountHost() -> Element {
+    let ctx = use_context::<ProfileSwitchCtx>();
+    let mut open = ctx.add_account_open;
+    if !*open.read() {
+        return rsx! {};
+    }
+    rsx! {
+        AddAccountPopup {
+            on_result: move |result: Option<String>| {
+                open.set(false);
+                match result {
+                    Some(cookies) => ctx.begin_add_account(cookies),
+                    None => ctx.toast.show(i18n::t("profile_signin_cancelled")),
+                }
             },
         }
     }

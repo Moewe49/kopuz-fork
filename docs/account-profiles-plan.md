@@ -214,7 +214,15 @@ Parallel-Regel: Qwen-Pakete im selben Checkout nach Crate trennen; `cargo fmt`/`
 - **Watcher-Schluessel**: `server_identity_key` (main.rs) wird vom Watcher *und* vom Wechsel benutzt.
 - **Mixes**: `mix_pipeline::set_mixes_path` / `reset_mix_state` (Boot + Wechsel).
 - **P7**: nur `profile_switch::ProfileSwitcherHost { compact: bool }` einsetzen (benoetigt den Context aus `App`; rendert nichts im Legacy-Modus). Danach `#![allow(dead_code)]` oben in `profile_switch.rs` entfernen.
-- **Offen** (P8/P10): „Konto hinzufuegen“ zeigt vorerst nur einen Toast; `pot_minter_android::restart`, sofortiger Cookie-Refresh-Lauf und `yt_auto_refresh_started`-Reset je Profil fehlen noch (P10).
+- **Offen** (P10): `pot_minter_android::restart`, sofortiger Cookie-Refresh-Lauf und `yt_auto_refresh_started`-Reset je Profil fehlen noch (P10).
+
+## Stand P8 (Konto hinzufuegen, Desktop)
+
+- **Ablauf:** Menue „Konto hinzufuegen“ -> `ProfileSwitchCtx.add_account_open` -> `AddAccountHost` (einmal in `App`, neben `ToastHost`) zeigt `components::settings_popups::AddAccountPopup` (Google-Button + Cookie-Paste-Fallback, nicht Android). Anmelden startet `player::systemint::start_yt_login_fresh()`; `yt_webview_login` nutzt dafuer ein **neues** Verzeichnis `<cache>/yt-login-fresh-<uuid>` (vorher `sweep_fresh_login_dirs`, nachher nach Schliessen des WebViews geloescht). Settings-Login (`start_yt_login()`) unveraendert (`cache/yt-login`).
+- Danach `ProfileSwitchCtx::begin_add_account(cookies)`: `sanitize_header` -> `validate_cookies` -> `derive_user_id` -> Duplikat-Check (`reader::profile_add::find_duplicate_account`, vergleicht gespeicherte Cookies/`user_id` aller Profile + Live-Cookies des aktiven) -> bei Treffer Toast `profile_already_added` + `switch_profile` -> sonst `ProfileStore::create("Default", yt_account_data)` (Cookies nur in den neuen Profildateien) -> `fetch_account` + `apply_account_info` (Name/Avatar) -> `switch_profile`. Abbruch/Fenster zu/Timeout -> Toast `profile_signin_cancelled`, nichts angelegt. Fehler -> `profile_add_failed`.
+- `cancel_yt_login()` schliesst ein noch offenes Anmeldefenster, wenn der Dialog verworfen wird (auch beim Schliessen nach Erfolg: dann No-op).
+- Android (P9): `start_yt_login_fresh` verhaelt sich dort wie `start_yt_login` (Cookie-Jar je Profil fehlt noch).
+- Neue i18n-Schluessel: `profile_add_hint`, `profile_add_signin`, `profile_add_waiting`, `profile_add_paste`, `profile_add_paste_button` (en + de).
 
 ---
 

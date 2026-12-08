@@ -27,6 +27,7 @@
 #![cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
 
 use std::cell::RefCell;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use dioxus::desktop::tao::dpi::LogicalSize;
@@ -66,6 +67,9 @@ struct Session {
     _web_context: WebContext,
     deadline: Instant,
     last_poll: Instant,
+    /// One-off profile directory of an add-account sign-in; deleted once the
+    /// WebView is gone (see [`close_session`]).
+    fresh_dir: Option<PathBuf>,
 }
 
 thread_local! {
@@ -89,21 +93,57 @@ pub fn pump<T: 'static>(event: &Event<'_, T>, target: &EventLoopWindowTarget<T>)
         let ours =
             STATE.with(|s| s.borrow().as_ref().map(|sess| sess.window_id) == Some(*window_id));
         if ours {
-            STATE.with(|s| *s.borrow_mut() = None);
+            close_session();
             player::systemint::set_yt_login_result(String::new());
         }
     }
 
+    // The dialog that asked for the sign-in was dismissed: no result, just close.
+    if player::systemint::take_yt_login_cancel() {
+        close_session();
+    }
+
     poll();
+}
+
+/// Where the persistent (Settings) sign-in profile and the one-off ones live.
+fn login_cache_base() -> PathBuf {
+    directories::ProjectDirs::from("com", "temidaradev", "kopuz")
+        .map(|dirs| dirs.cache_dir().to_path_buf())
+        .unwrap_or_else(std::env::temp_dir)
+}
+
+/// Close the sign-in window: drop the WebView first (it holds its profile
+/// directory open), then delete the one-off directory of a fresh sign-in.
+fn close_session() {
+    let session = STATE.with(|s| s.borrow_mut().take());
+    let fresh_dir = session.as_ref().and_then(|sess| sess.fresh_dir.clone());
+    drop(session);
+    if let Some(dir) = fresh_dir {
+        remove_fresh_dir(&dir);
+    }
+}
+
+/// Best effort: on Windows the WebView2 browser process can outlive the window
+/// for a moment, and a leftover is swept at the next fresh sign-in anyway.
+fn remove_fresh_dir(dir: &Path) {
+    for _ in 0..5 {
+        match std::fs::remove_dir_all(dir) {
+            Ok(()) => return,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(_) => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
+    tracing::debug!("[yt-login] one-off profile directory not removed yet");
 }
 
 /// Stand up the sign-in window + WebView once a login has been requested and none
 /// is already open. On any hard failure, report a cancel so the settings poll
 /// stops waiting.
 fn open_if_wanted<T: 'static>(target: &EventLoopWindowTarget<T>) {
-    if !player::systemint::take_yt_login_want() {
+    let Some(fresh) = player::systemint::take_yt_login_want() else {
         return;
-    }
+    };
     if STATE.with(|s| s.borrow().is_some()) {
         // A window is already open — treat the extra request as a no-op rather
         // than stacking a second window.
@@ -125,13 +165,23 @@ fn open_if_wanted<T: 'static>(target: &EventLoopWindowTarget<T>) {
     };
     let window_id = window.id();
 
-    // A dedicated, persistent profile so a returning user may land already
-    // signed in, and so a future silent refresh could reuse it. Kept separate
-    // from the app's own WebView data dir (two WebView2 environments must not
-    // share one user-data folder).
-    let profile = directories::ProjectDirs::from("com", "temidaradev", "kopuz")
-        .map(|dirs| dirs.cache_dir().join("yt-login"))
-        .unwrap_or_else(|| std::env::temp_dir().join("kopuz-yt-login"));
+    // Settings sign-in: a dedicated, persistent profile so a returning user may
+    // land already signed in, and so a future silent refresh could reuse it.
+    // Kept separate from the app's own WebView data dir (two WebView2
+    // environments must not share one user-data folder).
+    //
+    // Add-account sign-in (`fresh`): a brand-new empty directory per attempt, so
+    // the owner who is already signed in is not signed in silently again. It is
+    // removed when the window closes; leftovers of a crashed run are swept first.
+    let base = login_cache_base();
+    let (profile, fresh_dir) = if fresh {
+        reader::profile_add::sweep_fresh_login_dirs(&base);
+        let nonce = uuid::Uuid::new_v4().simple().to_string();
+        let dir = base.join(reader::profile_add::fresh_login_dir_name(&nonce));
+        (dir.clone(), Some(dir))
+    } else {
+        (base.join("yt-login"), None)
+    };
     let _ = std::fs::create_dir_all(&profile);
     let mut web_context = WebContext::new(Some(profile));
 
@@ -148,6 +198,9 @@ fn open_if_wanted<T: 'static>(target: &EventLoopWindowTarget<T>) {
         None => {
             tracing::error!("[yt-login] no GTK vbox on window");
             player::systemint::set_yt_login_result(String::new());
+            if let Some(dir) = &fresh_dir {
+                remove_fresh_dir(dir);
+            }
             return;
         }
     };
@@ -159,6 +212,9 @@ fn open_if_wanted<T: 'static>(target: &EventLoopWindowTarget<T>) {
         Err(e) => {
             tracing::error!("[yt-login] webview build failed: {e}");
             player::systemint::set_yt_login_result(String::new());
+            if let Some(dir) = &fresh_dir {
+                remove_fresh_dir(dir);
+            }
             return;
         }
     };
@@ -172,9 +228,10 @@ fn open_if_wanted<T: 'static>(target: &EventLoopWindowTarget<T>) {
             _web_context: web_context,
             deadline: now + LOGIN_TIMEOUT,
             last_poll: now,
+            fresh_dir,
         });
     });
-    tracing::info!("[yt-login] in-app sign-in window opened");
+    tracing::info!("[yt-login] in-app sign-in window opened (fresh profile: {fresh})");
 }
 
 /// What the current poll decided, computed while borrowing `STATE`, then applied
@@ -226,12 +283,12 @@ fn poll() {
     match outcome {
         Outcome::Pending => {}
         Outcome::SignedIn(header) => {
-            STATE.with(|s| *s.borrow_mut() = None);
+            close_session();
             player::systemint::set_yt_login_result(header);
             tracing::info!("[yt-login] captured a signed-in session");
         }
         Outcome::TimedOut => {
-            STATE.with(|s| *s.borrow_mut() = None);
+            close_session();
             player::systemint::set_yt_login_result(String::new());
             tracing::warn!("[yt-login] timed out waiting for sign-in");
         }
