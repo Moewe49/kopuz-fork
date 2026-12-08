@@ -15,6 +15,8 @@
 //!    library / favourites / playlists / queue, point the play log and the mix
 //!    file at the new profile, reset navigation and the mix state, re-arm the
 //!    server-identity watcher, remount the content row.
+//!    The global profile epoch (`config::services`) is bumped first, so tasks
+//!    that outlive the old profile can tell and stop writing.
 //! 4. `initial_load_done = true` (the save effects re-run and store the fresh
 //!    state in the new profile's files), `switching = false`.
 
@@ -291,6 +293,10 @@ impl ProfileSwitchCtx {
         paths: &DataPaths,
     ) {
         let mut ctrl = self.ctrl;
+        // First of all: from here on every background task that started for the
+        // old profile (cookie refreshes, mix pipeline, radio top-ups) sees that
+        // it is stale and drops its result instead of writing into this one.
+        config::services::bump_epoch();
         config::plays::set_log_path(paths.plays_log.clone());
         pages::server::mix_pipeline::set_mixes_path(paths.mixes.clone());
         pages::server::mix_pipeline::reset_mix_state();

@@ -175,7 +175,7 @@ Abnahme-Kurzform: `cargo test -p <crate>` + `cargo check -p kopuz`. Worker: **So
 | **P7** | Fertige Komponente an 3 Stellen einbauen: Titelbalken, schwebend im System-Titelbalken-Modus, Android-Kopfbalken | `crates/components/src/titlebar.rs` (~Z. 37, vor Minimieren-Button), `crates/kopuz/src/main.rs` (~Z. 3716 Inhaltszeile; ~Z. 3796-3822 Android-Header, `div.flex-1 … pr-10` ersetzen) | P6 | `cargo check -p kopuz` (+ Screenshot) | **Qwen** |
 | **P8** | Konto hinzufuegen (Desktop): Profil-Modus des YT-Dialogs, frisches WebView-Verzeichnis, Duplikat-Check, `create` + `switch_to` | `crates/components/src/settings_popups.rs` (~Z. 285-440), `crates/kopuz/src/yt_webview_login.rs` (Z. 132-135), `crates/player/src/systemint/mod.rs` (Z. 71 `start_yt_login(fresh)`), `crates/pages/src/settings.rs` (`persist_yt_session` Z. 95 wiederverwenden) | P1, P3, P5, P6 | Handtest Windows: zweites Google-Konto, kein Auto-Login als Besitzer | Sonnet |
 | **P9** | Konto hinzufuegen + Cookie-Jar je Profil (Android) | `android-src/java/com/temidaradev/kopuz/YtLogin.kt` (`start`, `showDialog`), neu `YtSession.kt` (`applyJar`), `crates/player/src/systemint/android.rs` (Z. 673 `launch_login`), Aufruf bei Wechsel/Start in `profile_switch.rs`/`main.rs` | P8 | CI `mobile.yml` APK, Geraetetest (Pixel): zwei Konten, Wechsel, Home zeigt je eigene Empfehlungen | Sonnet |
-| **P10** | YT-Hintergrunddienste profilfaehig: `pot_minter_android::restart(cookies)`, sofortiger Refresh-Lauf nach Wechsel, Avatar-Refresh bei Aktivierung, `listening.json` nur bei Aenderung schreiben | `crates/kopuz/src/pot_minter_android.rs` (`start` Z. 23), `main.rs` (Z. ~1006-1130 Refresh-Funktionen, ~2000-2027 Minter-Effekte, ~2540-2640 Schleifen) | P5 | `cargo check -p kopuz`; Log zeigt Refresh fuer neues Profil | Sonnet |
+| **P10** | YT-Hintergrunddienste profilfaehig: `pot_minter_android::restart(cookies)`, sofortiger Refresh-Lauf nach Wechsel, Avatar-Refresh bei Aktivierung, `listening.json` nur bei Aenderung schreiben | `crates/kopuz/src/pot_minter_android.rs` (`start` Z. 23), `main.rs` (Z. ~1006-1130 Refresh-Funktionen, ~2000-2027 Minter-Effekte, ~2540-2640 Schleifen) | P5 | `cargo check -p kopuz`; Log zeigt Refresh fuer neues Profil | **fertig** (siehe „Stand P10“; Handtest + Android-Build stehen aus) |
 | **P11** | Mixes-Datei je Profil: `set_mixes_path` nach dem Muster `config::plays::set_log_path` (`plays.rs:69-86`), `mixes_path()` darauf umstellen, `MIX_STATE` bei Wechsel zuruecksetzen | `crates/pages/src/server/mix_pipeline.rs` (Z. 49-65 `mixes_dir/mixes_path`; **nur** `mixes_path`, `style_vectors.bin` bleibt in `mixes_dir()`), Aufruf in `profile_switch.rs`/`main.rs` Z. 1989 | P3 | `cargo test -p pages mix` | **Qwen** |
 | **P12** | Einstellungen „Profile“: Liste, Umbenennen, Loeschen (+ `isolated_profile::delete_profile` je YT-Server), neues lokales Profil, Konto verknuepfen | `crates/pages/src/settings.rs` (~Z. 735), ggf. neu `crates/pages/src/settings_profiles.rs` | P5, P6, P2 | `cargo check -p pages`; Handtest | Sonnet |
 | **P13** | Zusammenfassende Review (adversarial, ship-it-right Abschnitt 3: Fremder liest Dateien; Grep nach Cookies/Pfaden in Logs/`profiles.json`; Idempotenz, Zweitlauf, Deinstallation) | gesamter Diff | P8-P12 | Bericht | Haiku (klein) / Sonnet (Sicherheit) |
@@ -214,7 +214,7 @@ Parallel-Regel: Qwen-Pakete im selben Checkout nach Crate trennen; `cargo fmt`/`
 - **Watcher-Schluessel**: `server_identity_key` (main.rs) wird vom Watcher *und* vom Wechsel benutzt.
 - **Mixes**: `mix_pipeline::set_mixes_path` / `reset_mix_state` (Boot + Wechsel).
 - **P7**: nur `profile_switch::ProfileSwitcherHost { compact: bool }` einsetzen (benoetigt den Context aus `App`; rendert nichts im Legacy-Modus). Danach `#![allow(dead_code)]` oben in `profile_switch.rs` entfernen.
-- **Offen** (P10): `pot_minter_android::restart`, sofortiger Cookie-Refresh-Lauf und `yt_auto_refresh_started`-Reset je Profil fehlen noch (P10).
+- ~~Offen (P10)~~ erledigt, siehe „Stand P10“.
 
 ## Stand P8 (Konto hinzufuegen, Desktop)
 
@@ -223,6 +223,15 @@ Parallel-Regel: Qwen-Pakete im selben Checkout nach Crate trennen; `cargo fmt`/`
 - `cancel_yt_login()` schliesst ein noch offenes Anmeldefenster, wenn der Dialog verworfen wird (auch beim Schliessen nach Erfolg: dann No-op).
 - Android (P9): `start_yt_login_fresh` verhaelt sich dort wie `start_yt_login` (Cookie-Jar je Profil fehlt noch).
 - Neue i18n-Schluessel: `profile_add_hint`, `profile_add_signin`, `profile_add_waiting`, `profile_add_paste`, `profile_add_paste_button` (en + de).
+
+## Stand P10 (YT-Hintergrunddienste je Profil)
+
+- **Epoche + Besitzer** (`config::services`, getestet): globale `current_epoch()`/`bump_epoch()`/`epoch_is_current(e)` (von `ProfileSwitchCtx::apply` als Erstes hochgezaehlt, auch aus `spawn_forever`-Tasks lesbar) und `ServiceOwner` = (Epoche, Server-Id) unter dem ein Dienst gestartet wurde. `YtServices::for_config(&AppConfig)` entscheidet, welche Dienste ein Profil braucht (Profil ohne YT-Server -> keiner); `jar_matches_profile_account` verhindert, dass ein fremdes Konto (Browser, Android-Jar) die Cookies des Profils ersetzt (nur wenn beide `yt-`-Ids bekannt und verschieden).
+- **Schleifen** (`main.rs`): `yt_auto_refresh_started` & Co. sind jetzt `Signal<Option<ServiceOwner>>` (auto-refresh, OAuth, Browser-CDP, Android-`YtRefresh`; Keepalive-Identitaet traegt den Besitzer mit). Wechsel => neuer Besitzer => Effekt startet sofort eine neue Schleife (erster Durchlauf sofort), die alte beendet sich beim naechsten Aufwachen. Alle `run_*`-Funktionen pruefen nach dem `.await` `owner_holds`/`may_adopt_jar`, bevor sie in `config` schreiben.
+- **Minter:** desktop (wry) und Android (`PotMinter.kt`) laden bewusst *anonym* (`cookies` ist dort ungenutzt), haengen also an keinem Konto -> kein `restart` noetig; er startet nur, wenn ein YT-Server aktiv ist, und bleibt sonst untaetig.
+- **`spawn_forever`-Schreiber mit Epochen-Pruefung:** `mix_pipeline::run` (Relay-Antwort, Build, Publish; `RUNNING` wird beim Wechsel freigegeben und nur von der eigenen Epoche zurueckgesetzt), Radio-Nachladen `blend_into_upcoming` in `discover.rs`, `search_results.rs`, `track_menu.rs`.
+- **Bewusst nicht angefasst:** Download-Worker/Playlist-Download (globale Queue, kein Profilzustand), Jam-Schleife (eigener Zustand), Audio-Analyse-Schleife (liest `config` je Durchlauf, schreibt in gemeinsamen Vektor-Store).
+- **Offen:** Android-Gesamtbau ungeprueft; Cookie-Jar je Profil auf Android (P9), solange gilt der Konto-Abgleich als Schutz (fremdes Jar wird ignoriert, Re-Login noetig).
 
 ---
 

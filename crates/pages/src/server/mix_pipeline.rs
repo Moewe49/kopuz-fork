@@ -32,11 +32,18 @@ pub static MIX_STATE: GlobalSignal<MixState> = Signal::global(|| MixState::Idle)
 /// home screen mid-build, must not fire a second burst of radio requests.
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
-struct RunningGuard;
+/// Releases `RUNNING` when its pipeline ends. A pipeline that started for a
+/// profile that has since been left must not release the flag again: by then
+/// `reset_mix_state` freed it and the new profile's pipeline may hold it.
+struct RunningGuard {
+    epoch: u64,
+}
 
 impl Drop for RunningGuard {
     fn drop(&mut self) {
-        RUNNING.store(false, Ordering::SeqCst);
+        if config::services::epoch_is_current(self.epoch) {
+            RUNNING.store(false, Ordering::SeqCst);
+        }
     }
 }
 
@@ -81,8 +88,12 @@ pub fn mixes_path() -> std::path::PathBuf {
         .unwrap_or_else(|| mixes_dir().join("mixes.json"))
 }
 
-/// Forget the in-memory mix state (profile switch).
+/// Forget the in-memory mix state (profile switch). Also frees the "one
+/// pipeline at a time" flag: a build still running for the old profile is
+/// stale (it checks the profile epoch before every write) and must not keep
+/// the new profile's home screen from building its own.
 pub fn reset_mix_state() {
+    RUNNING.store(false, Ordering::SeqCst);
     *MIX_STATE.write() = MixState::Idle;
 }
 
@@ -167,7 +178,8 @@ pub fn start(
     if RUNNING.swap(true, Ordering::SeqCst) {
         return;
     }
-    let guard = RunningGuard;
+    let epoch = config::services::current_epoch();
+    let guard = RunningGuard { epoch };
 
     let conf = config.peek();
     let source = conf
@@ -239,6 +251,7 @@ pub fn start(
     dioxus::core::spawn_forever(async move {
         let _guard = guard;
         run(
+            epoch,
             mixes,
             relay,
             vectors_version,
@@ -255,6 +268,7 @@ pub fn start(
 
 #[allow(clippy::too_many_arguments)]
 async fn run(
+    epoch: u64,
     mut mixes: Signal<MixSet>,
     relay: relay::RelayConfig,
     vectors_version: u8,
@@ -268,6 +282,10 @@ async fn run(
     // The branching lives in `mixes::decide`, where it can be tested. A device
     // with no vectors reads, a device with vectors authors. A forced refresh
     // skips it: it has to build, not ask the relay for the set it already has.
+    // The pipeline spans several awaits. If the active profile changes meanwhile,
+    // everything it still holds (mix file path, signal, relay answers) belongs
+    // to the profile that was left: it must not record or show any of it.
+    let stale = move || !config::services::epoch_is_current(epoch);
     let mut action = if force {
         MixAction::Build
     } else {
@@ -278,7 +296,11 @@ async fn run(
         if mixes.peek().mixes.is_empty() {
             *MIX_STATE.write() = MixState::Loading;
         }
-        let delivered = match relay::client::get(&relay, relay::KEY_MIXES, have).await {
+        let fetched = relay::client::get(&relay, relay::KEY_MIXES, have).await;
+        if stale() {
+            return;
+        }
+        let delivered = match fetched {
             // Already current, and that answer cost a few hundred bytes.
             Ok(relay::Fetched::Unchanged) => true,
             Ok(relay::Fetched::Value(stored)) => {
@@ -336,6 +358,9 @@ async fn run(
             Some(set) => set,
             None => mixes::generate(&anchors, &cookies, now, &exclude).await,
         };
+        if stale() {
+            return;
+        }
         built.source = source.clone();
         if built.mixes.is_empty() && force && !mixes.peek().mixes.is_empty() {
             // A refresh that came back empty (offline, throttled) must not
@@ -363,7 +388,11 @@ async fn run(
     if mixes::should_publish(&mixes.peek(), vectors_version, relay.is_configured()) {
         let held = mixes.peek().clone();
         if let Ok(text) = serde_json::to_string(&held) {
-            match relay::client::put(&relay, relay::KEY_MIXES, text.as_bytes()).await {
+            let put = relay::client::put(&relay, relay::KEY_MIXES, text.as_bytes()).await;
+            if stale() {
+                return;
+            }
+            match put {
                 Ok(stored) => {
                     let mut confirmed = held;
                     confirmed.relay_version = stored.version;
