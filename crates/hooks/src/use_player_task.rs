@@ -386,7 +386,7 @@ pub fn use_player_task(ctrl: PlayerController) {
         #[cfg(target_os = "macos")]
         let mut last_now_playing_refresh = web_time::Instant::now();
         let mut last_lyrics_prefetch_track: Option<String> = None;
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
         let mut last_stream_prefetch_track: Option<String> = None;
         // Dedup key for the ahead-of-time autoradio continuation fetch, so the
         // per-tick check spawns it once — keyed by (play generation, queue len)
@@ -456,9 +456,19 @@ pub fn use_player_task(ctrl: PlayerController) {
                         eprintln!("[exo-driver] reconcile -> idx {idx}");
                         ctrl.reconcile_exo_current(idx);
                     }
-                    ctrl.is_playing.set(update.playing);
-                    ctrl.current_song_progress
-                        .set((update.position_ms / 1000).max(0) as u64);
+                    // Write only on a real change. A Dioxus `set` always
+                    // notifies, even with an equal value, so writing these every
+                    // 250ms tick re-rendered the bottom bar, the fullscreen
+                    // player and the Discover cards four times a second and
+                    // re-ran the queue-snapshot effect (a full queue compare)
+                    // just as often. Progress only moves once a second anyway.
+                    if *ctrl.is_playing.peek() != update.playing {
+                        ctrl.is_playing.set(update.playing);
+                    }
+                    let progress_secs = (update.position_ms / 1000).max(0) as u64;
+                    if *ctrl.current_song_progress.peek() != progress_secs {
+                        ctrl.current_song_progress.set(progress_secs);
+                    }
                     // The native engine hit the true end of the queue → continue
                     // with autoradio (seeded from the whole finished playlist).
                     // This runs on the Dioxus thread, so it only fires when the
@@ -543,7 +553,11 @@ pub fn use_player_task(ctrl: PlayerController) {
                 // crossfade off) isn't a cold ~3s resolve — it's already cached
                 // by the time the player asks for it. YT tracks only; local and
                 // Jellyfin/Subsonic files don't go through the slow resolve.
-                #[cfg(not(target_arch = "wasm32"))]
+                // Not on Android: the exo engine thread already keeps a resolved
+                // look-ahead window, so this only raced it with a duplicate
+                // resolve — run on the UI executor, parsing YouTube's player
+                // JSON on the thread that should be drawing.
+                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
                 if let Some(next) = ctrl.get_track_at(*ctrl.current_queue_index.read() + 1) {
                     let next_path = next.path.to_string_lossy().to_string();
                     if next_path.starts_with("ytmusic:")
