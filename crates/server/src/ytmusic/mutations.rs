@@ -8,7 +8,8 @@ use super::clients::{ORIGIN_YOUTUBE_MUSIC, WEB_REMIX};
 
 async fn post(endpoint: &str, body: Value, cookies: &str) -> Result<Value, String> {
     let client = WEB_REMIX;
-    let req = super::innertube::http_client().clone()
+    let req = super::innertube::http_client()
+        .clone()
         .post(format!(
             "{ORIGIN_YOUTUBE_MUSIC}/youtubei/v1/{endpoint}?prettyPrint=false"
         ))
@@ -76,7 +77,9 @@ pub async fn add_to_playlist(
             "addedVideoId": video_id,
         }],
     });
-    post("browse/edit_playlist", body, cookies).await.map(|_| ())
+    post("browse/edit_playlist", body, cookies)
+        .await
+        .map(|_| ())
 }
 
 /// Add MANY videos to a playlist in a single `edit_playlist` request. YouTube's
@@ -101,7 +104,9 @@ pub async fn add_videos_to_playlist(
         "playlistId": playlist_id,
         "actions": actions,
     });
-    post("browse/edit_playlist", body, cookies).await.map(|_| ())
+    post("browse/edit_playlist", body, cookies)
+        .await
+        .map(|_| ())
 }
 
 /// Remove a video from a user playlist by video ID. (YT's API also
@@ -122,7 +127,9 @@ pub async fn remove_from_playlist(
             "removedVideoId": video_id,
         }],
     });
-    post("browse/edit_playlist", body, cookies).await.map(|_| ())
+    post("browse/edit_playlist", body, cookies)
+        .await
+        .map(|_| ())
 }
 
 /// Create a new playlist with an optional initial set of video IDs.

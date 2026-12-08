@@ -59,7 +59,7 @@ mod window_state;
 #[cfg(target_os = "windows")]
 mod windows_titlebar;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn migrate_legacy_locations() {
     let Some(dirs) = directories::ProjectDirs::from("com", "temidaradev", "kopuz") else {
         return;
@@ -792,12 +792,100 @@ fn sweep_update_leftovers() {
     }
 }
 
+/// Keeps input events that no Android handler needs away from Dioxus.
+///
+/// Dioxus delivers every DOM event of a type that has a listener anywhere in
+/// the tree as a *synchronous* XHR to Rust (wry's shouldInterceptRequest on
+/// Android): the WebView's UI thread blocks until the VirtualDom has handled
+/// it, ~8 ms per event on a Pixel. The app tree always carries desktop-only
+/// mouse listeners (sidebar resize grips, row mouse-drag), so every tap paid a
+/// blocking round-trip for its touch-synthesized `mousedown` and `mouseup`
+/// before the `click` even started, and every scroll over a track list paid one
+/// per `touchmove` frame.
+///
+/// - Touch-synthesized mouse events stop at the window (a real mouse still gets
+///   through). `click`, `contextmenu` and the touch events are untouched, as
+///   are default actions (focus, `:active`).
+/// - `touchmove`: every handler in the app only asks "has the finger moved past
+///   the 10 px slop?" (to cancel a long-press), so only the first move past it
+///   is forwarded per touch.
+/// - Touch events are delivered to Rust *asynchronously*. Their handlers only
+///   arm or cancel the long-press timer; none needs the browser to wait for a
+///   `preventDefault` (the click handlers already swallow the click after a
+///   long-press). That takes the blocking round-trip off `touchstart` and
+///   `touchend` of every tap. Clicks and everything else stay synchronous.
+///   If a future Dioxus no longer exposes `window.interpreter` the hook simply
+///   never fires and events go the normal way.
+///
+/// Runs from `<head>`, before the interpreter registers its listeners, and
+/// again on any WebView reload.
+#[cfg(target_os = "android")]
+const ANDROID_INPUT_FILTER: &str = r#"<script>
+(function () {
+  function synthetic(e) {
+    return e.sourceCapabilities ? e.sourceCapabilities.firesTouchEvents : true;
+  }
+  ["mousedown", "mouseup", "mousemove", "mouseover", "mouseout"].forEach(function (t) {
+    window.addEventListener(t, function (e) {
+      if (synthetic(e)) e.stopImmediatePropagation();
+    }, true);
+  });
+  var SLOP = 10, x0 = 0, y0 = 0, sent = false;
+  window.addEventListener("touchstart", function (e) {
+    var t = e.touches[0];
+    if (t) { x0 = t.clientX; y0 = t.clientY; }
+    sent = false;
+  }, true);
+  window.addEventListener("touchmove", function (e) {
+    var t = e.touches[0];
+    if (!sent && t && Math.hypot(t.clientX - x0, t.clientY - y0) > SLOP) {
+      sent = true;
+      return;
+    }
+    e.stopImmediatePropagation();
+  }, true);
+
+  var ASYNC = { touchstart: 1, touchend: 1, touchmove: 1, touchcancel: 1 };
+  function sendAsync(path, body) {
+    var bytes = new TextEncoder().encode(JSON.stringify(body));
+    var bin = "";
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    var xhr = new XMLHttpRequest();
+    xhr.open("POST", path, true);
+    xhr.setRequestHeader("Content-Type", "application/json");
+    xhr.setRequestHeader("dioxus-data", btoa(bin));
+    xhr.send();
+  }
+  function patch(ip) {
+    if (!ip || typeof ip.sendSerializedEvent !== "function" || ip.__kzAsyncTouch) return;
+    var orig = ip.sendSerializedEvent;
+    ip.sendSerializedEvent = function (body) {
+      if (body && ASYNC[body.name] && !this.liveview && this.eventsPath) {
+        sendAsync(this.eventsPath, body);
+        return undefined;
+      }
+      return orig.apply(this, arguments);
+    };
+    ip.__kzAsyncTouch = true;
+  }
+  var current;
+  try {
+    Object.defineProperty(window, "interpreter", {
+      configurable: true,
+      enumerable: true,
+      get: function () { return current; },
+      set: function (v) { current = v; patch(v); }
+    });
+  } catch (err) {}
+})();
+</script>"#;
+
 /// Passed by the updater to the new process it starts.
 #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
 const RELAUNCHED_ARG: &str = "--relaunched-after-update";
 
 /// Title of the main window; also what the single-instance guard looks for.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 const WINDOW_TITLE: &str = "Kopuz";
 
 /// Returns false when another Kopuz already runs (and has been brought to the
@@ -892,9 +980,13 @@ fn update_button(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn persist_config_snapshot(mut config_snapshot: config::AppConfig, path: std::path::PathBuf) {
+fn persist_config_snapshot(config_snapshot: config::AppConfig, path: std::path::PathBuf) {
     #[cfg(not(target_os = "android"))]
-    window_state::overlay(&mut config_snapshot);
+    let config_snapshot = {
+        let mut snapshot = config_snapshot;
+        window_state::overlay(&mut snapshot);
+        snapshot
+    };
     spawn(async move {
         let result = tokio::task::spawn_blocking(move || config_snapshot.save(&path)).await;
         match result {
@@ -1265,8 +1357,12 @@ fn build_queue_state_snapshot(
     shuffle_order: &[usize],
     shuffle_enabled: bool,
 ) -> Option<PersistedQueueState> {
-    let (current_idx, progress_secs) =
-        queue_state_position(queue, current_queue_index, current_song_progress, is_playing)?;
+    let (current_idx, progress_secs) = queue_state_position(
+        queue,
+        current_queue_index,
+        current_song_progress,
+        is_playing,
+    )?;
 
     Some(PersistedQueueState {
         version: 1,
@@ -1288,7 +1384,7 @@ fn read_titlebar_mode_from_disk() -> config::TitlebarMode {
         .unwrap_or_default()
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn thumb_cache_path(file_path: &str) -> std::path::PathBuf {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -1297,7 +1393,7 @@ fn thumb_cache_path(file_path: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("rusic_thumb_{:016x}.jpg", hash))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn hq_cache_path(file_path: &str) -> std::path::PathBuf {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -1307,7 +1403,7 @@ fn hq_cache_path(file_path: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("rusic_hq_{:016x}.jpg", hash))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn make_thumbnail(raw: &[u8], cache_path: &std::path::Path) -> Option<Vec<u8>> {
     use image::codecs::jpeg::JpegEncoder;
     let img = image::load_from_memory(raw).ok()?;
@@ -1326,7 +1422,7 @@ fn make_thumbnail(raw: &[u8], cache_path: &std::path::Path) -> Option<Vec<u8>> {
 
 // Returns Some(compressed) when the image exceeded the size/dimension limit,
 // or None when the original is already small enough to serve as-is.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn make_hq_image(raw: &[u8], cache_path: &std::path::Path) -> Option<Vec<u8>> {
     use image::codecs::jpeg::JpegEncoder;
     const SIZE_LIMIT: usize = 2 * 1024 * 1024; // 2 MB
@@ -1694,6 +1790,7 @@ fn main() {
 
         let config = dioxus::mobile::Config::new()
             .with_background_color((0, 0, 0, 255))
+            .with_custom_head(ANDROID_INPUT_FILTER.to_string())
             // artwork://local?p=<percent-encoded-absolute-path> — the Android WebView mostly
             // receives base64 data URLs from utils, but keep a synchronous handler for any
             // code path that still emits artwork:// URLs.
@@ -1784,12 +1881,21 @@ fn App() -> Element {
     // returns the printed result. No external JS runtime, no yt-dlp, no
     // botguard — the decipher path uses the engine already loaded for the UI.
     use_hook(|| {
+        // The solver loop below sleeps with the activity on Android; this lets
+        // the engine fail fast there instead of making each resolve time out.
+        server::ytmusic::decipher::set_ui_awake_probe(player::systemint::ui_visible);
         let (engine, mut rx) = server::ytmusic::decipher::webview_channel();
         if server::ytmusic::decipher::set_engine(engine).is_err() {
             eprintln!("[yt-decipher] engine already registered — webview solver not active");
         }
         spawn(async move {
             while let Some(req) = rx.recv().await {
+                // The caller gave up already (it timed out while this executor
+                // was suspended in the background): don't burn UI time on it
+                // when the app comes back.
+                if req.reply.is_closed() {
+                    continue;
+                }
                 // Always send exactly one message back: the printed result, or
                 // the JS error prefixed with a NUL marker. Without the
                 // try/catch a throwing solver would never call `dioxus.send`
@@ -2695,7 +2801,14 @@ fn App() -> Element {
         if unchanged {
             return;
         }
-        let queue_state = build_queue_state_snapshot(&queue_ref, index, progress, playing, &shuffle_order_ref, shuffle_enabled);
+        let queue_state = build_queue_state_snapshot(
+            &queue_ref,
+            index,
+            progress,
+            playing,
+            &shuffle_order_ref,
+            shuffle_enabled,
+        );
         drop(queue_ref);
         drop(shuffle_order_ref);
         pending_queue_state_snapshot.set(queue_state);
@@ -3114,25 +3227,32 @@ fn App() -> Element {
                     .await;
                 }
 
-                current_lib.tracks.retain(|t| {
-                    let in_configured_root = configured_dirs.iter().any(|d| t.path.starts_with(d));
-                    let in_scannable_root = scannable_dirs.iter().any(|d| t.path.starts_with(d));
-
-                    in_configured_root && (!in_scannable_root || t.path.exists())
-                });
-
-                let valid_album_ids: std::collections::HashSet<_> = current_lib
-                    .tracks
-                    .iter()
-                    .map(|t| t.album_id.clone())
-                    .collect();
-                current_lib
-                    .albums
-                    .retain(|a| valid_album_ids.contains(&a.id));
+                // One `exists()` stat per track: off the UI thread.
+                let prune_dirs = configured_dirs.clone();
+                let prune_scannable = scannable_dirs.clone();
+                let Ok(pruned) = tokio::task::spawn_blocking(move || {
+                    let mut lib = current_lib;
+                    lib.tracks.retain(|t| {
+                        let in_configured_root = prune_dirs.iter().any(|d| t.path.starts_with(d));
+                        let in_scannable_root =
+                            prune_scannable.iter().any(|d| t.path.starts_with(d));
+                        in_configured_root && (!in_scannable_root || t.path.exists())
+                    });
+                    let valid_album_ids: std::collections::HashSet<_> =
+                        lib.tracks.iter().map(|t| t.album_id.clone()).collect();
+                    lib.albums.retain(|a| valid_album_ids.contains(&a.id));
+                    lib
+                })
+                .await
+                else {
+                    return;
+                };
+                let current_lib = pruned;
 
                 // Show the library immediately — before any cover fetching.
+                // The library effect persists every change off the UI thread;
+                // this used to also save the (MB-sized) JSON synchronously here.
                 library.set(current_lib.clone());
-                let _ = current_lib.save(&lib_path());
 
                 // Surface downloaded server-playlist folders
                 // (<download dir>/<Playlist Name>/) as Local playlists, so a
@@ -3168,9 +3288,10 @@ fn App() -> Element {
                             report.missing,
                             report.errors,
                         );
-                        let merged_lib = {
+                        // Writing the library signal is enough: its effect
+                        // saves the new state off the UI thread.
+                        {
                             let mut current = library.write();
-                            let mut changed = false;
 
                             for fetched_album in lib.albums.iter() {
                                 let Some(fetched_cover) = fetched_album.cover_path.clone() else {
@@ -3186,15 +3307,8 @@ fn App() -> Element {
                                 if current_album.cover_path.is_none() && !current_album.manual_cover
                                 {
                                     current_album.cover_path = Some(fetched_cover);
-                                    changed = true;
                                 }
                             }
-
-                            changed.then(|| current.clone())
-                        };
-
-                        if let Some(merged_lib) = merged_lib {
-                            let _ = merged_lib.save(&lib_path());
                         }
                     });
                 } else {
@@ -3205,8 +3319,7 @@ fn App() -> Element {
                 current_lib.tracks.clear();
                 current_lib.albums.clear();
                 current_lib.root_paths.clear();
-                library.set(current_lib.clone());
-                let _ = current_lib.save(&lib_path());
+                library.set(current_lib);
             }
         });
     });

@@ -134,9 +134,15 @@ pub async fn resolve(video_id: &str, cookies: Option<&str>) -> Result<YtStreamIn
         // failed" and tracks sat at 0:00 — while the decipher stream that would
         // have played was skipped unattempted.
         //
-        // So the only honest signal is whether ANDROID_VR+pot recently produced
-        // a playable stream.
-        let skip = uid.as_deref().is_some_and(known_non_premium) && pot_path_recently_worked();
+        // So the only honest signal is whether a pot-free fallback — VISIONOS
+        // or ANDROID_VR+pot — recently produced a playable stream.
+        //
+        // Also skip it while the solver cannot answer (Android app in the
+        // background): the attempt would cost a watch-page fetch plus a
+        // WEB_REMIX request only to fail — and before the solver knew about the
+        // background it stalled every resolve 5-25 s (car-drive log, 2026-12-08).
+        let skip = (uid.as_deref().is_some_and(known_non_premium) && pot_path_recently_worked())
+            || !decipher::solver_ready();
         if !skip {
             match try_native_decipher(video_id, cookies).await {
                 Ok(info) if is_premium_itag(info.itag) => {
@@ -199,6 +205,13 @@ pub async fn resolve(video_id: &str, cookies: Option<&str>) -> Result<YtStreamIn
     {
         Ok(json) if PlayabilityStatus::from_response(&json) == PlayabilityStatus::Ok => {
             if let Some(info) = pick_plain_format(&json, VISIONOS) {
+                // A pot-free path delivering streams is the same proof the
+                // decipher skip above waits for. Without this, a non-Premium
+                // account (whose streams always come from here, so the pot
+                // path never runs) paid a WEB_REMIX request plus a decipher
+                // per track only to discard it: every window fill resolved
+                // each song twice.
+                remember_pot_path_worked();
                 return Ok(info);
             }
             tracing::warn!("[yt-player] {video_id} VISIONOS: no plain audio format");

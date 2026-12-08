@@ -162,7 +162,10 @@ fn main() {
         res.set("FileDescription", "Kopuz - music player");
         res.set("ProductName", "Kopuz");
         res.set("CompanyName", "Temidaradev");
-        res.set("LegalCopyright", "Copyright (c) 2026 Temidaradev. MIT License.");
+        res.set(
+            "LegalCopyright",
+            "Copyright (c) 2026 Temidaradev. MIT License.",
+        );
         res.set("InternalName", "kopuz.exe");
         res.set("OriginalFilename", "kopuz.exe");
         res.compile().expect("failed to compile Windows resources");
@@ -243,7 +246,10 @@ fn main() {
     // 4b. FileProvider path config for the in-app updater's install Intent.
     //     copy_str creates res/xml/ as needed.
     copy_str(
-        &main_dir.join("res").join("xml").join("kopuz_file_paths.xml"),
+        &main_dir
+            .join("res")
+            .join("xml")
+            .join("kopuz_file_paths.xml"),
         FILE_PROVIDER_PATHS,
     );
 
@@ -292,7 +298,10 @@ fn patch_gradle_deps(module_dir: &Path) {
                 }
             })
             .collect();
-        let block = format!("\n\n{GRADLE_MARKER}\ndependencies {{\n{}\n}}\n", lines.join("\n"));
+        let block = format!(
+            "\n\n{GRADLE_MARKER}\ndependencies {{\n{}\n}}\n",
+            lines.join("\n")
+        );
         if let Err(e) = fs::write(&path, format!("{src}{block}")) {
             warn(&format!("cannot patch {}: {e}", path.display()));
         }

@@ -1,11 +1,15 @@
 package com.temidaradev.kopuz
 
+import android.annotation.TargetApi
 import android.app.Dialog
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
 import android.webkit.WebViewClient
 
@@ -25,6 +29,8 @@ import android.webkit.WebViewClient
  * YT backend speaks, so the cookies we capture are exactly the ones it needs.
  */
 object YtLogin {
+    private const val TAG = "YtLogin"
+
     // Implemented in Rust (player::systemint::android). Empty string = cancelled.
     @JvmStatic external fun nativeOnYtCookies(cookies: String)
 
@@ -75,6 +81,16 @@ object YtLogin {
         }
 
         web.webViewClient = object : WebViewClient() {
+            // Shared renderer died: returning true keeps the app (and playback) alive.
+            // The sign-in page is dead too, so close the dialog; the dismiss listener
+            // destroys the view and reports a cancel to Rust.
+            @TargetApi(Build.VERSION_CODES.O)
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                Log.w(TAG, "renderer gone (crashed=${detail.didCrash()}) — closing sign-in")
+                dialog.dismiss()
+                return true
+            }
+
             override fun onPageFinished(view: WebView, url: String) {
                 if (finished) return
                 cookies.flush()

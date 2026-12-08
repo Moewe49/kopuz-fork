@@ -295,10 +295,10 @@ pub async fn native_search(query: &str, limit: usize) -> Result<Vec<Track>, Stri
             .await
             .map_err(|e| format!("sc search: {e}"))?;
         if resp.status() == reqwest::StatusCode::UNAUTHORIZED && attempt == 0 {
+            last_status = Some(resp.status());
             invalidate_client_id();
             continue;
         }
-        last_status = Some(resp.status());
         let val: Value = resp
             .error_for_status()
             .map_err(|e| format!("sc search http: {e}"))?

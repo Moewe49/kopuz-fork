@@ -5,7 +5,13 @@ Vendored solver scripts
 yt-dlp's `yt_dlp_ejs` package and are NOT covered by Kopuz's license.
 
   Source:  https://github.com/yt-dlp/ejs  (shipped via the yt_dlp_ejs PyPI/pip package)
+  Version: 0.9.0 (release assets yt.solver.lib.min.js / yt.solver.core.min.js)
   License: The Unlicense (public domain dedication)
+
+Since 0.9.0 `core.min.js` loads its dependencies with `require("meriyah")` /
+`require("astring")` and exports the solver as `jsc.default`. `mod.rs` wraps
+it in a function that supplies a scoped `require` backed by `lib`, so no
+global `require` leaks into the WebView page.
 
 `lib.min.js` is a bundle that additionally embeds:
 

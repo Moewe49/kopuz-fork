@@ -325,7 +325,7 @@ fn decode_body(bytes: &[u8]) -> Result<SharedPlaylist, String> {
         Some(&VERSION) => decode_v2(&bytes[1..])?,
         // v1 was UTF-8 text beginning with the ASCII digit '1'. Codes from it
         // may already be sitting in someone's chat history.
-        Some(b'1') => decode_v1(&bytes)?,
+        Some(b'1') => decode_v1(bytes)?,
         Some(other) => {
             return Err(format!(
                 "This link was made by a different Kopuz version (format {other}) — update and try again."

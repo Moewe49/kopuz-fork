@@ -38,8 +38,52 @@ Zwei adversariale Review-Workflows (8 + 11 bestaetigte Funde) eingearbeitet. Abn
 (vorher 30s-Haenger), Weiter aktiv; "Play Next" + Skip -> UI "Break My Heart" = MediaSession-Metadaten, UI folgte
 4s vor der beschaeftigten Engine (apply_live_ui); Bildschirm aus + `deviceidle force-idle` (deep IDLE): Songwechsel
 ohne Aufwecken, naechster Song in Doze aufgeloest. Geraet zurueckgesetzt (battery reset, deviceidle unforce).
+Runde 10 (PR #14, Branch perf/android-ui-freeze): Android-Freezes. Ursache gemessen per CDP-Longtasks im Dioxus-
+WebView (Target https://dioxus.index.html): 0.7.132 blockierte den UI-JS-Thread 13,7s von 35,8s (21 Bloecke bis 735ms)
+= je ein sig/n-Decipher, der den ganzen 2,5-MB-base.js per document::eval im UI-Thread parste - und am aktuellen
+Player (4478f82b) scheiterte (ejs veraltet). Fix: residenter Solver im Web Worker (Player 1x pro Build, sig/n-Fkt.
+gecacht, Fehl-Build gecacht), ejs 0.9.0 (require-Shim), Android-Treiber setzt Signale nur bei Aenderung, kein Prewarm
+auf Android, VISIONOS-Erfolg erlaubt Decipher-Skip (vorher jeder Track doppelt aufgeloest), Solver-Wartezeit begrenzt
+(25s, danach "asleep" + 5s-Probe/min) - der unbegrenzte Wait konnte die Exo-Engine im Hintergrund blockieren ->
+Fenster leer, kein Weiter-Button (User-Befund im Auto). Nachher: 1 Longtask 66ms in 36s, 1 Resolve pro Track,
+Skips per Medientaste bei Bildschirm aus OK. Laptop ohne Toolchain: Tools portabel in C:\Users\nikla\tools, APK via CI.
+
+Runde 11 (Branch refactor/drive-log-cleanup, auf PR #14): Auswertung Autofahrt 2026-12-08 (logcat vom Pixel,
+App-Build ~858924aa, Prozess 23325, Fahrt 12:43-13:36). R10-T1 BESTANDEN: 53 min Song-Radio bei Bildschirm aus,
+18 Songwechsel ohne Haenger, 5x KEYCODE_MEDIA_NEXT vom Auto -> Audio wechselte jeweils in <0,7s.
+Funde: (1) 14x Decipher-Versuch im Hintergrund, 9x 5s-Probe + 2x 25s-Timeout, danach erst VISIONOS -> Engine-Thread
+blockiert, Medientaste kam bei der Engine bis 15s spaet an (13:20:55 -> 13:21:09). Ursache: Tier-Memo (5 min) laeuft
+ab und kann ohne Solver nie neu gelernt werden. (2) Fensterfuellung 20 Tracks seriell = 11s, Skip 6s verzoegert.
+(3) Queue-Ende: ~3s Stille bis Autoradio (R10-T2 bestaetigt). (4) 14:25 App pausiert+eingefroren -> lmkd killt den
+WebView-Renderer -> Chromium beendet die ganze App ("wasn't handled by all associated webviews").
+(5) Nebenbei: YtRefresh laedt alle 12 min Google-Seiten ("not signed in"), PotMinter alle ~5 min youtube.com im
+Hintergrund (Renderer-Speicher); Relay 192.168.0.220 unterwegs nicht erreichbar (harmlos).
 
 ## Offene Pakete
+
+| ID | Ziel | Dateien | Wer | Status | Abnahme |
+|----|------|---------|-----|--------|---------|
+| R11-S1 | Decipher im Hintergrund ueberspringen (Fund 1) | decipher/mod.rs, player.rs, systemint, MainActivity.kt, main.rs | Claude | fertig 09d4cfd5 | cargo test -p server --lib (137 gruen), cargo check -p kopuz |
+| R11-S2/S3 | Fenster parallel aufloesen (buffered 4) + Autoradio-Fortsetzung beim letzten Track anhaengen (Fund 2+3) | hooks/android_exo.rs | Sonnet (Worktree) | gemergt 503cb545 + Review-Fixes a110b31d (6 Funde: Anfragerate pro Slot, Append vor UI-Edit uebernehmen, play() vergisst alte Radio, Warm-up nach Speichern, kein Doppel-Fetch, kein Append im Stall); hooks 64 Tests, CI gruen, GERAETETEST BESTANDEN | cargo test -p hooks --lib + CI mobile + Geraet |
+| R11-S4 | Renderer-Tod ueberleben: onRenderProcessGone in allen WebViews (Fund 4) | PotMinter/YtRefresh/YtLogin.kt, Patch fuer wry RustWebViewClient, Justfile | Sonnet (Worktree) | gemergt c05a8992 (Kotlin ungetestet, Toasts nur englisch) | Patch-Skript idempotent, CI mobile, Geraet: chrome://crash |
+| R11-Q1 | queue_list_view: 6x row_drop_index-Block -> Closure | components/src/queue_list_view.rs:270,741,756,794,811,830,871 | Qwen PC | fertig d67bf3ce (~5 min) | cargo check -p components |
+| R11-Q2 | settings: 4x ReplayGain-Update -> fn update_replay_gain | pages/src/settings.rs:169,1322-1370 | Qwen FW | fertig 1d3ec3e3 (~5 min) | cargo check -p pages |
+| R11-R1 | use_player_controller.rs (3089 Z.) aufteilen; play_track_local_engine (Z.709-2116, 1400 Z.) in benannte Teile + Signal-Buendel statt 20x `let mut x = self.x` | hooks/src/use_player_controller.rs | Sonnet (Worktree) | fertig 639d3c7c+73c30563: 3131 -> 1725 Z. + use_player_controller/{playback 380, stream 652, scrobbling 232}; laengste Fn 1409 -> 54 Z.; `let mut ctrl = *self` statt 20 Signal-Kopien; Review: Desktop aequivalent, 1 wasm-Abweichung -> 702a9507 | cargo test -p hooks --lib 64 gruen, cargo check -p kopuz; Desktop-Lauf durch User offen |
+| R11-Q3 | components: 15 Clippy-Funde (8x unwrap nach is_some in header.rs, 3x clamp, 2x Copy-clone, from_ref) | components/src/{header,download_overlay,lyrics_view,rightbar,playlist_detail,queue_list_view,playlist_share}.rs | Qwen PC | fertig b351431a (~4 min) | clippy -p components ohne die Funde |
+| R11-Q4 | pages/utils/reader: 16 Clippy-Funde (Copy-clone, let-else->?, map_while, sort_by_key, collapsible_if, strip_prefix) | siehe Auftrag im Thread | Qwen FW abgebrochen (15 min ohne Edit, Kontext voll) -> clippy --fix + Qwen PC Q4a 33d95f09; Q4b utils/reader c9d236f4 (Qwen PC) | clippy + cargo test -p utils -p reader |
+| R11-T1 | Geraetetest APK a110b31d (Pixel, Bildschirm aus, battery unplug): Fenster in 4er-Wellen ~10s, Hintergrund-Resolve 0,15s direkt VISIONOS (vorher 5-25s), Medientaste -> Engine <1,1s, letzter Track #61 -> "radio ahead: appended 117 tracks" nach 5,6s, App vorn -> Adopt{61} ohne Abbruch | – | Claude | BESTANDEN; Renderer-Kill nicht testbar ohne root | logcat |
+| R11-T2 | Realtest Auto (User) mit neuem APK | – | User | offen | – |
+
+- R10-T2 -> R11-S3.
+
+Naechste Schritte (Runde 11 Rest):
+1. User: Desktop-Kurztest (lokaler Track, YT-Track, Radio, Crossfade-Skip, Scrobble) wegen R1-Umbau; Auto-Realtest mit APK a110b31d+.
+2. wasm32-Build war schon vor R11 kaputt (getrandom 0.2 ohne Feature "js") - nicht von R1, aber wasm-Pfad ist ungeprueft.
+3. RendererRecovery-Toasts sind englisch hartkodiert -> i18n-Keys (Claude, dann Qwen fuer Locales mit vorgegebenem Text).
+4. Restliche Clippy-Funde = Designfragen: too_many_arguments (pages home.rs:1068/1527, download_manager.rs:608, player.rs:825),
+   type_complexity player.rs:144-165, identical blocks pages/local/home.rs:771, .clippy.toml verweist auf dioxus_signals::Write.
+5. Fund 5 der Fahrt (YtRefresh alle 12 min / PotMinter ~5 min Seitenladen im Hintergrund) nicht angefasst - Speicherdruck auf den Renderer.
+6. android_exo.rs ist jetzt ~1900 Z. - naechster Kandidat zum Aufteilen (refill/radio/events), erst nach Auto-Test.
 
 - R9-T2 Realtest im Auto (User): Akku, Mobilfunk, Bildschirm aus, gesuchter Song -> 2. Song startet allein.
 - R9-T3 (optional, Claude): Suchfeld reagiert erst auf IME-Commit; ggf. oninput/compositionend pruefen.

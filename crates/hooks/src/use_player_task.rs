@@ -60,6 +60,9 @@ static BG_CMD_RX: std::sync::OnceLock<std::sync::Mutex<std::sync::mpsc::Receiver
     std::sync::OnceLock::new();
 static BG_NOTIFY: std::sync::OnceLock<tokio::sync::Notify> = std::sync::OnceLock::new();
 
+/// Platforms whose media controls arrive on a foreign thread (macOS run loop,
+/// Linux MPRIS, Android JNI) queue them here; Windows SMTC is awaited directly.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
 fn init_bg_channel() {
     BG_CMD_TX.get_or_init(|| {
         let (tx, rx) = std::sync::mpsc::channel::<BgCmd>();
@@ -109,7 +112,8 @@ fn nudge_event_loop() {
 ///
 /// Kept alongside `listen_counts` rather than replacing it: the activity page
 /// reads that map, and a rename would be churn for no gain.
-#[cfg(not(target_arch = "wasm32"))]
+/// Desktop only: on Android plays are recorded by the exo engine itself.
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 fn record_play(config: &mut AppConfig, track_id: &str, track: &reader::models::Track) {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -227,18 +231,18 @@ pub fn use_player_task(ctrl: PlayerController) {
     let mut discord_cover_resolving_for = use_signal(String::new);
     #[cfg(not(target_arch = "wasm32"))]
     let mut discord_cover_sent = use_signal(|| false);
-    /// The elapsed position we last told Discord in a "now playing" update.
-    /// Discord derives its progress bar from that one timestamp and animates it
-    /// against the wall clock, so where the bar *currently* sits is
-    /// `last_sent_progress + (now − last_presence_send)`. Comparing the real
-    /// position to that predicted spot is how a seek is caught — and unlike a
-    /// tick-to-tick delta (the old approach), the divergence PERSISTS until we
-    /// re-send, so a seek is never lost just because it happened inside the
-    /// resend cooldown (which is exactly why scrubbing "did nothing" on Discord).
+    // The elapsed position we last told Discord in a "now playing" update.
+    // Discord derives its progress bar from that one timestamp and animates it
+    // against the wall clock, so where the bar *currently* sits is
+    // `last_sent_progress + (now − last_presence_send)`. Comparing the real
+    // position to that predicted spot is how a seek is caught — and unlike a
+    // tick-to-tick delta (the old approach), the divergence PERSISTS until we
+    // re-send, so a seek is never lost just because it happened inside the
+    // resend cooldown (which is exactly why scrubbing "did nothing" on Discord).
     #[cfg(not(target_arch = "wasm32"))]
     let mut last_sent_progress: Signal<u64> = use_signal(|| 0);
-    /// When the last activity was pushed. Discord rate-limits activity updates,
-    /// and dragging the scrubber would otherwise fire one per tick.
+    // When the last activity was pushed. Discord rate-limits activity updates,
+    // and dragging the scrubber would otherwise fire one per tick.
     #[cfg(not(target_arch = "wasm32"))]
     let mut last_presence_send: Signal<Option<web_time::Instant>> = use_signal(|| None);
     // True while the last presence update failed (Discord closed / not yet
@@ -386,7 +390,7 @@ pub fn use_player_task(ctrl: PlayerController) {
         #[cfg(target_os = "macos")]
         let mut last_now_playing_refresh = web_time::Instant::now();
         let mut last_lyrics_prefetch_track: Option<String> = None;
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
         let mut last_stream_prefetch_track: Option<String> = None;
         // Dedup key for the ahead-of-time autoradio continuation fetch, so the
         // per-tick check spawns it once — keyed by (play generation, queue len)
@@ -395,8 +399,12 @@ pub fn use_player_task(ctrl: PlayerController) {
         let mut autoradio_prefetched_for: Option<(usize, usize)> = None;
 
         async move {
+            // The cpal engine's progress / crossfade / dead-stream bookkeeping.
+            // Android advances in ExoPlayer and needs none of it.
+            #[cfg(not(target_os = "android"))]
             let mut last_progress_secs: u64 = u64::MAX;
             let mut prev_playing = false;
+            #[cfg(not(target_os = "android"))]
             let mut crossfade_triggered_for_gen: Option<usize> = None;
             // How many tracks in a row have "finished" almost the instant they
             // started — the signature of a stream that resolved but then 403'd on
@@ -404,11 +412,13 @@ pub fn use_player_task(ctrl: PlayerController) {
             // to the next, so without a cap a bad wave burns through the whole
             // queue in seconds and hammers YouTube into rate-limiting, making it
             // worse. After a few, stop and say so instead.
+            #[cfg(not(target_os = "android"))]
             let mut consecutive_dead_tracks: u32 = 0;
             // Which generation the cap halted on. A dead track keeps reporting
             // "complete" every tick, so without this latch the auto-skip would
             // fire again the instant after it stopped. Cleared the moment the
             // listener plays something new (a fresh generation).
+            #[cfg(not(target_os = "android"))]
             let mut halted_on_gen: Option<usize> = None;
             let mut last_recent_path: Option<String> = None;
             #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
@@ -443,22 +453,45 @@ pub fn use_player_task(ctrl: PlayerController) {
                 #[cfg(target_os = "android")]
                 {
                     let update = crate::android_exo::take_ui_update();
-                    // The engine seeded an autoradio continuation itself (queue
-                    // ended while backgrounded) → adopt it as the UI queue before
-                    // reconciling the index onto it.
-                    if let Some(new_queue) = update.new_queue {
-                        ctrl.queue.set(new_queue);
-                        ctrl.shuffle.set(false);
-                        ctrl.shuffle_order.set(Vec::new());
-                        ctrl.current_queue_index.set(0);
+                    // The engine changed the queue itself while we may have been
+                    // suspended in the background.
+                    match update.new_queue {
+                        // It restarted on an autoradio continuation (the queue
+                        // ended): adopt it as the UI queue before reconciling
+                        // the index onto it.
+                        Some(crate::exo_radio::QueueUpdate::Replace(new_queue)) => {
+                            ctrl.queue.set(new_queue);
+                            ctrl.shuffle.set(false);
+                            ctrl.shuffle_order.set(Vec::new());
+                            ctrl.current_queue_index.set(0);
+                        }
+                        // It appended the continuation behind the last song,
+                        // which is still playing: keep the queue, the index and
+                        // the shuffle order, just add the tracks. (`add_to_queue`
+                        // also hands the engine the same list back — a no-op
+                        // adopt there, since the engine already holds it.)
+                        Some(crate::exo_radio::QueueUpdate::Append(extra)) => {
+                            ctrl.add_to_queue(extra);
+                        }
+                        None => {}
                     }
                     if let Some(idx) = update.current_index {
                         eprintln!("[exo-driver] reconcile -> idx {idx}");
                         ctrl.reconcile_exo_current(idx);
                     }
-                    ctrl.is_playing.set(update.playing);
-                    ctrl.current_song_progress
-                        .set((update.position_ms / 1000).max(0) as u64);
+                    // Write only on a real change. A Dioxus `set` always
+                    // notifies, even with an equal value, so writing these every
+                    // 250ms tick re-rendered the bottom bar, the fullscreen
+                    // player and the Discover cards four times a second and
+                    // re-ran the queue-snapshot effect (a full queue compare)
+                    // just as often. Progress only moves once a second anyway.
+                    if *ctrl.is_playing.peek() != update.playing {
+                        ctrl.is_playing.set(update.playing);
+                    }
+                    let progress_secs = (update.position_ms / 1000).max(0) as u64;
+                    if *ctrl.current_song_progress.peek() != progress_secs {
+                        ctrl.current_song_progress.set(progress_secs);
+                    }
                     // The native engine hit the true end of the queue → continue
                     // with autoradio (seeded from the whole finished playlist).
                     // This runs on the Dioxus thread, so it only fires when the
@@ -543,7 +576,11 @@ pub fn use_player_task(ctrl: PlayerController) {
                 // crossfade off) isn't a cold ~3s resolve — it's already cached
                 // by the time the player asks for it. YT tracks only; local and
                 // Jellyfin/Subsonic files don't go through the slow resolve.
-                #[cfg(not(target_arch = "wasm32"))]
+                // Not on Android: the exo engine thread already keeps a resolved
+                // look-ahead window, so this only raced it with a duplicate
+                // resolve — run on the UI executor, parsing YouTube's player
+                // JSON on the thread that should be drawing.
+                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
                 if let Some(next) = ctrl.get_track_at(*ctrl.current_queue_index.read() + 1) {
                     let next_path = next.path.to_string_lossy().to_string();
                     if next_path.starts_with("ytmusic:")
@@ -609,7 +646,10 @@ pub fn use_player_task(ctrl: PlayerController) {
                     let crossfade_elapsed_secs = pos.as_secs();
                     if crossfade_elapsed_secs >= pending.switch_after_secs {
                         if ctrl.commit_pending_crossfade_ui(crossfade_elapsed_secs) {
-                            last_progress_secs = u64::MAX;
+                            #[cfg(not(target_os = "android"))]
+                            {
+                                last_progress_secs = u64::MAX;
+                            }
                         }
                     } else {
                         let display_progress = pending
@@ -736,8 +776,11 @@ pub fn use_player_task(ctrl: PlayerController) {
                 }
 
                 if is_playing {
+                    #[cfg(not(target_os = "android"))]
                     let duration = *ctrl.current_song_duration.read();
+                    #[cfg(not(target_os = "android"))]
                     let pos_secs = pos.as_secs().min(duration);
+                    #[cfg(not(target_os = "android"))]
                     let current_gen = *ctrl.play_generation.read();
 
                     // Ahead-of-time autoradio: when the LAST queued track is

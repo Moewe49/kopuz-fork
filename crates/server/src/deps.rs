@@ -42,12 +42,20 @@ pub fn managed_bin_dir() -> PathBuf {
 
 /// Path to the Kopuz-managed yt-dlp (may not exist yet).
 pub fn managed_ytdlp_path() -> PathBuf {
-    managed_bin_dir().join(if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" })
+    managed_bin_dir().join(if cfg!(windows) {
+        "yt-dlp.exe"
+    } else {
+        "yt-dlp"
+    })
 }
 
 /// Path to the Kopuz-managed ffmpeg (may not exist yet).
 pub fn managed_ffmpeg_path() -> PathBuf {
-    managed_bin_dir().join(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" })
+    managed_bin_dir().join(if cfg!(windows) {
+        "ffmpeg.exe"
+    } else {
+        "ffmpeg"
+    })
 }
 
 fn ytdlp_release_url() -> &'static str {
@@ -135,7 +143,9 @@ fn ffmpeg_zip_url() -> Option<&'static str> {
         // zip vs ~210 MB for the static `-gpl` one, and ~150 MB on disk vs
         // ~390 MB (each static exe is ~195 MB). We extract the whole bin/ —
         // the DLLs must sit next to the exes for them to run.
-        Some("https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip")
+        Some(
+            "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip",
+        )
     } else if cfg!(target_os = "macos") {
         Some("https://evermeet.cx/ffmpeg/getrelease/zip")
     } else {
@@ -208,11 +218,10 @@ pub async fn ensure_ffmpeg() -> Result<PathBuf, String> {
     // Zip parse + extract is blocking CPU/IO work — keep it off the async runtime.
     let dir2 = dir.clone();
     let zip_for_extract = zip_tmp.clone();
-    let result = tokio::task::spawn_blocking(move || {
-        extract_ffmpeg_from_zip(&zip_for_extract, &dir2)
-    })
-    .await
-    .map_err(|e| format!("ffmpeg extract task: {e}"))?;
+    let result =
+        tokio::task::spawn_blocking(move || extract_ffmpeg_from_zip(&zip_for_extract, &dir2))
+            .await
+            .map_err(|e| format!("ffmpeg extract task: {e}"))?;
     let _ = tokio::fs::remove_file(&zip_tmp).await;
     result
 }
@@ -222,13 +231,18 @@ pub async fn ensure_ffmpeg() -> Result<PathBuf, String> {
 /// them flat into `dir`. Returns the ffmpeg path. Each file is written to a
 /// temp name then renamed, so a half-extracted binary is never mistaken for a
 /// working one.
-fn extract_ffmpeg_from_zip(zip_path: &std::path::Path, dir: &std::path::Path) -> Result<PathBuf, String> {
+fn extract_ffmpeg_from_zip(
+    zip_path: &std::path::Path,
+    dir: &std::path::Path,
+) -> Result<PathBuf, String> {
     let f = std::fs::File::open(zip_path).map_err(|e| format!("open ffmpeg zip: {e}"))?;
     let mut archive = zip::ZipArchive::new(f).map_err(|e| format!("read ffmpeg zip: {e}"))?;
 
     let mut ffmpeg_out: Option<PathBuf> = None;
     for i in 0..archive.len() {
-        let mut entry = archive.by_index(i).map_err(|e| format!("ffmpeg zip entry: {e}"))?;
+        let mut entry = archive
+            .by_index(i)
+            .map_err(|e| format!("ffmpeg zip entry: {e}"))?;
         if !entry.is_file() {
             continue;
         }

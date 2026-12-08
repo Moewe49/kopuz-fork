@@ -67,6 +67,9 @@ async fn validate(cookies: &str) -> bool {
         .is_ok()
 }
 
+// The managed-browser (CDP) sign-in flow below is desktop-only; Android signs
+// in through an in-app WebView instead.
+#[cfg(not(target_os = "android"))]
 async fn try_resume(seed: Option<String>) -> Option<String> {
     if let Some(c) = &seed
         && validate(c).await
@@ -84,6 +87,7 @@ async fn try_resume(seed: Option<String>) -> Option<String> {
 
 /// Sentinel `Err` from [`ensure_signed_in`] meaning "no valid session and no
 /// way to refresh silently — the caller must run the interactive login window".
+#[cfg(not(target_os = "android"))]
 const NEEDS_LOGIN: &str = "__yt_needs_login__";
 
 /// Adopt a freshly obtained YT cookie header as the active + saved session.
@@ -120,6 +124,7 @@ fn persist_yt_session(
     error.set(None);
 }
 
+#[cfg(not(target_os = "android"))]
 async fn ensure_signed_in(
     config_cookies: Option<String>,
     browser: Browser,
@@ -159,6 +164,18 @@ async fn ensure_signed_in(
     // makes Google reject the sign-in as an "insecure browser"), then a
     // headless CDP extract once the user confirms they're done.
     Err(NEEDS_LOGIN.to_string())
+}
+
+/// Persist one ReplayGain edit and push the result to the player.
+fn update_replay_gain(
+    mut config: Signal<AppConfig>,
+    ctrl: PlayerController,
+    edit: impl FnOnce(&mut config::ReplayGainSettings),
+) {
+    let mut s = config.peek().replay_gain;
+    edit(&mut s);
+    config.write().replay_gain = s;
+    ctrl.apply_replay_gain(s);
 }
 
 #[component]
@@ -256,7 +273,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
     let mut yt_login_open = use_signal(|| false);
     let mut yt_login_busy = use_signal(|| false);
     let mut yt_login_pid = use_signal(|| None::<u32>);
-    let mut yt_login_ctx = use_signal(|| None::<(Browser, String)>);
+    let yt_login_ctx = use_signal(|| None::<(Browser, String)>);
 
     let ytmusic_auto_login = move || {
         // Prefer the browser already saved on the active server entry
@@ -301,6 +318,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
 
         #[cfg(not(target_os = "android"))]
         {
+            let mut yt_login_ctx = yt_login_ctx;
             let mut report = move |msg: String| {
                 error.set(Some(msg.clone()));
                 ctrl.playback_error.set(Some(msg));
@@ -1313,12 +1331,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                             control: rsx! {
                                 ReplayGainModeSelector {
                                     current: config.read().replay_gain.mode,
-                                    on_change: move |mode| {
-                                        let mut s = config.peek().replay_gain;
-                                        s.mode = mode;
-                                        config.write().replay_gain = s;
-                                        ctrl.apply_replay_gain(s);
-                                    }
+                                    on_change: move |mode| update_replay_gain(config, ctrl, |s| s.mode = mode),
                                 }
                             }
                         }
@@ -1328,12 +1341,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                 control: rsx! {
                                     ToggleSetting {
                                         enabled: config.read().replay_gain.prevent_clipping,
-                                        on_change: move |val| {
-                                            let mut s = config.peek().replay_gain;
-                                            s.prevent_clipping = val;
-                                            config.write().replay_gain = s;
-                                            ctrl.apply_replay_gain(s);
-                                        }
+                                        on_change: move |val| update_replay_gain(config, ctrl, |s| s.prevent_clipping = val),
                                     }
                                 }
                             }
@@ -1342,12 +1350,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                 control: rsx! {
                                     GainSlider {
                                         value: config.read().replay_gain.preamp_db,
-                                        on_change: move |db| {
-                                            let mut s = config.peek().replay_gain;
-                                            s.preamp_db = db;
-                                            config.write().replay_gain = s;
-                                            ctrl.apply_replay_gain(s);
-                                        }
+                                        on_change: move |db| update_replay_gain(config, ctrl, |s| s.preamp_db = db),
                                     }
                                 }
                             }
@@ -1356,12 +1359,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                 control: rsx! {
                                     GainSlider {
                                         value: config.read().replay_gain.fallback_gain_db,
-                                        on_change: move |db| {
-                                            let mut s = config.peek().replay_gain;
-                                            s.fallback_gain_db = db;
-                                            config.write().replay_gain = s;
-                                            ctrl.apply_replay_gain(s);
-                                        }
+                                        on_change: move |db| update_replay_gain(config, ctrl, |s| s.fallback_gain_db = db),
                                     }
                                 }
                             }

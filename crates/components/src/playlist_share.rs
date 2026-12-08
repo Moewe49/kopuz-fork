@@ -531,7 +531,7 @@ async fn import_playlist(
         }
         let matched = server::spotify::matcher::match_external_to_yt(
             &track.title,
-            &[track.artist.clone()],
+            std::slice::from_ref(&track.artist),
             track.duration,
         )
         .await;

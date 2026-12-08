@@ -28,7 +28,9 @@ use serde_json::{Value, json};
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 
-use super::isolated_profile::{browser_command, find_browser_bin, find_host_browser_bin, in_flatpak};
+use super::isolated_profile::{
+    browser_command, find_browser_bin, find_host_browser_bin, in_flatpak,
+};
 
 const YT_URL: &str = "https://music.youtube.com/";
 /// Where the one-time *visible* login points the browser, so the user lands on
@@ -79,12 +81,14 @@ pub async fn spawn_login_window(browser: Browser, profile: &Path) -> Result<u32,
     };
     let child = match build(true).spawn() {
         Ok(c) => c,
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-            build(false).spawn().map_err(|e| format!("spawn {bin}: {e}"))?
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => build(false)
+            .spawn()
+            .map_err(|e| format!("spawn {bin}: {e}"))?,
         Err(e) => return Err(format!("spawn {bin}: {e}")),
     };
-    child.id().ok_or_else(|| "browser exited immediately".to_string())
+    child
+        .id()
+        .ok_or_else(|| "browser exited immediately".to_string())
 }
 
 /// Best-effort terminate a login window (and its child processes) by pid.

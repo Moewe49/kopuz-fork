@@ -12,9 +12,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, DefWindowProcW, EnableMenuItem, GWL_STYLE, GWLP_WNDPROC, GetClientRect,
     GetSystemMenu, GetWindowLongPtrW, GetWindowRect, HTCAPTION, HTCLIENT, HTMAXBUTTON, HTSYSMENU,
     MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, SC_MAXIMIZE, SC_MOVE, SC_RESTORE, SC_SIZE,
-    SetWindowLongPtrW, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_NCACTIVATE,
-    WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCPAINT, WM_NCRBUTTONUP, WM_SYSCOMMAND,
-    WNDPROC, WS_MAXIMIZE,
+    SetWindowLongPtrW, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_NCACTIVATE, WM_NCHITTEST,
+    WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCPAINT, WM_NCRBUTTONUP, WM_SYSCOMMAND, WNDPROC,
+    WS_MAXIMIZE,
 };
 
 static CUSTOM_TITLEBAR_ENABLED: AtomicBool = AtomicBool::new(false);
@@ -53,7 +53,8 @@ pub fn install(hwnd: HWND) {
         }
     }
 
-    let prev = unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, titlebar_wndproc as usize as isize) };
+    let prev =
+        unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, titlebar_wndproc as *const () as isize) };
 
     if prev != 0 {
         state.hwnd = Some(hwnd.0 as isize);
@@ -238,8 +239,9 @@ fn is_maximized(hwnd: HWND) -> bool {
 fn paint_nonclient_black(hwnd: HWND) {
     let mut window = RECT::default();
     let mut client = RECT::default();
-    if unsafe { GetWindowRect(hwnd, &mut window).is_err() || GetClientRect(hwnd, &mut client).is_err() }
-    {
+    if unsafe {
+        GetWindowRect(hwnd, &mut window).is_err() || GetClientRect(hwnd, &mut client).is_err()
+    } {
         return;
     }
     // Client rect in window-DC coordinates (origin = window's top-left).

@@ -222,7 +222,7 @@ pub fn LyricsView(
                         sleep_duration_ms = times
                             .get(current_line_index.saturating_add(1))
                             .map(|next_time| {
-                                ((*next_time - current_time) * 1000.0).max(16.0).min(50.0) as u64
+                                ((*next_time - current_time) * 1000.0).clamp(16.0, 50.0) as u64
                             })
                             .unwrap_or(50);
                     } else {

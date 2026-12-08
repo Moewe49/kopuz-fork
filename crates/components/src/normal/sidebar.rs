@@ -295,7 +295,9 @@ pub fn SidebarNormal(props: SidebarProps) -> Element {
 
         if is_android && !*mobile_collapsed.read() {
             div {
-                class: "fixed inset-0 bg-black/80 backdrop-blur-[2px] z-[90]",
+                // No backdrop blur: under 80% black it is invisible, but it made
+                // the GPU re-blur the whole screen on every frame of the slide.
+                class: "fixed inset-0 bg-black/80 z-[90]",
                 onclick: move |_| mobile_collapsed.set(true),
             }
         }
