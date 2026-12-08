@@ -38,8 +38,21 @@ Zwei adversariale Review-Workflows (8 + 11 bestaetigte Funde) eingearbeitet. Abn
 (vorher 30s-Haenger), Weiter aktiv; "Play Next" + Skip -> UI "Break My Heart" = MediaSession-Metadaten, UI folgte
 4s vor der beschaeftigten Engine (apply_live_ui); Bildschirm aus + `deviceidle force-idle` (deep IDLE): Songwechsel
 ohne Aufwecken, naechster Song in Doze aufgeloest. Geraet zurueckgesetzt (battery reset, deviceidle unforce).
+Runde 10 (PR #14, Branch perf/android-ui-freeze): Android-Freezes. Ursache gemessen per CDP-Longtasks im Dioxus-
+WebView (Target https://dioxus.index.html): 0.7.132 blockierte den UI-JS-Thread 13,7s von 35,8s (21 Bloecke bis 735ms)
+= je ein sig/n-Decipher, der den ganzen 2,5-MB-base.js per document::eval im UI-Thread parste - und am aktuellen
+Player (4478f82b) scheiterte (ejs veraltet). Fix: residenter Solver im Web Worker (Player 1x pro Build, sig/n-Fkt.
+gecacht, Fehl-Build gecacht), ejs 0.9.0 (require-Shim), Android-Treiber setzt Signale nur bei Aenderung, kein Prewarm
+auf Android, VISIONOS-Erfolg erlaubt Decipher-Skip (vorher jeder Track doppelt aufgeloest), Solver-Wartezeit begrenzt
+(25s, danach "asleep" + 5s-Probe/min) - der unbegrenzte Wait konnte die Exo-Engine im Hintergrund blockieren ->
+Fenster leer, kein Weiter-Button (User-Befund im Auto). Nachher: 1 Longtask 66ms in 36s, 1 Resolve pro Track,
+Skips per Medientaste bei Bildschirm aus OK. Laptop ohne Toolchain: Tools portabel in C:\Users\nikla\tools, APK via CI.
 
 ## Offene Pakete
+
+- R10-T1 Realtest im Auto (User): Song-Radio >20 min, Bildschirm aus -> Weiter-Button bleibt, keine Haenger.
+- R10-T2 (optional): letzter Track einer Queue hat nie "Weiter" (Fortsetzung kommt erst bei Ended) - Autoradio-
+  Fortsetzung schon beim Start des letzten Tracks anhaengen statt am Ende ersetzen.
 
 - R9-T2 Realtest im Auto (User): Akku, Mobilfunk, Bildschirm aus, gesuchter Song -> 2. Song startet allein.
 - R9-T3 (optional, Claude): Suchfeld reagiert erst auf IME-Commit; ggf. oninput/compositionend pruefen.
