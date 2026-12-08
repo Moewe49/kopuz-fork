@@ -139,14 +139,30 @@ fn guarded_core() -> String {
     )
 }
 
+/// JS that loads the solver after `lib` is defined and leaves a callable
+/// `jsc(data)` behind. ejs >= 0.9 pulls meriyah/astring in through `require`
+/// and exports the solver as `jsc.default`; the wrapper hands it a `require`
+/// scoped to this function (a global one could confuse other scripts on the
+/// page) and unwraps the export. Older bundles, where `jsc` is already the
+/// function, pass through unchanged.
+fn solver_js() -> String {
+    format!(
+        "{LIB}\nObject.assign(globalThis, lib);\n\
+         var jsc=(function(require){{\n{}\nreturn jsc;}})(function(n){{return lib[n];}});\n\
+         if(jsc&&typeof jsc.default===\"function\")jsc=jsc.default;\n",
+        guarded_core()
+    )
+}
+
 /// One self-contained program for a one-shot JS runtime: loads the solver,
 /// runs `jsc(...)` over the whole player and prints the `responses` array.
 fn build_program(base_js: &str, requests: &[Value]) -> Result<String, String> {
     let data = json!({ "type": "player", "player": base_js, "requests": requests });
-    let core = guarded_core();
+    let data_json = serde_json::to_string(&data).map_err(|e| format!("encode solver data: {e}"))?;
+    let solver = solver_js();
     // `print` (JSC/qjs) or `console.log` (node/deno/bun) — whichever exists.
     Ok(format!(
-        "{LIB}\nObject.assign(globalThis, lib);\n{core}\n\
+        "{solver}\n\
          (function(){{var __p=(typeof print==='function')?print:function(s){{console.log(s);}};\
          var o=jsc({data_json});__p(JSON.stringify(o.responses));}})();"
     ))
@@ -589,14 +605,16 @@ impl JsEngine for ChannelEngine {
                     }
                     None => {}
                 }
+                self.booted.store(true, Ordering::Release);
                 if let Some(err) = reply.get("err") {
-                    // The player may be half-loaded; send it again next time.
-                    if let Ok(mut k) = self.loaded_key.lock() {
-                        *k = None;
+                    // The solver has seen this build (it caches a build it
+                    // cannot handle), so don't ship the megabytes again. A
+                    // worker restarted since answers `need` and gets it then.
+                    if send_player && let Ok(mut k) = self.loaded_key.lock() {
+                        *k = Some(key.clone());
                     }
                     return Err(format!("webview solver: {}", err.as_str().unwrap_or("?")));
                 }
-                self.booted.store(true, Ordering::Release);
                 if let Ok(mut k) = self.loaded_key.lock() {
                     *k = Some(key.clone());
                 }
@@ -623,15 +641,24 @@ fn player_key(base_js: &str) -> String {
 /// `sig`/`n` functions of the current player build and answers solve messages
 /// with the same `responses` shape `jsc()` produces.
 const RESIDENT_HANDLER: &str = r#"
-var __kzState = { key: null, fns: null };
+var __kzState = { key: null, fns: null, failKey: null, failErr: null };
 function __kzHandle(m) {
   try {
     if (__kzState.key !== m.key) {
+      // A build the solver cannot handle fails the same way every time:
+      // remember it instead of re-parsing megabytes for every track.
+      if (__kzState.failKey === m.key) return { err: __kzState.failErr };
       if (m.player == null) return { need: "player" };
       __kzState.key = null; __kzState.fns = null;
-      var o = jsc({ type: "player", player: m.player, requests: [], output_preprocessed: true });
-      var r = { n: null, sig: null };
-      Function("_result", o.preprocessed_player)(r);
+      try {
+        var o = jsc({ type: "player", player: m.player, requests: [], output_preprocessed: true });
+        var r = { n: null, sig: null };
+        Function("_result", o.preprocessed_player)(r);
+      } catch (e) {
+        __kzState.failKey = m.key;
+        __kzState.failErr = "player " + m.key + ": " + String((e && e.stack) || e);
+        return { err: __kzState.failErr };
+      }
       __kzState.key = m.key; __kzState.fns = r;
     }
     var f = __kzState.fns;
@@ -725,10 +752,7 @@ const RESIDENT_BOOT: &str = r#"
 fn resident_boot() -> &'static str {
     static BOOT: OnceLock<String> = OnceLock::new();
     BOOT.get_or_init(|| {
-        let src = format!(
-            "{WORKER_PRELUDE}\n{LIB}\nObject.assign(globalThis, lib);\n{}\n{RESIDENT_HANDLER}",
-            guarded_core()
-        );
+        let src = format!("{WORKER_PRELUDE}\n{}\n{RESIDENT_HANDLER}", solver_js());
         let src_json = serde_json::to_string(&src).unwrap_or_else(|_| "\"\"".into());
         RESIDENT_BOOT.replace("__SRC__", &src_json)
     })
