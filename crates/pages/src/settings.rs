@@ -166,6 +166,18 @@ async fn ensure_signed_in(
     Err(NEEDS_LOGIN.to_string())
 }
 
+/// Persist one ReplayGain edit and push the result to the player.
+fn update_replay_gain(
+    mut config: Signal<AppConfig>,
+    ctrl: PlayerController,
+    edit: impl FnOnce(&mut config::ReplayGainSettings),
+) {
+    let mut s = config.peek().replay_gain;
+    edit(&mut s);
+    config.write().replay_gain = s;
+    ctrl.apply_replay_gain(s);
+}
+
 #[component]
 pub fn Settings(config: Signal<AppConfig>) -> Element {
     let mut ctrl = use_context::<PlayerController>();
@@ -1319,12 +1331,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                             control: rsx! {
                                 ReplayGainModeSelector {
                                     current: config.read().replay_gain.mode,
-                                    on_change: move |mode| {
-                                        let mut s = config.peek().replay_gain;
-                                        s.mode = mode;
-                                        config.write().replay_gain = s;
-                                        ctrl.apply_replay_gain(s);
-                                    }
+                                    on_change: move |mode| update_replay_gain(config, ctrl, |s| s.mode = mode),
                                 }
                             }
                         }
@@ -1334,12 +1341,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                 control: rsx! {
                                     ToggleSetting {
                                         enabled: config.read().replay_gain.prevent_clipping,
-                                        on_change: move |val| {
-                                            let mut s = config.peek().replay_gain;
-                                            s.prevent_clipping = val;
-                                            config.write().replay_gain = s;
-                                            ctrl.apply_replay_gain(s);
-                                        }
+                                        on_change: move |val| update_replay_gain(config, ctrl, |s| s.prevent_clipping = val),
                                     }
                                 }
                             }
@@ -1348,12 +1350,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                 control: rsx! {
                                     GainSlider {
                                         value: config.read().replay_gain.preamp_db,
-                                        on_change: move |db| {
-                                            let mut s = config.peek().replay_gain;
-                                            s.preamp_db = db;
-                                            config.write().replay_gain = s;
-                                            ctrl.apply_replay_gain(s);
-                                        }
+                                        on_change: move |db| update_replay_gain(config, ctrl, |s| s.preamp_db = db),
                                     }
                                 }
                             }
@@ -1362,12 +1359,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                 control: rsx! {
                                     GainSlider {
                                         value: config.read().replay_gain.fallback_gain_db,
-                                        on_change: move |db| {
-                                            let mut s = config.peek().replay_gain;
-                                            s.fallback_gain_db = db;
-                                            config.write().replay_gain = s;
-                                            ctrl.apply_replay_gain(s);
-                                        }
+                                        on_change: move |db| update_replay_gain(config, ctrl, |s| s.fallback_gain_db = db),
                                     }
                                 }
                             }
