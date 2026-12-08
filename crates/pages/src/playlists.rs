@@ -103,10 +103,10 @@ pub fn PlaylistsPage(
 
     let download_queue = use_context::<Signal<DownloadQueue>>();
 
-    let mut last_source = use_signal(|| config.read().active_source.clone());
+    let mut last_source = use_signal(|| config.read().active_source);
     if *last_source.read() != config.read().active_source {
         selected_playlist_id.set(None);
-        last_source.set(config.read().active_source.clone());
+        last_source.set(config.read().active_source);
     }
 
     let is_modern = config.read().ui_style == UiStyle::Modern;
