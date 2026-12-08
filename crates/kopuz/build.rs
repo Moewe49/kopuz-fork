@@ -149,8 +149,11 @@ fn warn(msg: &str) {
 }
 
 fn main() {
+    // `cfg(target_os)` in a build script describes the HOST. Check the compile
+    // target too, or an Android build from a Windows machine tries to compile
+    // Windows resources.
     #[cfg(target_os = "windows")]
-    {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut res = winres::WindowsResource::new();
         res.set_icon("assets/app.ico");
         // winres fills FileVersion / ProductVersion / ProductName / CompanyName
