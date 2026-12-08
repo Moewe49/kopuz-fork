@@ -15,7 +15,7 @@ pub struct RadioProps {
 #[component]
 pub fn Radio(props: RadioProps) -> Element {
     let mut ctrl = use_context::<PlayerController>();
-    let config = use_context::<Signal<config::AppConfig>>();
+    let config = props.config;
     let is_modern = config.read().ui_style == UiStyle::Modern;
 
     let registry = use_context::<Signal<radio::registry::StationRegistry>>();

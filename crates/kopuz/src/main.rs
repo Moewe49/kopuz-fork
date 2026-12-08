@@ -59,7 +59,7 @@ mod window_state;
 #[cfg(target_os = "windows")]
 mod windows_titlebar;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn migrate_legacy_locations() {
     let Some(dirs) = directories::ProjectDirs::from("com", "temidaradev", "kopuz") else {
         return;
@@ -797,7 +797,7 @@ fn sweep_update_leftovers() {
 const RELAUNCHED_ARG: &str = "--relaunched-after-update";
 
 /// Title of the main window; also what the single-instance guard looks for.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 const WINDOW_TITLE: &str = "Kopuz";
 
 /// Returns false when another Kopuz already runs (and has been brought to the
@@ -892,9 +892,13 @@ fn update_button(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn persist_config_snapshot(mut config_snapshot: config::AppConfig, path: std::path::PathBuf) {
+fn persist_config_snapshot(config_snapshot: config::AppConfig, path: std::path::PathBuf) {
     #[cfg(not(target_os = "android"))]
-    window_state::overlay(&mut config_snapshot);
+    let config_snapshot = {
+        let mut snapshot = config_snapshot;
+        window_state::overlay(&mut snapshot);
+        snapshot
+    };
     spawn(async move {
         let result = tokio::task::spawn_blocking(move || config_snapshot.save(&path)).await;
         match result {
@@ -1288,7 +1292,7 @@ fn read_titlebar_mode_from_disk() -> config::TitlebarMode {
         .unwrap_or_default()
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn thumb_cache_path(file_path: &str) -> std::path::PathBuf {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -1297,7 +1301,7 @@ fn thumb_cache_path(file_path: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("rusic_thumb_{:016x}.jpg", hash))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn hq_cache_path(file_path: &str) -> std::path::PathBuf {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -1307,7 +1311,7 @@ fn hq_cache_path(file_path: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("rusic_hq_{:016x}.jpg", hash))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn make_thumbnail(raw: &[u8], cache_path: &std::path::Path) -> Option<Vec<u8>> {
     use image::codecs::jpeg::JpegEncoder;
     let img = image::load_from_memory(raw).ok()?;
@@ -1326,7 +1330,7 @@ fn make_thumbnail(raw: &[u8], cache_path: &std::path::Path) -> Option<Vec<u8>> {
 
 // Returns Some(compressed) when the image exceeded the size/dimension limit,
 // or None when the original is already small enough to serve as-is.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn make_hq_image(raw: &[u8], cache_path: &std::path::Path) -> Option<Vec<u8>> {
     use image::codecs::jpeg::JpegEncoder;
     const SIZE_LIMIT: usize = 2 * 1024 * 1024; // 2 MB

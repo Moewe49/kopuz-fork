@@ -60,6 +60,9 @@ static BG_CMD_RX: std::sync::OnceLock<std::sync::Mutex<std::sync::mpsc::Receiver
     std::sync::OnceLock::new();
 static BG_NOTIFY: std::sync::OnceLock<tokio::sync::Notify> = std::sync::OnceLock::new();
 
+/// Platforms whose media controls arrive on a foreign thread (macOS run loop,
+/// Linux MPRIS, Android JNI) queue them here; Windows SMTC is awaited directly.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
 fn init_bg_channel() {
     BG_CMD_TX.get_or_init(|| {
         let (tx, rx) = std::sync::mpsc::channel::<BgCmd>();
@@ -109,7 +112,8 @@ fn nudge_event_loop() {
 ///
 /// Kept alongside `listen_counts` rather than replacing it: the activity page
 /// reads that map, and a rename would be churn for no gain.
-#[cfg(not(target_arch = "wasm32"))]
+/// Desktop only: on Android plays are recorded by the exo engine itself.
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 fn record_play(config: &mut AppConfig, track_id: &str, track: &reader::models::Track) {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -227,18 +231,18 @@ pub fn use_player_task(ctrl: PlayerController) {
     let mut discord_cover_resolving_for = use_signal(String::new);
     #[cfg(not(target_arch = "wasm32"))]
     let mut discord_cover_sent = use_signal(|| false);
-    /// The elapsed position we last told Discord in a "now playing" update.
-    /// Discord derives its progress bar from that one timestamp and animates it
-    /// against the wall clock, so where the bar *currently* sits is
-    /// `last_sent_progress + (now − last_presence_send)`. Comparing the real
-    /// position to that predicted spot is how a seek is caught — and unlike a
-    /// tick-to-tick delta (the old approach), the divergence PERSISTS until we
-    /// re-send, so a seek is never lost just because it happened inside the
-    /// resend cooldown (which is exactly why scrubbing "did nothing" on Discord).
+    // The elapsed position we last told Discord in a "now playing" update.
+    // Discord derives its progress bar from that one timestamp and animates it
+    // against the wall clock, so where the bar *currently* sits is
+    // `last_sent_progress + (now − last_presence_send)`. Comparing the real
+    // position to that predicted spot is how a seek is caught — and unlike a
+    // tick-to-tick delta (the old approach), the divergence PERSISTS until we
+    // re-send, so a seek is never lost just because it happened inside the
+    // resend cooldown (which is exactly why scrubbing "did nothing" on Discord).
     #[cfg(not(target_arch = "wasm32"))]
     let mut last_sent_progress: Signal<u64> = use_signal(|| 0);
-    /// When the last activity was pushed. Discord rate-limits activity updates,
-    /// and dragging the scrubber would otherwise fire one per tick.
+    // When the last activity was pushed. Discord rate-limits activity updates,
+    // and dragging the scrubber would otherwise fire one per tick.
     #[cfg(not(target_arch = "wasm32"))]
     let mut last_presence_send: Signal<Option<web_time::Instant>> = use_signal(|| None);
     // True while the last presence update failed (Discord closed / not yet
@@ -395,8 +399,12 @@ pub fn use_player_task(ctrl: PlayerController) {
         let mut autoradio_prefetched_for: Option<(usize, usize)> = None;
 
         async move {
+            // The cpal engine's progress / crossfade / dead-stream bookkeeping.
+            // Android advances in ExoPlayer and needs none of it.
+            #[cfg(not(target_os = "android"))]
             let mut last_progress_secs: u64 = u64::MAX;
             let mut prev_playing = false;
+            #[cfg(not(target_os = "android"))]
             let mut crossfade_triggered_for_gen: Option<usize> = None;
             // How many tracks in a row have "finished" almost the instant they
             // started — the signature of a stream that resolved but then 403'd on
@@ -404,11 +412,13 @@ pub fn use_player_task(ctrl: PlayerController) {
             // to the next, so without a cap a bad wave burns through the whole
             // queue in seconds and hammers YouTube into rate-limiting, making it
             // worse. After a few, stop and say so instead.
+            #[cfg(not(target_os = "android"))]
             let mut consecutive_dead_tracks: u32 = 0;
             // Which generation the cap halted on. A dead track keeps reporting
             // "complete" every tick, so without this latch the auto-skip would
             // fire again the instant after it stopped. Cleared the moment the
             // listener plays something new (a fresh generation).
+            #[cfg(not(target_os = "android"))]
             let mut halted_on_gen: Option<usize> = None;
             let mut last_recent_path: Option<String> = None;
             #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
@@ -623,7 +633,10 @@ pub fn use_player_task(ctrl: PlayerController) {
                     let crossfade_elapsed_secs = pos.as_secs();
                     if crossfade_elapsed_secs >= pending.switch_after_secs {
                         if ctrl.commit_pending_crossfade_ui(crossfade_elapsed_secs) {
-                            last_progress_secs = u64::MAX;
+                            #[cfg(not(target_os = "android"))]
+                            {
+                                last_progress_secs = u64::MAX;
+                            }
                         }
                     } else {
                         let display_progress = pending
@@ -750,8 +763,11 @@ pub fn use_player_task(ctrl: PlayerController) {
                 }
 
                 if is_playing {
+                    #[cfg(not(target_os = "android"))]
                     let duration = *ctrl.current_song_duration.read();
+                    #[cfg(not(target_os = "android"))]
                     let pos_secs = pos.as_secs().min(duration);
+                    #[cfg(not(target_os = "android"))]
                     let current_gen = *ctrl.play_generation.read();
 
                     // Ahead-of-time autoradio: when the LAST queued track is

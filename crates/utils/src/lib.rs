@@ -62,25 +62,74 @@ fn format_artwork_url_impl(path: Option<&impl AsRef<Path>>, size: Option<u32>) -
         // http localhost shim, so inline the cover as a base64 data URL instead.
         #[cfg(target_os = "android")]
         {
-            use base64::{Engine as _, engine::general_purpose};
-            return match std::fs::read(&*abs_str) {
-                Ok(bytes) => {
-                    let mime = if abs_str.ends_with(".png") {
-                        "image/png"
-                    } else if abs_str.ends_with(".gif") {
-                        "image/gif"
-                    } else if abs_str.ends_with(".webp") {
-                        "image/webp"
-                    } else {
-                        "image/jpeg"
-                    };
-                    let b64 = general_purpose::STANDARD.encode(&bytes);
-                    Some(cover_url_from_string(format!("data:{mime};base64,{b64}")))
-                }
-                Err(_) => None,
-            };
+            let _ = size;
+            android_inline_cover(&abs_str)
         }
 
+        #[cfg(not(target_os = "android"))]
+        {
+            desktop_artwork_url(&abs_str, size)
+        }
+    })
+}
+
+/// A local cover as a `data:` URL, read and encoded once per file.
+///
+/// This runs while components render (every album tile, every track row). It
+/// used to read the image from disk and base64 it on every call, on the UI
+/// thread — a library page re-rendered on a tap paid that for every visible
+/// cover again. Misses are cached too, so a missing file isn't re-stat'ed per
+/// render. Bounded by total size; the whole map is dropped when it overflows.
+#[cfg(target_os = "android")]
+fn android_inline_cover(path: &str) -> Option<CoverUrl> {
+    use base64::{Engine as _, engine::general_purpose};
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+
+    const CACHE_BYTES: usize = 24 * 1024 * 1024;
+    struct Cache {
+        map: HashMap<String, Option<CoverUrl>>,
+        bytes: usize,
+    }
+    static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| {
+        Mutex::new(Cache {
+            map: HashMap::new(),
+            bytes: 0,
+        })
+    });
+    if let Some(hit) = cache.lock().ok().and_then(|c| c.map.get(path).cloned()) {
+        return hit;
+    }
+
+    let url = std::fs::read(path).ok().map(|bytes| {
+        let mime = if path.ends_with(".png") {
+            "image/png"
+        } else if path.ends_with(".gif") {
+            "image/gif"
+        } else if path.ends_with(".webp") {
+            "image/webp"
+        } else {
+            "image/jpeg"
+        };
+        let b64 = general_purpose::STANDARD.encode(&bytes);
+        cover_url_from_string(format!("data:{mime};base64,{b64}"))
+    });
+    if let Ok(mut c) = cache.lock() {
+        let len = url.as_ref().map_or(0, |u| u.len());
+        if c.bytes + len > CACHE_BYTES {
+            c.map.clear();
+            c.bytes = 0;
+        }
+        c.bytes += len;
+        c.map.insert(path.to_string(), url.clone());
+    }
+    url
+}
+
+#[cfg(not(target_os = "android"))]
+fn desktop_artwork_url(abs_str: &str, size: Option<u32>) -> Option<CoverUrl> {
+    {
         const QUERY_VAL: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
             .add(b' ')
             .add(b'"')
@@ -99,7 +148,7 @@ fn format_artwork_url_impl(path: Option<&impl AsRef<Path>>, size: Option<u32>) -
         if cfg!(target_os = "windows") {
             let mut url = format!(
                 "http://artwork.dioxus.localhost/local?p={}",
-                percent_encoding::utf8_percent_encode(&abs_str, QUERY_VAL)
+                percent_encoding::utf8_percent_encode(abs_str, QUERY_VAL)
             );
             if let Some(size) = size {
                 url.push_str(&format!("&s={size}"));
@@ -108,14 +157,14 @@ fn format_artwork_url_impl(path: Option<&impl AsRef<Path>>, size: Option<u32>) -
         } else {
             let mut url = format!(
                 "artwork://local?p={}",
-                percent_encoding::utf8_percent_encode(&abs_str, QUERY_VAL)
+                percent_encoding::utf8_percent_encode(abs_str, QUERY_VAL)
             );
             if let Some(size) = size {
                 url.push_str(&format!("&s={size}"));
             }
             Some(cover_url_from_string(url))
         }
-    })
+    }
 }
 
 pub fn format_artwork_url(path: Option<&impl AsRef<Path>>) -> Option<CoverUrl> {

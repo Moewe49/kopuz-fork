@@ -1,24 +1,29 @@
 use config::AppConfig;
-use config::BackBehavior;
-use config::MusicService;
 use dioxus::{logger::tracing, prelude::*};
-use player::player::{NowPlayingMeta, Player};
+use player::player::Player;
 use reader::{Library, Track};
-use scrobble;
-use std::collections::HashMap;
-use std::time::Duration;
 use utils;
 
-#[cfg(not(target_arch = "wasm32"))]
+// Only the in-process (cpal) engine uses these; Android plays through ExoPlayer.
+#[cfg(not(target_os = "android"))]
+use config::{BackBehavior, MusicService};
+#[cfg(not(target_os = "android"))]
+use player::player::NowPlayingMeta;
+#[cfg(not(target_os = "android"))]
+use std::collections::HashMap;
+#[cfg(not(target_os = "android"))]
+use std::time::Duration;
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 use player::decoder;
 
 /// Max cached ReplayGain tag reads per session.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 const REPLAY_GAIN_CACHE_CAP: usize = 5000;
 
 /// Process-wide per-path cache of lazy tag reads (including "no tags"), so a
 /// file is parsed at most once per session.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 fn cached_tag_gain(
     path: &std::path::Path,
     read: impl FnOnce(&std::path::Path) -> config::ReplayGainInfo,
@@ -170,7 +175,7 @@ impl PlayerController {
     /// ReplayGain values for a track: server/scan-time values, else a lazy tag read of
     /// a local file (libraries scanned before ReplayGain support carry none).
     /// Skipped entirely while normalization is off.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     fn replay_gain_for(&self, track: &Track) -> config::ReplayGainInfo {
         if self.config.peek().replay_gain.mode == config::ReplayGainMode::Off
             || !track.replay_gain.is_empty()
@@ -191,7 +196,7 @@ impl PlayerController {
 
     /// True when the track at queue position `idx` plays next to a track of the same
     /// album (shuffle-aware via `get_track_at`).
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     fn album_context_at(&self, idx: usize) -> bool {
         let Some(track) = self.get_track_at(idx) else {
             return false;
@@ -318,6 +323,7 @@ impl PlayerController {
         }
     }
 
+    #[cfg(not(target_os = "android"))]
     fn pending_resume_seek(&self, track: &Track) -> (Option<u64>, bool) {
         let pending = self.pending_resume.read().clone();
         let restore_seek_secs = pending.as_ref().and_then(|pending| {
@@ -339,6 +345,7 @@ impl PlayerController {
         self.pending_crossfade_ui.set(None);
     }
 
+    #[cfg(not(target_os = "android"))]
     fn build_pending_crossfade_ui(
         next_idx: usize,
         outgoing_duration_secs: u64,
@@ -352,6 +359,7 @@ impl PlayerController {
         }
     }
 
+    #[cfg(not(target_os = "android"))]
     fn schedule_pending_crossfade_ui(
         &mut self,
         next_idx: usize,
@@ -383,6 +391,7 @@ impl PlayerController {
         }));
     }
 
+    #[cfg(not(target_os = "android"))]
     fn apply_restore_seek(&mut self, seek_secs: u64) {
         self.player.write().seek(Duration::from_secs(seek_secs));
         self.current_song_progress.set(seek_secs);
@@ -673,7 +682,6 @@ impl PlayerController {
 
     fn play_track_no_history_with_transition(&mut self, idx: usize, allow_crossfade: bool) {
         self.play_generation.with_mut(|g| *g += 1);
-        let current_gen = *self.play_generation.peek();
         // Starting a new track clears the previous track's error banner —
         // otherwise a 403 from a skipped YT track lingers on screen.
         self.playback_error.set(None);
@@ -687,9 +695,18 @@ impl PlayerController {
             if let Some(track) = self.get_track_at(idx) {
                 self.route_play_to_exoplayer(idx, &track);
             }
-            return;
         }
+        #[cfg(not(target_os = "android"))]
+        {
+            let current_gen = *self.play_generation.peek();
+            self.play_track_local_engine(idx, allow_crossfade, current_gen);
+        }
+    }
 
+    /// The in-process (cpal) engine path of [`Self::play_track_no_history_with_transition`]:
+    /// resolve, open and start `idx`. Not built on Android, where ExoPlayer plays.
+    #[cfg(not(target_os = "android"))]
+    fn play_track_local_engine(&mut self, idx: usize, allow_crossfade: bool, current_gen: usize) {
         if let Some(track) = self.get_track_at(idx) {
             let path_str = track.path.to_string_lossy().to_string();
             let (restore_seek_secs, clear_pending_resume_on_success) =
@@ -1000,13 +1017,11 @@ impl PlayerController {
                         // bug). The queue Track + UI signal were already backfilled; meta
                         // was the missing piece.
                         let mut resolved_duration_secs = track.duration;
-                        let (
-                            stream_url,
-                            yt_format,
-                            yt_user_agent,
-                            yt_reresolve,
-                            yt_deep_range_safe,
-                        ) = if let Some(video_id) = stream_url.strip_prefix("__YT_PENDING:") {
+                        let (stream_url, yt_format, yt_user_agent, yt_reresolve) = if let Some(
+                            video_id,
+                        ) =
+                            stream_url.strip_prefix("__YT_PENDING:")
+                        {
                             let cookies = cfg_signal
                                 .peek()
                                 .server
@@ -1106,7 +1121,6 @@ impl PlayerController {
                                         Some(info.format),
                                         Some(info.user_agent),
                                         Some(reresolve),
-                                        info.deep_range_safe,
                                     )
                                 }
                                 Err(e) => {
@@ -1148,7 +1162,6 @@ impl PlayerController {
                                         Some(info.format),
                                         Some(info.user_agent),
                                         None,
-                                        true,
                                     )
                                 }
                                 Err(e) => {
@@ -1165,7 +1178,7 @@ impl PlayerController {
                                 }
                             }
                         } else {
-                            (stream_url, None, None, None, true)
+                            (stream_url, None, None, None)
                         };
                         let yt_format_for_blocking = yt_format;
                         let stream_url_for_blocking = stream_url.clone();
@@ -2114,8 +2127,13 @@ impl PlayerController {
             let _ = allow_crossfade;
             // ExoPlayer skips natively; the UI reconciles from the transition event.
             crate::android_exo::next();
-            return;
         }
+        #[cfg(not(target_os = "android"))]
+        self.play_next_local_engine(allow_crossfade);
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn play_next_local_engine(&mut self, allow_crossfade: bool) {
         if *self.is_loading.peek() {
             self.skip_in_progress.set(false);
         }
@@ -2219,6 +2237,8 @@ impl PlayerController {
     /// track playing and only extends the queue, and it no-ops if the queue
     /// changed underneath the in-flight fetch (the user re-queued, or the
     /// fallback already fired) so it can never corrupt a moved-on queue.
+    /// Not built on Android: the exo engine prefetches its own continuation.
+    #[cfg(not(target_os = "android"))]
     pub(crate) fn prefetch_autoradio(&mut self) {
         if !self.config.peek().autoradio {
             return;
@@ -2262,6 +2282,7 @@ impl PlayerController {
         });
     }
 
+    #[cfg(not(target_os = "android"))]
     fn play_track_with_history(&mut self, track_idx: usize, allow_crossfade: bool) {
         let current_idx = *self.current_queue_index.peek();
         self.history.with_mut(|h| {
@@ -2275,10 +2296,13 @@ impl PlayerController {
 
     pub fn play_prev(&mut self) {
         #[cfg(target_os = "android")]
-        {
-            crate::android_exo::prev();
-            return;
-        }
+        crate::android_exo::prev();
+        #[cfg(not(target_os = "android"))]
+        self.play_prev_local_engine();
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn play_prev_local_engine(&mut self) {
         let progress = *self.current_song_progress.peek();
         let back_behavior = self.config.peek().back_behavior;
 
@@ -2598,20 +2622,18 @@ impl PlayerController {
 
     pub fn pause(&mut self) {
         #[cfg(target_os = "android")]
+        crate::android_exo::pause();
+        #[cfg(not(target_os = "android"))]
         {
-            crate::android_exo::pause();
-            self.is_playing.set(false);
-            return;
-        }
-        let idx = *self.current_queue_index.peek();
-        let is_radio = self
-            .get_track_at(idx)
-            .is_some_and(|t| t.path.to_string_lossy().starts_with("radio:"));
-
-        if is_radio {
-            self.player.write().stop_for_transition();
-        } else {
-            self.player.write().pause();
+            let idx = *self.current_queue_index.peek();
+            let is_radio = self
+                .get_track_at(idx)
+                .is_some_and(|t| t.path.to_string_lossy().starts_with("radio:"));
+            if is_radio {
+                self.player.write().stop_for_transition();
+            } else {
+                self.player.write().pause();
+            }
         }
         self.is_playing.set(false);
     }
@@ -2630,8 +2652,13 @@ impl PlayerController {
             }
             crate::android_exo::resume();
             self.is_playing.set(true);
-            return;
         }
+        #[cfg(not(target_os = "android"))]
+        self.resume_local_engine();
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn resume_local_engine(&mut self) {
         let idx = *self.current_queue_index.peek();
         let is_radio = self
             .get_track_at(idx)

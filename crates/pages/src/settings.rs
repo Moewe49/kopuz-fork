@@ -67,6 +67,9 @@ async fn validate(cookies: &str) -> bool {
         .is_ok()
 }
 
+// The managed-browser (CDP) sign-in flow below is desktop-only; Android signs
+// in through an in-app WebView instead.
+#[cfg(not(target_os = "android"))]
 async fn try_resume(seed: Option<String>) -> Option<String> {
     if let Some(c) = &seed
         && validate(c).await
@@ -84,6 +87,7 @@ async fn try_resume(seed: Option<String>) -> Option<String> {
 
 /// Sentinel `Err` from [`ensure_signed_in`] meaning "no valid session and no
 /// way to refresh silently — the caller must run the interactive login window".
+#[cfg(not(target_os = "android"))]
 const NEEDS_LOGIN: &str = "__yt_needs_login__";
 
 /// Adopt a freshly obtained YT cookie header as the active + saved session.
@@ -120,6 +124,7 @@ fn persist_yt_session(
     error.set(None);
 }
 
+#[cfg(not(target_os = "android"))]
 async fn ensure_signed_in(
     config_cookies: Option<String>,
     browser: Browser,
@@ -256,7 +261,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
     let mut yt_login_open = use_signal(|| false);
     let mut yt_login_busy = use_signal(|| false);
     let mut yt_login_pid = use_signal(|| None::<u32>);
-    let mut yt_login_ctx = use_signal(|| None::<(Browser, String)>);
+    let yt_login_ctx = use_signal(|| None::<(Browser, String)>);
 
     let ytmusic_auto_login = move || {
         // Prefer the browser already saved on the active server entry
@@ -301,6 +306,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
 
         #[cfg(not(target_os = "android"))]
         {
+            let mut yt_login_ctx = yt_login_ctx;
             let mut report = move |msg: String| {
                 error.set(Some(msg.clone()));
                 ctrl.playback_error.set(Some(msg));
