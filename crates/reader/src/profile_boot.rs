@@ -21,11 +21,15 @@
 //! in the config directory, exactly as before. Nothing is overwritten that
 //! could belong to a profile.
 
-use crate::models::Library;
-use crate::server_library::{Takeover, take_over_server_part};
-use config::{AppConfig, DEFAULT_PROFILE_ID, MigrationOutcome, ProfileStore};
+use crate::models::{FavoritesStore, Library, PlaylistStore};
+use crate::server_library::{ServerLibrary, Takeover, take_over_server_part};
+use config::profiles::DEFAULT_PROFILE_NAME;
+use config::{
+    AppConfig, DEFAULT_PROFILE_ID, MigrationOutcome, ProfileError, ProfilePaths, ProfileStore,
+};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 /// Where an unusable index is replaced by an empty in-memory-only store, so
 /// nothing can overwrite the broken `profiles.json` (see [`open_store`]).
@@ -94,19 +98,24 @@ pub fn open_store(config_dir: &Path) -> ProfileStore {
     store
 }
 
+/// File locations of one profile (`library` is the shared local library).
+pub fn data_paths_for(library: PathBuf, p: ProfilePaths) -> DataPaths {
+    DataPaths {
+        library,
+        server_library: Some(p.server_library),
+        favorites: p.favorites,
+        playlists: p.playlists,
+        queue_state: p.queue_state,
+        plays_log: p.plays_log,
+    }
+}
+
 /// Resolve the file locations for the active profile (legacy layout when the
 /// store is uninitialised).
 pub fn data_paths(store: &ProfileStore, config_dir: &Path) -> DataPaths {
     let library = config_dir.join("library.json");
     match store.active_paths() {
-        Some(p) => DataPaths {
-            library,
-            server_library: Some(p.server_library),
-            favorites: p.favorites,
-            playlists: p.playlists,
-            queue_state: p.queue_state,
-            plays_log: p.plays_log,
-        },
+        Some(p) => data_paths_for(library, p),
         None => DataPaths {
             library,
             server_library: None,
@@ -157,6 +166,172 @@ pub fn save_library(library: &Library, paths: &DataPaths) -> io::Result<()> {
         Some(server) => library.save_split(&paths.library, server),
         None => library.save_complete(&paths.library),
     }
+}
+
+// --- switching --------------------------------------------------------------
+
+/// Everything the app holds in memory for the *outgoing* profile that has to
+/// reach its files before another profile is activated.
+pub struct Outgoing<'a> {
+    pub config: &'a AppConfig,
+    pub library: &'a Library,
+    pub playlists: &'a PlaylistStore,
+    pub favorites: &'a FavoritesStore,
+    /// Where the outgoing profile's files live.
+    pub paths: &'a DataPaths,
+    /// Shared `config.json`.
+    pub config_path: &'a Path,
+}
+
+/// What a profile switch loads from the target profile's files.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct IncomingData {
+    pub server: ServerLibrary,
+    pub favorites: FavoritesStore,
+    pub playlists: PlaylistStore,
+}
+
+fn context(what: &str, e: impl std::fmt::Display) -> io::Error {
+    io::Error::other(format!("{what}: {e}"))
+}
+
+/// Read the target profile's favourites, playlists and server library.
+///
+/// Fails (instead of defaulting) when a file exists but cannot be read, so a
+/// broken file stops the switch rather than being silently replaced by an
+/// empty one at the next save.
+pub fn load_incoming(paths: &DataPaths) -> io::Result<IncomingData> {
+    let server_path = paths
+        .server_library
+        .as_deref()
+        .ok_or_else(|| io::Error::other("profiles are unavailable"))?;
+    Ok(IncomingData {
+        server: ServerLibrary::load(server_path).map_err(|e| context("server library", e))?,
+        favorites: FavoritesStore::load(&paths.favorites).map_err(|e| context("favourites", e))?,
+        playlists: PlaylistStore::load(&paths.playlists).map_err(|e| context("playlists", e))?,
+    })
+}
+
+/// Persist the outgoing profile completely, then make `target_id` active.
+///
+/// Returns the runtime config for the new profile (shared settings of
+/// `outgoing.config` + the target's account/listening data). On any error
+/// `store` is unchanged, so the caller simply stays on the old profile: all
+/// writes of the outgoing state happen first and `ProfileStore::switch_to`
+/// (which commits `profiles.json`) comes last. Blocking; run it on a blocking
+/// thread.
+pub fn commit_switch(
+    store: &mut ProfileStore,
+    outgoing: &Outgoing<'_>,
+    target_id: &str,
+) -> io::Result<AppConfig> {
+    if !store.is_initialised() {
+        return Err(io::Error::other("profiles are unavailable"));
+    }
+    if store.get(target_id).is_none() {
+        return Err(io::Error::other(format!("unknown profile {target_id:?}")));
+    }
+    persist_config(store, outgoing.config, outgoing.config_path)
+        .map_err(|e| context("settings", e))?;
+    outgoing
+        .playlists
+        .save(&outgoing.paths.playlists)
+        .map_err(|e| context("playlists", e))?;
+    outgoing
+        .favorites
+        .save(&outgoing.paths.favorites)
+        .map_err(|e| context("favourites", e))?;
+    save_library(outgoing.library, outgoing.paths).map_err(|e| context("library", e))?;
+    store
+        .switch_to(outgoing.config, target_id)
+        .map_err(|e| context("profile index", e))
+}
+
+/// Identity of the configured server for the "server changed -> drop synced
+/// data" watcher. Excludes the access token: tokens rotate without making it a
+/// different account.
+pub fn server_identity_key(config: &AppConfig) -> Option<String> {
+    config.server.as_ref().map(|server| {
+        format!(
+            "{:?}|{}|{}",
+            server.service,
+            server.url,
+            server.user_id.as_deref().unwrap_or_default(),
+        )
+    })
+}
+
+// --- account info refresh ---------------------------------------------------
+
+/// Cached avatars older than this are fetched again on activation.
+pub const AVATAR_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+const AVATAR_FILE_PREFIX: &str = "avatar-";
+
+/// Whether the YouTube name/avatar of profile `id` should be fetched now: it
+/// has a YouTube account and either still carries the placeholder name, has no
+/// avatar yet, or its cached avatar is missing or older than [`AVATAR_MAX_AGE`].
+pub fn account_refresh_due(store: &ProfileStore, id: &str, now: SystemTime) -> bool {
+    let Some(profile) = store.get(id) else {
+        return false;
+    };
+    if profile.yt_server_id.is_none() {
+        return false;
+    }
+    if profile.name == DEFAULT_PROFILE_NAME {
+        return true;
+    }
+    let Some(file) = profile.avatar_file.as_deref() else {
+        return true;
+    };
+    let Some(path) = store.paths(id).and_then(|p| p.avatar(file)) else {
+        return true;
+    };
+    match std::fs::metadata(&path).and_then(|m| m.modified()) {
+        Ok(modified) => now
+            .duration_since(modified)
+            .map(|age| age > AVATAR_MAX_AGE)
+            .unwrap_or(false),
+        Err(_) => true,
+    }
+}
+
+/// Store a freshly fetched YouTube account name / avatar for profile `id`.
+///
+/// The name is only adopted while the profile still has the placeholder name
+/// (`Default`): a name the user chose is never overwritten. A new avatar
+/// replaces the previous cached one (only files this app created, i.e. named
+/// `avatar-*`, are ever deleted).
+pub fn apply_account_info(
+    store: &mut ProfileStore,
+    id: &str,
+    name: Option<&str>,
+    avatar_url: Option<&str>,
+    avatar_file: Option<&str>,
+) -> Result<(), ProfileError> {
+    let Some(profile) = store.get(id) else {
+        return Err(ProfileError::UnknownProfile(id.to_string()));
+    };
+    let placeholder_name = profile.name == DEFAULT_PROFILE_NAME;
+    let old_avatar = profile.avatar_file.clone();
+
+    if let Some(file) = avatar_file {
+        store.set_avatar(id, avatar_url.map(str::to_string), Some(file.to_string()))?;
+        if let Some(old) = old_avatar
+            && old != file
+            && old.starts_with(AVATAR_FILE_PREFIX)
+            && let Some(path) = store.paths(id).and_then(|p| p.avatar(&old))
+        {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    if placeholder_name
+        && let Some(name) = name.map(str::trim).filter(|n| !n.is_empty())
+        && name != DEFAULT_PROFILE_NAME
+    {
+        store.rename(id, name)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -559,5 +734,357 @@ mod tests {
         let mut out = Vec::new();
         walk(dir, &mut out);
         out
+    }
+
+    // --- switching ---------------------------------------------------------
+
+    /// Runtime state of a booted app, as the switch flow sees it.
+    struct Live {
+        store: ProfileStore,
+        paths: DataPaths,
+        config: AppConfig,
+        library: Library,
+        playlists: PlaylistStore,
+        favorites: FavoritesStore,
+    }
+
+    fn live_from_boot(dir: &Path) -> Live {
+        let (store, paths, config, library) = boot(dir);
+        Live {
+            playlists: PlaylistStore::load(&paths.playlists).unwrap(),
+            favorites: FavoritesStore::load(&paths.favorites).unwrap(),
+            store,
+            paths,
+            config,
+            library,
+        }
+    }
+
+    /// The app's switch flow: load the target's files, persist the outgoing
+    /// profile and activate the target, then swap the in-memory state.
+    fn switch(live: &mut Live, dir: &Path, target: &str) -> io::Result<()> {
+        let target_paths = data_paths_for(
+            live.paths.library.clone(),
+            live.store.paths(target).expect("valid id"),
+        );
+        let incoming = load_incoming(&target_paths)?;
+        let mut next = live.store.clone();
+        let config_path = dir.join("config.json");
+        let new_config = commit_switch(
+            &mut next,
+            &Outgoing {
+                config: &live.config,
+                library: &live.library,
+                playlists: &live.playlists,
+                favorites: &live.favorites,
+                paths: &live.paths,
+                config_path: &config_path,
+            },
+            target,
+        )?;
+        live.library = live.library.clone().with_server(incoming.server);
+        live.playlists = incoming.playlists;
+        live.favorites = incoming.favorites;
+        live.config = new_config;
+        live.paths = target_paths;
+        live.store = next;
+        Ok(())
+    }
+
+    fn two_profiles(dir: &Path) -> (Live, String) {
+        write_legacy_install(dir);
+        let mut live = live_from_boot(dir);
+        let second = live
+            .store
+            .create("Sister", &config::ProfileData::default(), 5)
+            .unwrap();
+        (live, second.id)
+    }
+
+    #[test]
+    fn switching_there_and_back_keeps_both_profiles_apart() {
+        let tmp = TempDir::new();
+        let (mut live, sister) = two_profiles(&tmp.0);
+        let owner_config = json(&live.config);
+        let owner_server_tracks = live.library.jellyfin_tracks.clone();
+
+        // Owner -> sister: nothing of the owner is visible.
+        switch(&mut live, &tmp.0, &sister).unwrap();
+        assert_eq!(live.store.active_id(), sister);
+        assert!(live.config.server.is_none() && live.config.servers.is_empty());
+        assert!(live.config.listen_counts.is_empty());
+        assert!(live.config.lastfm_session_key.is_empty());
+        assert!(live.config.relay_token.is_empty());
+        assert!(live.library.jellyfin_tracks.is_empty());
+        assert!(live.favorites.jellyfin_favorites.is_empty());
+        assert!(live.playlists.playlists.is_empty());
+        // Shared things and the local library stay.
+        assert_eq!(live.config.theme, "sunset");
+        assert_eq!(live.config.lastfm_api_key, "api-key");
+        assert_eq!(live.library.tracks.len(), 1);
+        assert_eq!(
+            live.paths.plays_log,
+            live.store.paths(&sister).unwrap().plays_log
+        );
+
+        // The sister listens, favourites, builds a playlist.
+        live.config.listen_counts.insert("local:s".into(), 7);
+        live.config.theme = "ocean".into(); // shared setting changed meanwhile
+        live.favorites
+            .local_favorites
+            .push(PathBuf::from("/music/s.flac"));
+        live.playlists.playlists.push(Playlist {
+            id: "s1".into(),
+            name: "Hers".into(),
+            tracks: vec![],
+            cover_path: None,
+        });
+
+        // Sister -> owner: the owner's data is exactly as left.
+        switch(&mut live, &tmp.0, DEFAULT_PROFILE_ID).unwrap();
+        assert_eq!(live.store.active_id(), DEFAULT_PROFILE_ID);
+        assert_eq!(live.config.listen_counts.get("ytmusic:abc"), Some(&12));
+        assert!(!live.config.listen_counts.contains_key("local:s"));
+        assert_eq!(live.config.lastfm_session_key, "lfm-owner");
+        assert_eq!(
+            live.config.theme, "ocean",
+            "shared setting follows the user"
+        );
+        assert_eq!(live.library.jellyfin_tracks, owner_server_tracks);
+        assert_eq!(
+            live.favorites.jellyfin_favorites,
+            vec!["ytmusic:abc".to_string()]
+        );
+        assert_eq!(live.playlists.playlists.len(), 1);
+        assert_eq!(live.playlists.playlists[0].name, "Road trip");
+        let mut expected = owner_config;
+        expected["theme"] = "ocean".into();
+        assert_eq!(json(&live.config), expected);
+
+        // And the sister's data was saved into *her* files, not the owner's.
+        switch(&mut live, &tmp.0, &sister).unwrap();
+        assert_eq!(live.config.listen_counts.get("local:s"), Some(&7));
+        assert_eq!(
+            live.favorites.local_favorites,
+            vec![PathBuf::from("/music/s.flac")]
+        );
+        assert_eq!(live.playlists.playlists[0].name, "Hers");
+    }
+
+    #[test]
+    fn switch_survives_a_restart() {
+        let tmp = TempDir::new();
+        let (mut live, sister) = two_profiles(&tmp.0);
+        switch(&mut live, &tmp.0, &sister).unwrap();
+        live.config.listen_counts.insert("local:s".into(), 2);
+        switch(&mut live, &tmp.0, DEFAULT_PROFILE_ID).unwrap();
+
+        // Next launch boots the profile that was active, with its own data.
+        let (store, _, config, _) = boot(&tmp.0);
+        assert_eq!(store.active_id(), DEFAULT_PROFILE_ID);
+        assert_eq!(config.listen_counts.get("ytmusic:abc"), Some(&12));
+        assert!(!config.listen_counts.contains_key("local:s"));
+    }
+
+    #[test]
+    fn failed_switch_leaves_the_active_profile_alone() {
+        let tmp = TempDir::new();
+        let (mut live, sister) = two_profiles(&tmp.0);
+        let index_before = fs::read(tmp.0.join("profiles.json")).unwrap();
+
+        // The target's playlist file is garbage: loading must fail loudly.
+        let sister_paths = live.store.paths(&sister).unwrap();
+        fs::create_dir_all(&sister_paths.dir).unwrap();
+        fs::write(&sister_paths.playlists, "{ not json").unwrap();
+        let err = switch(&mut live, &tmp.0, &sister).unwrap_err();
+        assert!(err.to_string().contains("playlists"), "{err}");
+        assert_eq!(live.store.active_id(), DEFAULT_PROFILE_ID);
+        assert_eq!(fs::read(tmp.0.join("profiles.json")).unwrap(), index_before);
+
+        // Same for an id that does not exist.
+        let mut next = live.store.clone();
+        let config_path = tmp.0.join("config.json");
+        let err = commit_switch(
+            &mut next,
+            &Outgoing {
+                config: &live.config,
+                library: &live.library,
+                playlists: &live.playlists,
+                favorites: &live.favorites,
+                paths: &live.paths,
+                config_path: &config_path,
+            },
+            "no-such-profile",
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("unknown profile"), "{err}");
+        assert_eq!(next.active_id(), DEFAULT_PROFILE_ID);
+    }
+
+    #[test]
+    fn switching_is_refused_without_a_usable_store() {
+        let tmp = TempDir::new();
+        fs::write(tmp.0.join("profiles.json"), "{ broken").unwrap();
+        let mut store = open_store(&tmp.0);
+        assert!(!store.is_initialised());
+        let cfg = AppConfig::default();
+        let (library, playlists, favorites) = (
+            Library::default(),
+            PlaylistStore::default(),
+            FavoritesStore::default(),
+        );
+        let paths = data_paths(&store, &tmp.0);
+        let config_path = tmp.0.join("config.json");
+        let err = commit_switch(
+            &mut store,
+            &Outgoing {
+                config: &cfg,
+                library: &library,
+                playlists: &playlists,
+                favorites: &favorites,
+                paths: &paths,
+                config_path: &config_path,
+            },
+            DEFAULT_PROFILE_ID,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("unavailable"), "{err}");
+        assert!(!config_path.exists(), "legacy files must not be touched");
+    }
+
+    #[test]
+    fn server_identity_ignores_token_rotation_but_not_the_account() {
+        let mut a = legacy_config();
+        let before = server_identity_key(&a);
+        a.server.as_mut().unwrap().access_token = Some("rotated".into());
+        assert_eq!(server_identity_key(&a), before);
+        a.server.as_mut().unwrap().user_id = Some("other-user".into());
+        assert_ne!(server_identity_key(&a), before);
+        assert_eq!(server_identity_key(&AppConfig::default()), None);
+    }
+
+    // --- account refresh ---------------------------------------------------
+
+    fn yt_profile(store: &mut ProfileStore, name: &str) -> String {
+        let mut data = config::ProfileData::default();
+        let mut saved = SavedServer::new(
+            "YouTube Music".into(),
+            "https://music.youtube.com".into(),
+            MusicService::YtMusic,
+        );
+        saved.id = "yt-x".into();
+        data.accounts.servers.push(saved);
+        store.create(name, &data, 3).unwrap().id
+    }
+
+    #[test]
+    fn local_profiles_never_need_an_account_refresh() {
+        let tmp = TempDir::new();
+        let (live, sister) = two_profiles(&tmp.0);
+        assert!(!account_refresh_due(
+            &live.store,
+            &sister,
+            SystemTime::now()
+        ));
+        assert!(!account_refresh_due(
+            &live.store,
+            "missing",
+            SystemTime::now()
+        ));
+    }
+
+    #[test]
+    fn refresh_is_due_for_placeholder_name_missing_or_old_avatar() {
+        let tmp = TempDir::new();
+        let (mut live, _) = two_profiles(&tmp.0);
+        let id = yt_profile(&mut live.store, "Jane");
+        let now = SystemTime::now();
+        // No avatar yet.
+        assert!(account_refresh_due(&live.store, &id, now));
+
+        let dir = live.store.paths(&id).unwrap().dir;
+        fs::write(dir.join("avatar-0123456789abcdef.png"), b"x").unwrap();
+        live.store
+            .set_avatar(&id, None, Some("avatar-0123456789abcdef.png".into()))
+            .unwrap();
+        // Fresh avatar + own name: nothing to do.
+        assert!(!account_refresh_due(&live.store, &id, now));
+        // The same file seen 8 days later is stale.
+        let later = now + AVATAR_MAX_AGE + Duration::from_secs(24 * 60 * 60);
+        assert!(account_refresh_due(&live.store, &id, later));
+        // Avatar file vanished.
+        fs::remove_file(dir.join("avatar-0123456789abcdef.png")).unwrap();
+        assert!(account_refresh_due(&live.store, &id, now));
+
+        // Placeholder name is due even with a fresh avatar.
+        let other = yt_profile(&mut live.store, DEFAULT_PROFILE_NAME);
+        assert!(account_refresh_due(&live.store, &other, now));
+    }
+
+    #[test]
+    fn account_info_renames_only_the_placeholder_and_swaps_the_avatar() {
+        let tmp = TempDir::new();
+        let (mut live, _) = two_profiles(&tmp.0);
+        let id = yt_profile(&mut live.store, DEFAULT_PROFILE_NAME);
+        let dir = live.store.paths(&id).unwrap().dir;
+        fs::write(dir.join("avatar-aaaaaaaaaaaaaaaa.png"), b"old").unwrap();
+        fs::write(dir.join("avatar-bbbbbbbbbbbbbbbb.png"), b"new").unwrap();
+        live.store
+            .set_avatar(&id, None, Some("avatar-aaaaaaaaaaaaaaaa.png".into()))
+            .unwrap();
+
+        apply_account_info(
+            &mut live.store,
+            &id,
+            Some("  Jane Example "),
+            Some("https://yt3.ggpht.com/x=s96-c"),
+            Some("avatar-bbbbbbbbbbbbbbbb.png"),
+        )
+        .unwrap();
+        let p = live.store.get(&id).unwrap();
+        assert_eq!(p.name, "Jane Example");
+        assert_eq!(
+            p.avatar_file.as_deref(),
+            Some("avatar-bbbbbbbbbbbbbbbb.png")
+        );
+        assert!(dir.join("avatar-bbbbbbbbbbbbbbbb.png").exists());
+        assert!(
+            !dir.join("avatar-aaaaaaaaaaaaaaaa.png").exists(),
+            "old avatar removed"
+        );
+
+        // A name the user chose is kept.
+        live.store.rename(&id, "Mine").unwrap();
+        apply_account_info(&mut live.store, &id, Some("Jane Again"), None, None).unwrap();
+        assert_eq!(live.store.get(&id).unwrap().name, "Mine");
+    }
+
+    #[test]
+    fn account_info_never_deletes_files_it_did_not_create() {
+        let tmp = TempDir::new();
+        let (mut live, _) = two_profiles(&tmp.0);
+        let id = yt_profile(&mut live.store, "Jane");
+        let dir = live.store.paths(&id).unwrap().dir;
+        // A hand-edited index pointing the avatar at a data file.
+        live.store
+            .set_avatar(&id, None, Some("account.json".into()))
+            .unwrap();
+        fs::write(dir.join("avatar-bbbbbbbbbbbbbbbb.png"), b"new").unwrap();
+        apply_account_info(
+            &mut live.store,
+            &id,
+            None,
+            None,
+            Some("avatar-bbbbbbbbbbbbbbbb.png"),
+        )
+        .unwrap();
+        assert!(dir.join("account.json").exists());
+    }
+
+    #[test]
+    fn account_info_for_an_unknown_profile_is_an_error() {
+        let tmp = TempDir::new();
+        let (mut live, _) = two_profiles(&tmp.0);
+        assert!(apply_account_info(&mut live.store, "ghost", Some("x"), None, None).is_err());
     }
 }
