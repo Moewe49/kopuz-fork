@@ -188,7 +188,7 @@ Status (2026-12-08):
 | P9 | Android Add-Account + Cookie-Jar je Profil | Sonnet | blockiert: kein Android-NDK auf dem PC, Code waere unkompiliert |
 | P10 | YT-Hintergrunddienste je Profil (pot_minter restart, Cookie-Refresh, `yt_auto_refresh_started`) | Sonnet | fertig (acd45b32); pot_minter-Restart unnoetig (Minter anonym); Android-Pfad nie kompiliert (kein NDK auf PC) |
 | P12 | Profil-Bereich in Einstellungen (umbenennen/loeschen) | Sonnet | fertig (544933a9), Konto-verknuepfen fuer lokale Profile offen (P12b) |
-| P13 | Review + Handtest mit Test-Config | Sonnet (Review), Nutzer (Handtest) | Review fertig: 6 Funde; 1,2,3,6 behoben (115aaff4); 5 (unix 0600) an Qwen PC; 4 (Legacy-Backups beim Loeschen von default) Entscheidung Nutzer; Handtest offen |
+| P13 | Review + Handtest mit Test-Config | Sonnet (Review), Nutzer (Handtest) | Review fertig: 6 Funde; 1,2,3,6 behoben (115aaff4); 5 (unix 0600) behoben; 4 (Legacy-Backups beim Loeschen von default) Entscheidung Nutzer; Handtest offen |
 Abnahme gesamt: `cargo test -p reader -p config -p components -p kopuz` (zuletzt 353 gruen, inkl. -p pages) + `cargo check -p kopuz`.
 Nie gegen die echte Config starten (migriert echte Daten); Windows hat keinen Config-Dir-Override -> zweiter Windows-Benutzer
 oder WSL mit XDG_CONFIG_HOME/XDG_CACHE_HOME auf Kopie.
