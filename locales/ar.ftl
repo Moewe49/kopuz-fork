@@ -660,3 +660,25 @@ lyrics_picker_load_file = Load .lrc file
 lyrics_picker_save = Save
 lyrics_picker_close = Close
 lyrics_picker_save_failed = Could not save the lyrics: { $error }
+
+# Account profiles
+profile_switcher_label = Switch account
+profile_menu_title = Profiles
+profile_add_account = Add account
+profile_manage = Manage profiles
+profile_local_only = Local only (no YouTube account)
+profile_switching = Switching profile…
+profile_switch_failed = Could not switch profile: { $error }
+profile_add_failed = Could not add the account: { $error }
+profile_already_added = This account is already a profile.
+profile_signin_cancelled = Sign-in cancelled
+profile_default_name = Default
+profile_rename = Rename
+profile_name_label = Profile name
+profile_new_local = New local profile
+profile_link_youtube = Link YouTube account
+profile_delete = Delete profile
+profile_delete_confirm = Delete "{ $name }" with its favourites, playlists and listening history? This cannot be undone.
+profile_delete_active = Switch to another profile before deleting this one.
+profile_settings_title = Profiles
+profile_signed_in_as = Signed in as { $name }

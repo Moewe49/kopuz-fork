@@ -655,3 +655,25 @@ lyrics_picker_load_file = .lrc-Datei laden
 lyrics_picker_save = Speichern
 lyrics_picker_close = Schließen
 lyrics_picker_save_failed = Der Songtext konnte nicht gespeichert werden: { $error }
+
+# Account profiles
+profile_switcher_label = Konto wechseln
+profile_menu_title = Profile
+profile_add_account = Konto hinzufügen
+profile_manage = Profile verwalten
+profile_local_only = Nur lokal (kein YouTube-Konto)
+profile_switching = Profil wird gewechselt…
+profile_switch_failed = Profilwechsel fehlgeschlagen: { $error }
+profile_add_failed = Konto konnte nicht hinzugefügt werden: { $error }
+profile_already_added = Dieses Konto ist bereits ein Profil.
+profile_signin_cancelled = Anmeldung abgebrochen
+profile_default_name = Standard
+profile_rename = Umbenennen
+profile_name_label = Profilname
+profile_new_local = Neues lokales Profil
+profile_link_youtube = YouTube-Konto verknüpfen
+profile_delete = Profil löschen
+profile_delete_confirm = Profil „{ $name }“ mit Favoriten, Playlists und Hörverlauf löschen? Das lässt sich nicht rückgängig machen.
+profile_delete_active = Wechsle zu einem anderen Profil, bevor du dieses löschst.
+profile_settings_title = Profile
+profile_signed_in_as = Angemeldet als { $name }
