@@ -613,8 +613,8 @@ impl PlayerController {
     ) {
         let mut ctrl = *self;
         spawn(async move {
+            // A newer play owns the loading state now: leave it alone.
             if *ctrl.play_generation.read() != req.current_gen {
-                ctrl.fail_loading();
                 return;
             }
             let meta = req.now_playing_meta(req.track.duration, Some(cover_url));
