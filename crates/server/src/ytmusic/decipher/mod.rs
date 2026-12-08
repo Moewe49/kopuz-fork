@@ -552,17 +552,54 @@ pub struct ChannelEngine {
     booted: AtomicBool,
     /// Key of the player build the resident solver holds, if any.
     loaded_key: Mutex<Option<String>>,
+    /// When a solve last timed out with no answer since (see [`ASLEEP_RETRY`]).
+    asleep_since: Mutex<Option<Instant>>,
 }
+
+/// How long a solve may wait for the UI loop before it is given up on.
+const SOLVE_TIMEOUT: Duration = Duration::from_secs(25);
+/// After a timeout the UI loop is presumed asleep (app backgrounded, screen
+/// off): solves fail at once instead of each stalling the caller, and only one
+/// short probe per [`ASLEEP_RETRY`] checks whether it is back.
+const ASLEEP_RETRY: Duration = Duration::from_secs(60);
+const ASLEEP_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl JsEngine for ChannelEngine {
     fn run<'a>(&'a self, program: String) -> BoxFuture<'a, Result<String, String>> {
         Box::pin(async move {
+            // The solver loop is a task on the Dioxus executor, which Android
+            // suspends while the activity is stopped. The old unbounded wait
+            // then hung the caller — the single-threaded exo engine — until the
+            // app came back: no refill, no event handling, so ExoPlayer played
+            // out what it had and sat on its last item with no Next button.
+            let timeout = match self.asleep_since.lock().ok().and_then(|g| *g) {
+                Some(at) if at.elapsed() < ASLEEP_RETRY => {
+                    return Err("webview solver asleep (app in background)".to_string());
+                }
+                Some(_) => ASLEEP_PROBE_TIMEOUT,
+                None => SOLVE_TIMEOUT,
+            };
             let (reply, rx) = oneshot::channel();
             self.tx
                 .send(SolveRequest { program, reply })
                 .map_err(|_| "webview solver loop is gone".to_string())?;
-            rx.await
-                .map_err(|_| "webview solver dropped the reply".to_string())?
+            match tokio::time::timeout(timeout, rx).await {
+                Ok(r) => {
+                    if let Ok(mut g) = self.asleep_since.lock() {
+                        *g = None;
+                    }
+                    r.map_err(|_| "webview solver dropped the reply".to_string())?
+                }
+                Err(_) => {
+                    if let Ok(mut g) = self.asleep_since.lock() {
+                        *g = Some(Instant::now());
+                    }
+                    Err(format!(
+                        "webview solver did not answer in {}s (app in background?)",
+                        timeout.as_secs()
+                    ))
+                }
+            }
         })
     }
 
@@ -790,6 +827,7 @@ pub fn webview_channel() -> (Box<dyn JsEngine>, mpsc::UnboundedReceiver<SolveReq
             tx,
             booted: AtomicBool::new(false),
             loaded_key: Mutex::new(None),
+            asleep_since: Mutex::new(None),
         }),
         rx,
     )

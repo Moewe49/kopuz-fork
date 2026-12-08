@@ -1790,6 +1790,12 @@ fn App() -> Element {
         }
         spawn(async move {
             while let Some(req) = rx.recv().await {
+                // The caller gave up already (it timed out while this executor
+                // was suspended in the background): don't burn UI time on it
+                // when the app comes back.
+                if req.reply.is_closed() {
+                    continue;
+                }
                 // Always send exactly one message back: the printed result, or
                 // the JS error prefixed with a NUL marker. Without the
                 // try/catch a throwing solver would never call `dioxus.send`
