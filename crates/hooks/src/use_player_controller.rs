@@ -402,6 +402,11 @@ impl PlayerController {
     }
 
     pub fn displayed_progress_secs_f64(&self) -> f64 {
+        // ExoPlayer plays on Android; the cpal player below stays at 0 there.
+        #[cfg(target_os = "android")]
+        if crate::android_exo::session_active() {
+            return crate::android_exo::position_secs_f64();
+        }
         let pos = self.player.peek().get_position().as_secs_f64();
 
         if let Some(pending) = self.pending_crossfade_ui.read().clone()
