@@ -1225,7 +1225,7 @@ async fn run_browser_refresh(mut config: Signal<config::AppConfig>) {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 async fn run_rotation(mut config: Signal<config::AppConfig>) {
     let cookies = match config.peek().server.as_ref() {
         Some(s) if s.service == config::MusicService::YtMusic => s.access_token.clone(),
@@ -2820,9 +2820,21 @@ fn App() -> Element {
         });
     });
 
-    #[cfg(not(target_arch = "wasm32"))]
+    // Desktop only. On Android the YtRefresh WebView is the session's ONE
+    // rotator: running this HTTP keepalive next to it gave the same session two
+    // independent rotation chains, each handing YouTube the cookies the other
+    // had already rotated away, and the session died ("cookies expired",
+    // measured 2026-12-09 on the Pixel: WebView 1585B and keepalive 1637B jars
+    // overwriting each other every few minutes until YouTube revoked it).
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     let mut yt_keepalive_identity = use_signal(|| None::<(String, config::services::ServiceOwner)>);
-    #[cfg(not(target_arch = "wasm32"))]
+    // Bumped for every loop started; a loop runs only while it holds the
+    // newest number. Comparing identities alone let a loop outlive its
+    // successor: identity A -> B -> A within one sleep woke the first loop
+    // to "its" identity again, and two (once three) loops rotated in parallel.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    let mut yt_keepalive_gen = use_signal(|| 0u64);
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     use_effect(move || {
         if !*initial_load_done.read() {
             return;
@@ -2849,6 +2861,8 @@ fn App() -> Element {
         // tracked identity; spawn a fresh loop only if we still have
         // valid auth.
         yt_keepalive_identity.set(live_identity.clone());
+        let my_gen = *yt_keepalive_gen.peek() + 1;
+        yt_keepalive_gen.set(my_gen);
         let Some(my_identity) = live_identity else {
             return;
         };
@@ -2861,7 +2875,9 @@ fn App() -> Element {
                 // before they go stale, which is the main lever on how long a
                 // pasted session survives.
                 tokio::time::sleep(std::time::Duration::from_secs(180)).await;
-                if yt_keepalive_identity.peek().as_ref() != Some(&my_identity) {
+                if *yt_keepalive_gen.peek() != my_gen
+                    || yt_keepalive_identity.peek().as_ref() != Some(&my_identity)
+                {
                     return;
                 }
                 run_rotation(config).await;
