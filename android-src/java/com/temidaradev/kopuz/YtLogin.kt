@@ -10,6 +10,7 @@ import android.util.Log
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 
@@ -24,9 +25,9 @@ import android.webkit.WebViewClient
  *
  * Gotcha handled here: Google refuses sign-in inside an *embedded* WebView
  * ("this browser or app may not be secure") when it detects the `; wv` WebView
- * UA marker. We override the User-Agent with a plain desktop-Chrome string so the
- * standard web sign-in proceeds — and that's also the WEB_REMIX context the app's
- * YT backend speaks, so the cookies we capture are exactly the ones it needs.
+ * UA marker or a UA that contradicts the WebView's Client Hints. We use the
+ * WebView's own UA without the WebView markers (see [signInUserAgent]); the
+ * cookies we capture are the same ones the app's YT backend needs.
  */
 object YtLogin {
     private const val TAG = "YtLogin"
@@ -36,30 +37,59 @@ object YtLogin {
 
     @Volatile private var finished = false
 
+    /** True while the sign-in dialog is open; it owns the global cookie jar then. */
+    @Volatile var active = false
+        private set
+
     private const val DESKTOP_UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
             "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
     private const val SIGNIN_URL =
         "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmusic.youtube.com%2F"
 
-    @JvmStatic
-    fun start(context: Context) {
-        Handler(Looper.getMainLooper()).post { showDialog(context) }
+    /**
+     * [fresh]: start from a signed-out Google WebView. The cookie jar is global
+     * and shared by all profiles, so it is emptied first (and put back if the user
+     * cancels) — otherwise Google would sign in as whichever profile logged in last.
+     */
+    /**
+     * The WebView's own UA minus the WebView markers (`; wv`, `Version/4.0`).
+     * A fixed desktop string contradicts the Client Hints the WebView sends
+     * (Android, mobile, its real Chromium version), and Google rejects that
+     * mismatch as "this browser or app may not be secure". Falls back to the
+     * fixed string if the default UA cannot be read.
+     */
+    private fun signInUserAgent(context: Context): String = try {
+        android.webkit.WebSettings.getDefaultUserAgent(context)
+            .replace("; wv", "")
+            .replace(" Version/4.0", "")
+            .takeIf { it.contains("Chrome/") } ?: DESKTOP_UA
+    } catch (e: Exception) {
+        Log.w(TAG, "default user agent unavailable: ${e.message}")
+        DESKTOP_UA
     }
 
-    private fun showDialog(context: Context) {
+    @JvmStatic
+    fun start(context: Context, fresh: Boolean) {
+        Handler(Looper.getMainLooper()).post { showDialog(context, fresh) }
+    }
+
+    private fun showDialog(context: Context, fresh: Boolean) {
         finished = false
+        active = true
 
         val web = WebView(context)
         web.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
-            userAgentString = DESKTOP_UA
+            userAgentString = signInUserAgent(context)
         }
 
         val cookies = CookieManager.getInstance()
         cookies.setAcceptCookie(true)
         cookies.setAcceptThirdPartyCookies(web, true)
+        // What the jar held before a fresh sign-in wiped it, for a cancel.
+        val previousJar = if (fresh) (cookies.getCookie("https://music.youtube.com") ?: "") else ""
 
         val dialog = Dialog(context, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         dialog.setContentView(
@@ -71,12 +101,15 @@ object YtLogin {
         )
         dialog.setCancelable(true)
         dialog.setOnDismissListener {
+            active = false
             web.destroy()
             // If the user backed out before we captured a session, report a cancel
             // so the Rust side stops waiting.
             if (!finished) {
                 finished = true
                 nativeOnYtCookies("")
+                // Nothing captured: give the jar back to the profile that owned it.
+                if (fresh) YtSession.restoreAndRefresh(context, previousJar)
             }
         }
 
@@ -110,6 +143,13 @@ object YtLogin {
         }
 
         dialog.show()
-        web.loadUrl(SIGNIN_URL)
+        if (fresh) {
+            cookies.removeAllCookies { _ ->
+                WebStorage.getInstance().deleteAllData()
+                web.loadUrl(SIGNIN_URL)
+            }
+        } else {
+            web.loadUrl(SIGNIN_URL)
+        }
     }
 }

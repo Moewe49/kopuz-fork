@@ -1,6 +1,7 @@
 use reader::models::Track;
 use serde_json::Value;
 
+pub mod account;
 pub mod botguard;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod cdp;

@@ -20,6 +20,12 @@ static STARTED: AtomicBool = AtomicBool::new(false);
 /// WebView (signed in with `cookies` to skip the consent wall), and drain mint
 /// requests to it. Idempotent — safe to call from the reactive trigger on every
 /// config change.
+///
+/// There is deliberately no `restart` for a profile switch: the WebView loads
+/// anonymously (`PotMinter.kt` ignores `cookies`), so a minted pot and its
+/// visitor data belong to no account and stay valid across profiles; restarting
+/// would only throw away a warm BotGuard session. Whether it runs at all is
+/// decided by `config::services::YtServices::pot_minter`.
 pub fn start(cookies: String) {
     if STARTED.swap(true, Ordering::SeqCst) {
         return;

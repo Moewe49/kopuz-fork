@@ -55,12 +55,21 @@ use std::sync::Mutex;
 
 static YT_LOGIN_RESULT: Mutex<Option<String>> = Mutex::new(None);
 
-/// Desktop: set by [`start_yt_login`] so the app's event-loop pump knows to open
-/// the in-app sign-in WebView on its next tick (the WebView must be created on
-/// the main/event-loop thread, which this crate can't reach directly). Android
-/// launches its dialog inline instead, so it doesn't use this flag.
+/// Desktop: what [`start_yt_login`] / [`start_yt_login_fresh`] asked the app's
+/// event-loop pump to do on its next tick (the WebView must be created on the
+/// main/event-loop thread, which this crate can't reach directly). Android
+/// launches its dialog inline instead, so it doesn't use this.
 #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
-static YT_LOGIN_WANT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static YT_LOGIN_REQUEST: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+#[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
+const LOGIN_REQ_NONE: u8 = 0;
+#[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
+const LOGIN_REQ_PERSISTENT: u8 = 1;
+#[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
+const LOGIN_REQ_FRESH: u8 = 2;
+/// Desktop: the sign-in window should be closed without a result.
+#[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
+static YT_LOGIN_CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Begin the in-app YouTube sign-in. This opens a real Google/YT sign-in in an
 /// in-app WebView — no external browser to install, no F12/cookie-paste — and
@@ -69,20 +78,91 @@ static YT_LOGIN_WANT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 /// flag the app's event-loop pump acts on (see `kopuz::yt_webview_login`). Poll
 /// [`take_yt_login_result`] for the captured cookies either way.
 pub fn start_yt_login() {
+    start_yt_login_with(false, None);
+}
+
+/// Like [`start_yt_login`], but the desktop WebView keeps its (persistent) sign-in
+/// in the directory `dir_name` (one plain path component under the login cache,
+/// one per profile), so a second profile does not start out signed in with the
+/// Google session of the first. `None` = the pre-profiles shared directory.
+pub fn start_yt_login_in(dir_name: Option<String>) {
+    start_yt_login_with(false, dir_name);
+}
+
+/// Like [`start_yt_login`], but the desktop WebView gets a brand-new, empty
+/// profile directory that is deleted again afterwards, so nobody who is already
+/// signed in on this machine is signed in silently (adding a second account).
+/// On Android every sign-in starts from a signed-out WebView (its cookie jar is
+/// process-wide), so this is the same there as [`start_yt_login`].
+pub fn start_yt_login_fresh() {
+    start_yt_login_with(true, None);
+}
+
+/// Desktop: directory name of the persistent sign-in profile the next
+/// [`start_yt_login_in`] asked for (see [`take_yt_login_dir`]).
+#[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
+static YT_LOGIN_DIR: Mutex<Option<String>> = Mutex::new(None);
+
+/// Desktop event-loop pump: the persistent sign-in directory name requested
+/// together with the pending [`take_yt_login_want`], if any.
+#[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
+pub fn take_yt_login_dir() -> Option<String> {
+    YT_LOGIN_DIR.lock().ok().and_then(|mut d| d.take())
+}
+
+fn start_yt_login_with(fresh: bool, dir_name: Option<String>) {
     if let Ok(mut slot) = YT_LOGIN_RESULT.lock() {
         *slot = None;
     }
     #[cfg(target_os = "android")]
-    android::launch_login();
+    {
+        // The WebView jar is global to the app, so every Android sign-in starts
+        // signed out (`dir_name` is a desktop-only per-profile directory).
+        let _ = (fresh, dir_name);
+        android::launch_login(true);
+    }
     #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
-    YT_LOGIN_WANT.store(true, std::sync::atomic::Ordering::Relaxed);
+    {
+        if let Ok(mut slot) = YT_LOGIN_DIR.lock() {
+            *slot = dir_name;
+        }
+        YT_LOGIN_CANCEL.store(false, std::sync::atomic::Ordering::Relaxed);
+        let request = if fresh {
+            LOGIN_REQ_FRESH
+        } else {
+            LOGIN_REQ_PERSISTENT
+        };
+        YT_LOGIN_REQUEST.store(request, std::sync::atomic::Ordering::Relaxed);
+    }
+    #[cfg(any(target_os = "ios", target_arch = "wasm32"))]
+    let _ = (fresh, dir_name);
 }
 
-/// Desktop event-loop pump: returns `true` once per [`start_yt_login`], the
-/// signal to stand up the in-app sign-in WebView.
+/// Close an open sign-in window (or drop a request not yet acted on) without
+/// producing a result. No-op off desktop.
+pub fn cancel_yt_login() {
+    #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
+    {
+        YT_LOGIN_REQUEST.store(LOGIN_REQ_NONE, std::sync::atomic::Ordering::Relaxed);
+        YT_LOGIN_CANCEL.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Desktop event-loop pump: `Some(fresh)` once per [`start_yt_login`] /
+/// [`start_yt_login_fresh`], the signal to stand up the in-app sign-in WebView.
 #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
-pub fn take_yt_login_want() -> bool {
-    YT_LOGIN_WANT.swap(false, std::sync::atomic::Ordering::Relaxed)
+pub fn take_yt_login_want() -> Option<bool> {
+    match YT_LOGIN_REQUEST.swap(LOGIN_REQ_NONE, std::sync::atomic::Ordering::Relaxed) {
+        LOGIN_REQ_PERSISTENT => Some(false),
+        LOGIN_REQ_FRESH => Some(true),
+        _ => None,
+    }
+}
+
+/// Desktop event-loop pump: `true` once per [`cancel_yt_login`].
+#[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
+pub fn take_yt_login_cancel() -> bool {
+    YT_LOGIN_CANCEL.swap(false, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Poll the in-app sign-in result: `None` while the user is still signing in,
@@ -105,6 +185,16 @@ static YT_REFRESHED_COOKIES: Mutex<Option<String>> = Mutex::new(None);
 pub fn start_yt_cookie_refresh() {
     #[cfg(target_os = "android")]
     android::launch_refresh();
+}
+
+/// Android: the process-wide WebView cookie jar holds another profile's login.
+/// Replace its content with `cookies` (the active profile's own cookie header;
+/// `""` = just empty it) and make the keepalive WebView re-pull. No-op elsewhere.
+pub fn restore_yt_jar(cookies: &str) {
+    #[cfg(target_os = "android")]
+    android::restore_jar(cookies);
+    #[cfg(not(target_os = "android"))]
+    let _ = cookies;
 }
 
 /// Deliver a freshly-rotated cookie jar (Android JNI → here).

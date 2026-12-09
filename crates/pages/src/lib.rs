@@ -12,6 +12,7 @@ pub mod radio;
 pub mod search;
 pub mod server;
 pub mod settings;
+pub mod settings_profiles;
 #[cfg(not(target_os = "android"))]
 pub mod theme_editor;
 #[cfg(all(

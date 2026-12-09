@@ -5,7 +5,7 @@ use dioxus::desktop::use_window;
 use dioxus::prelude::*;
 
 #[component]
-pub fn Titlebar() -> Element {
+pub fn Titlebar(children: Element) -> Element {
     #[cfg(target_arch = "wasm32")]
     {
         return rsx! {};
@@ -41,6 +41,8 @@ pub fn Titlebar() -> Element {
                 div {
                     class: "flex items-center h-full",
                     onmousedown: move |evt| evt.stop_propagation(),
+
+                    div { class: "flex items-center h-full px-2", {children} }
 
                     button {
                         class: "w-11 h-full flex items-center justify-center text-white/25 hover:text-white/70 hover:bg-white/6 transition-all duration-150",

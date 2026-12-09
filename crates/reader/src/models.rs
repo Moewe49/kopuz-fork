@@ -113,7 +113,7 @@ pub struct TrackEdits {
     pub cover: CoverChange,
 }
 
-#[derive(Debug, Serialize, Deserialize, Default, Clone)]
+#[derive(Debug, Serialize, Deserialize, Default, Clone, PartialEq)]
 pub struct Library {
     #[serde(
         default,
@@ -197,7 +197,18 @@ impl Library {
         Ok(library)
     }
 
+    /// Writes the **local part only** (scanned files, local artist images):
+    /// the server mirror belongs to the account profile and lives in its
+    /// `server_library.json` ([`Library::save_server_part`],
+    /// [`Library::save_split`]). Use [`Library::save_complete`] for the legacy
+    /// single-file layout.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        self.save_local(path)
+    }
+
+    /// Writes everything into one file (the pre-profiles layout). Only for an
+    /// installation that has no profile store to put the server part into.
+    pub fn save_complete(&self, path: &Path) -> std::io::Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }

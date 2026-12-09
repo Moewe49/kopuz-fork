@@ -433,21 +433,32 @@ fn start_radio_from(
         .as_ref()
         .and_then(|s| s.access_token.clone())
         .unwrap_or_default();
+    let epoch = config::services::current_epoch();
     spawn(async move {
         let yt = server::ytmusic::YouTubeMusicClient::with_cookies(cookies);
-        match yt.start_mix(&video_id).await {
+        let started = yt.start_mix(&video_id).await;
+        // The profile changed while the radio loaded: its queue is gone.
+        if !config::services::epoch_is_current(epoch) {
+            return;
+        }
+        match started {
             Ok(tracks) if !tracks.is_empty() => {
                 ctrl.play_queue_linear(tracks.clone());
                 // The radio is playing; now fetch a second opinion from the
                 // artist graph and weave it into what has not been reached
                 // yet. Doing this before starting playback would put several
                 // seconds of MusicBrainz between a button press and any sound.
+                // Dropped if the profile changes while this is fetched: the queue
+                // it was meant for is gone.
                 dioxus::core::spawn_forever(async move {
                     let extra = server::recommend::song_radio_companion(
                         &tracks,
                         &std::collections::HashSet::new(),
                     )
                     .await;
+                    if !config::services::epoch_is_current(epoch) {
+                        return;
+                    }
                     let mut ctrl = ctrl;
                     ctrl.blend_into_upcoming(extra);
                 });

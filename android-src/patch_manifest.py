@@ -121,6 +121,9 @@ BACKUP_RULES = """<?xml version="1.0" encoding="utf-8"?>
     <exclude domain="file" path="kopuz-update.apk" />
     <exclude domain="file" path="kopuz-update.staged-version" />
     <exclude domain="file" path="config.json" />
+    <exclude domain="file" path="config/config.json" />
+    <exclude domain="file" path="config/config.json.pre-profiles.bak" />
+    <exclude domain="file" path="config/profiles" />
     <exclude domain="cache" path="." />
     <exclude domain="external_cache" path="." />
 </full-backup-content>
@@ -134,6 +137,9 @@ DATA_EXTRACTION_RULES = """<?xml version="1.0" encoding="utf-8"?>
         <exclude domain="file" path="kopuz-update.apk" />
         <exclude domain="file" path="kopuz-update.staged-version" />
         <exclude domain="file" path="config.json" />
+        <exclude domain="file" path="config/config.json" />
+        <exclude domain="file" path="config/config.json.pre-profiles.bak" />
+        <exclude domain="file" path="config/profiles" />
         <exclude domain="cache" path="." />
         <exclude domain="external_cache" path="." />
     </cloud-backup>

@@ -1,0 +1,89 @@
+{
+  "responseContext": {
+    "visitorData": "CgtFeGFtcGxlVmlzaXRvciiAgICAgICAgIAB",
+    "serviceTrackingParams": [
+      {
+        "service": "GFEEDBACK",
+        "params": [
+          { "key": "logged_in", "value": "1" },
+          { "key": "e", "value": "0" }
+        ]
+      }
+    ]
+  },
+  "actions": [
+    {
+      "openPopupAction": {
+        "popup": {
+          "multiPageMenuRenderer": {
+            "header": {
+              "activeAccountHeaderRenderer": {
+                "accountName": { "runs": [{ "text": "Jane Example" }] },
+                "accountPhoto": {
+                  "thumbnails": [
+                    {
+                      "url": "https://yt3.ggpht.com/ytc/AIdro_EXAMPLEEXAMPLEEXAMPLEEXAMPLE=s48-c-k-c0x00ffffff-no-rj",
+                      "width": 48,
+                      "height": 48
+                    },
+                    {
+                      "url": "https://yt3.ggpht.com/ytc/AIdro_EXAMPLEEXAMPLEEXAMPLEEXAMPLE=s88-c-k-c0x00ffffff-no-rj",
+                      "width": 88,
+                      "height": 88
+                    }
+                  ]
+                },
+                "settingsEndpoint": {
+                  "clickTrackingParams": "CAAQ-example",
+                  "commandMetadata": {
+                    "webCommandMetadata": {
+                      "url": "https://myaccount.google.com/?utm_source=YouTubeMusic",
+                      "webPageType": "WEB_PAGE_TYPE_UNKNOWN"
+                    }
+                  },
+                  "urlEndpoint": {
+                    "url": "https://myaccount.google.com/?utm_source=YouTubeMusic"
+                  }
+                },
+                "manageAccountTitle": {
+                  "runs": [{ "text": "Manage your Google Account" }]
+                },
+                "channelHandle": { "runs": [{ "text": "@jane-example" }] }
+              }
+            },
+            "sections": [
+              {
+                "multiPageMenuSectionRenderer": {
+                  "items": [
+                    {
+                      "compactLinkRenderer": {
+                        "icon": { "iconType": "ACCOUNT_SWITCH" },
+                        "title": { "runs": [{ "text": "Switch account" }] },
+                        "navigationEndpoint": {
+                          "clickTrackingParams": "CAEQ-example",
+                          "signalServiceEndpoint": {
+                            "signal": "CLIENT_SIGNAL",
+                            "actions": [{ "getAccountsListInnertubeCommand": {} }]
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "compactLinkRenderer": {
+                        "icon": { "iconType": "SETTINGS" },
+                        "title": { "runs": [{ "text": "Settings" }] }
+                      }
+                    }
+                  ]
+                }
+              }
+            ],
+            "style": "MULTI_PAGE_MENU_STYLE_TYPE_ACCOUNT"
+          }
+        },
+        "popupType": "DROPDOWN",
+        "beReused": true
+      }
+    }
+  ]
+}

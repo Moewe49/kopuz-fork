@@ -3,6 +3,13 @@ pub mod replay_gain;
 
 pub use replay_gain::{ReplayGainInfo, ReplayGainMode, ReplayGainSettings, album_context};
 pub mod plays;
+pub mod profiles;
+pub mod services;
+
+pub use profiles::{
+    DEFAULT_PROFILE_ID, MigrationOutcome, Profile, ProfileAccounts, ProfileData, ProfileError,
+    ProfileListening, ProfilePaths, ProfileStore, SoundCloudLink,
+};
 
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;

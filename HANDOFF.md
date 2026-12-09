@@ -172,6 +172,40 @@ Sonnet-Kandidat (Design, nicht an Qwen): reader-Scan ist O(n^2) - `Library::add_
 der bei allen Mutationen konsistent bleibt (viele Stellen aendern lib.tracks direkt) -> erst Design, dann Pakete.
 Nicht machen (geprueft): radio/registry.rs tokio::fs (kein fs-Feature, WASM), reader/scanner.rs existing_paths (ist HashSet).
 
+## Account-Profile / Konto-Umschalter (Branch feat/account-switcher)
+
+Plan + Paketliste: `docs/account-profiles-plan.md`. Schnittstelle (committet): `crates/config/src/profiles.rs`
+(`ProfileStore`, `ProfileData`, `migrate_legacy`, `switch_to`, `save_active`). Abnahme: `cargo test -p config` (56 ok) +
+`cargo check -p kopuz`. Die App bootet jetzt ueber Profile (P3/P4): Alt-Installation -> `profiles/default/`, nichts geloescht.
+Status (2026-12-08):
+| Paket | Inhalt | Wer | Status |
+|---|---|---|---|
+| P0-P4, P6 | Modell/Migration, account_menu, i18n, Boot, Split-Library, Switcher-Komponente | Sonnet/Qwen | fertig |
+| P11 | `mix_pipeline.rs`: `set_mixes_path`, `reset_mix_state` | Qwen FW | fertig (e2b7e3b4) |
+| P5 | `crates/kopuz/src/profile_switch.rs`: `ProfileSwitchCtx`, `ProfileSwitcherHost`; `components::profile_options` | Sonnet | fertig (c9c88948), Plan "Stand P5" |
+| P7 | `ProfileSwitcherHost` in Titlebar (children-Slot), schwebend bei System-Titelbar, Android-Header | Qwen PC | fertig (c39820ac) |
+| P8 | Konto hinzufuegen Desktop: `AddAccountPopup`, `start_yt_login_fresh`, `reader::profile_add` | Sonnet | fertig (30ccb707), echter Google-Login ungetestet |
+| P9 | Android Add-Account + Cookie-Jar je Profil | Sonnet | fertig und gemergt (e791a192); Rust per dx-Build geprueft, Kotlin nur von CI kompiliert, Geraetetest offen |
+| P10 | YT-Hintergrunddienste je Profil (pot_minter restart, Cookie-Refresh, `yt_auto_refresh_started`) | Sonnet | fertig (acd45b32); pot_minter-Restart unnoetig (Minter anonym); Android-Rust-Pfad kompiliert (dx-Build 643/643), nicht ausgefuehrt |
+| P12 | Profil-Bereich in Einstellungen (umbenennen/loeschen) | Sonnet | fertig (544933a9), P12b (Settings-Login je Profil, yt_server_id-Sync) fertig |
+| P13 | Review + Handtest mit Test-Config | Sonnet (Review), Nutzer (Handtest) | Review fertig: 6 Funde; 1,2,3,6 behoben (115aaff4); 5 (unix 0600) behoben; 4 (Legacy-Kopien beim Loeschen von default mitloeschen, Nutzerentscheidung a) behoben; Handtest offen |
+Abnahme gesamt: `cargo test -p reader -p config -p components -p kopuz` (zuletzt 353 gruen, inkl. -p pages) + `cargo check -p kopuz`.
+Nie gegen die echte Config starten (migriert echte Daten); Windows hat keinen Config-Dir-Override -> zweiter Windows-Benutzer
+oder WSL mit XDG_CONFIG_HOME/XDG_CACHE_HOME auf Kopie.
+Naechste Schritte fuer Qwen: keine eigenstaendigen.
+
+## P12 – Einstellungen „Profile“ (fertig)
+- `pages::settings_profiles::ProfileSettings` (Abschnitt oben in Settings, Anker `settings-profiles`); Kontext `ProfileManagement` wird von `kopuz::profile_settings::provide_profile_management` aus `ProfileSwitchCtx` bereitgestellt (ohne Kontext = Web-Build: kein Abschnitt; Legacy-Modus: Hinweistext).
+- Logik + Tests: `reader::profile_manage::{rename_profile, remove_profile}` (Loeschen entfernt Profilverzeichnis, danach `isolated_profile::delete_profile` je YT-Server; aktives/letztes Profil verweigert).
+- „Manage profiles“ im Switcher setzt `request_scroll_to_profiles()`.
+- Nicht umgesetzt: „YouTube-Konto verknuepfen“ fuer lokale Profile (Plan Abschnitt 5) – kein Paket-Auftrag in P12.
+
+### Lokaler Android-Build (Windows)
+NDK r27b (27.1.12297006, wie CI) liegt in `%USERPROFILE%\Android\sdk\ndk`. Rust-Teil pruefen mit `dx build --package kopuz --platform android --target aarch64-linux-android`
+(dx bringt OpenSSL selbst mit). Env: `ANDROID_NDK_HOME`/`NDK_HOME` = NDK-Pfad, `ANDROID_HOME=%USERPROFILE%\Android\sdk`, `CMAKE_GENERATOR=Ninja`
+und `ninja.exe` aus VS BuildTools (`...\CMake\Ninja`) im PATH (sonst nimmt opusic-sys den VS-Generator). Der Gradle-Schritt scheitert, solange
+SDK-Plattform 34 + Build-Tools 34 + Lizenzen fehlen; fuer die Rust-Pruefung egal. `cargo check --target aarch64-linux-android` allein geht nicht (OpenSSL).
+
 ## Runde 12 (Branch fix/android-stream-throttle): Song stockt alle paar Sekunden (Android)
 Ursache gemessen 2026-12-09: googlevideo drosselt Anfragen OHNE Range-Header auf ~Bitrate (VISIONOS-URL: 32 kB/s
 ohne, 9,9 MB/s mit `Range: bytes=0-`); ExoPlayer laesst den Header bei Position 0 weg -> Puffer lief staendig leer
@@ -185,3 +219,4 @@ ohne Range 200, `bytes=0-` 206 -> Range-Header nicht die Ursache; vermutlich Sit
 signed-in nicht nachgestellt. Dabei behoben: require-Shim fuer deno/node (ejs 0.9 lib.lib) -> Live-Test wieder gruen.
 Offen: Absturz 17:35 "FORTIFY:
 pthread_mutex_lock called on a destroyed mutex" beim Schliessen ununtersucht. Anzeige bei echtem Autoradio-Start ungeprueft.
+Gemergt als PR #16, Release 0.7.134 (2026-12-09). Lyrics-Sync Android (ExoPlayer-Position) im selben PR, Geraet geprueft.
