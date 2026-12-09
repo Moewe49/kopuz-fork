@@ -22,8 +22,15 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.MediaStyleNotificationHelper
@@ -90,6 +97,7 @@ class PlaybackService : MediaSessionService() {
             // slept and playback stopped after a few songs. Needs WAKE_LOCK
             // (declared in the manifest).
             .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(rangedDataSourceFactory(this)))
             .build()
 
         player.addListener(object : Player.Listener {
@@ -485,6 +493,36 @@ class PlaybackService : MediaSessionService() {
             p.duration.let { if (it == C.TIME_UNSET || it < 0) 0L else it }
 
         // --- helpers -------------------------------------------------------
+
+        /**
+         * Data sources for ExoPlayer that always send a Range header to googlevideo.
+         *
+         * googlevideo throttles any request WITHOUT a Range header to roughly the
+         * stream's own bitrate. Measured 2026-12-09 on one VISIONOS URL (itag 251,
+         * 161 kbps): no Range header 32 kB/s, "Range: bytes=0-" 9.9 MB/s. ExoPlayer
+         * leaves the header out when it reads from position 0 with no length, so
+         * every track started throttled and played at the edge of its download:
+         * the spinner came back every few seconds. A seek or a retry sends a Range
+         * header, which is why it sometimes recovered on its own.
+         *
+         * Only googlevideo hosts are touched; radio/Icecast servers may not like ranges.
+         */
+        @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
+        private fun rangedDataSourceFactory(context: Context): DataSource.Factory {
+            val upstream = DefaultDataSource.Factory(context, DefaultHttpDataSource.Factory())
+            return ResolvingDataSource.Factory(upstream) { spec -> withOpenRange(spec) }
+        }
+
+        @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
+        private fun withOpenRange(spec: DataSpec): DataSpec {
+            val host = spec.uri.host ?: return spec
+            val isGoogleVideo = host == "googlevideo.com" || host.endsWith(".googlevideo.com")
+            val needsRange = spec.position == 0L && spec.length == C.LENGTH_UNSET.toLong()
+            if (!isGoogleVideo || !needsRange || spec.httpRequestHeaders.containsKey("Range")) {
+                return spec
+            }
+            return spec.withAdditionalHeaders(mapOf("Range" to "bytes=0-"))
+        }
 
         private fun ensureStarted(context: Context) {
             if (INSTANCE != null) return
