@@ -172,10 +172,18 @@ fn guarded_core() -> String {
 /// scoped to this function (a global one could confuse other scripts on the
 /// page) and unwraps the export. Older bundles, where `jsc` is already the
 /// function, pass through unchanged.
+///
+/// ejs 0.9's `lib` nests its exports one level down (`lib.lib.meriyah`). In a
+/// classic script (WebView, Web Worker) the `Object.assign` below happens to
+/// overwrite the global `lib` with that inner object, which is the only reason
+/// `lib[n]` worked there. deno and node run the program as a module, where the
+/// top-level `var lib` is module-scoped and the assign never touches it: the
+/// shim returned `undefined` and every subprocess decipher failed with
+/// "Cannot read properties of undefined (reading 'parse')". Unwrap explicitly.
 fn solver_js() -> String {
     format!(
         "{LIB}\nObject.assign(globalThis, lib);\n\
-         var jsc=(function(require){{\n{}\nreturn jsc;}})(function(n){{return lib[n];}});\n\
+         var jsc=(function(require){{\n{}\nreturn jsc;}})(function(n){{var l=(lib&&lib.lib)||lib;return l[n];}});\n\
          if(jsc&&typeof jsc.default===\"function\")jsc=jsc.default;\n",
         guarded_core()
     )
