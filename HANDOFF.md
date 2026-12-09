@@ -171,3 +171,17 @@ Sonnet-Kandidat (Design, nicht an Qwen): reader-Scan ist O(n^2) - `Library::add_
 `tracks.iter().position(path)` und metadata.rs Z.212/576 per `albums.iter().find(id)` pro gescanntem Track. Braucht Index in Library,
 der bei allen Mutationen konsistent bleibt (viele Stellen aendern lib.tracks direkt) -> erst Design, dann Pakete.
 Nicht machen (geprueft): radio/registry.rs tokio::fs (kein fs-Feature, WASM), reader/scanner.rs existing_paths (ist HashSet).
+
+## Runde 12 (Branch fix/android-stream-throttle): Song stockt alle paar Sekunden (Android)
+Ursache gemessen 2026-12-09: googlevideo drosselt Anfragen OHNE Range-Header auf ~Bitrate (VISIONOS-URL: 32 kB/s
+ohne, 9,9 MB/s mit `Range: bytes=0-`); ExoPlayer laesst den Header bei Position 0 weg -> Puffer lief staendig leer
+(Pixel: 7x BUFFERING in 50 s). Fix: ResolvingDataSource setzt `bytes=0-` fuer *.googlevideo.com (PlaybackService.kt).
+Zweiter Fund: play() -> cmdClear -> leere Playlist meldet ENDED, kommt nach dem Fast-Start an -> Engine hielt es fuer
+Ende der 1-Track-Queue -> Autoradio ersetzte den gewaehlten Song nach ~3 s. Fix: ENDED nur bei mediaItemCount > 0.
+Geraetetest (APK test/account-switcher-stream-fix = feat/account-switcher + beide Fixes): durchgehend PLAYING, kein
+BUFFERING; Einzelsong per Suche -> kein "(ended)" nach clear, laeuft weiter (42 s, MediaSession-Titel korrekt).
+403 auf dem Decipher-Fallback-Stream (20:56, waehrend VISIONOS bot-gecheckt war): anonyme Decipher-URL am PC
+ohne Range 200, `bytes=0-` 206 -> Range-Header nicht die Ursache; vermutlich Sitzungsbindung (ExoPlayer ohne Cookies),
+signed-in nicht nachgestellt. Dabei behoben: require-Shim fuer deno/node (ejs 0.9 lib.lib) -> Live-Test wieder gruen.
+Offen: Absturz 17:35 "FORTIFY:
+pthread_mutex_lock called on a destroyed mutex" beim Schliessen ununtersucht. Anzeige bei echtem Autoradio-Start ungeprueft.
