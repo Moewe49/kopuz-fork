@@ -299,6 +299,40 @@ static CUR_INDEX: AtomicUsize = AtomicUsize::new(0);
 static INDEX_DIRTY: AtomicBool = AtomicBool::new(false);
 static PLAYING: AtomicBool = AtomicBool::new(false);
 static POSITION_MS: AtomicI64 = AtomicI64::new(0);
+/// When [`POSITION_MS`] was last written by a position report, in ms since
+/// [`clock_base`]; lets [`position_secs_f64`] extrapolate between reports.
+static POSITION_AT_MS: AtomicI64 = AtomicI64::new(0);
+/// Never extrapolate further than this past the last report: ExoPlayer reports
+/// every 500ms, but the engine thread can sit on a report while it resolves.
+const MAX_POSITION_EXTRAPOLATE_MS: i64 = 1_500;
+
+fn clock_base() -> Instant {
+    static BASE: OnceLock<Instant> = OnceLock::new();
+    *BASE.get_or_init(Instant::now)
+}
+
+fn clock_ms() -> i64 {
+    i64::try_from(clock_base().elapsed().as_millis()).unwrap_or(i64::MAX)
+}
+
+/// Record a playback position and when it was taken (see [`position_secs_f64`]).
+fn set_position_ms(ms: i64) {
+    POSITION_AT_MS.store(clock_ms(), Ordering::Release);
+    POSITION_MS.store(ms, Ordering::Release);
+}
+
+/// Playback position in seconds with sub-second precision, for the synced
+/// lyrics. The UI's own `current_song_progress` is whole seconds, and the cpal
+/// player the desktop reads from never runs on Android, so lyrics sat on 0:00.
+pub fn position_secs_f64() -> f64 {
+    let pos = POSITION_MS.load(Ordering::Acquire).max(0);
+    let since = if PLAYING.load(Ordering::Acquire) {
+        (clock_ms() - POSITION_AT_MS.load(Ordering::Acquire)).clamp(0, MAX_POSITION_EXTRAPOLATE_MS)
+    } else {
+        0
+    };
+    (pos + since) as f64 / 1000.0
+}
 /// How much of the current track was actually heard (see [`ListenTracker`]).
 static LISTEN: Mutex<ListenTracker> = Mutex::new(ListenTracker::new());
 /// ExoPlayer's authoritative media duration — the ONLY reliable source when
@@ -806,13 +840,13 @@ fn apply_live_ui() {
             set_current_index(q);
             // The previous song's duration/position must not leak onto this one.
             DURATION_MS.store(0, Ordering::Release);
-            POSITION_MS.store(0, Ordering::Release);
+            set_position_ms(0);
         }
     }
     if let Some((playing, position_ms, duration_ms)) = state {
         PLAYING.store(playing, Ordering::Release);
         if position_ms >= 0 {
-            POSITION_MS.store(position_ms, Ordering::Release);
+            set_position_ms(position_ms);
         }
         if duration_ms > 0 {
             DURATION_MS.store(duration_ms, Ordering::Release);
@@ -1482,7 +1516,7 @@ async fn handle_event(ev: ExoEvent) {
         } => {
             PLAYING.store(playing, Ordering::Release);
             if position_ms >= 0 {
-                POSITION_MS.store(position_ms, Ordering::Release);
+                set_position_ms(position_ms);
                 LISTEN.lock().unwrap_or_else(|e| e.into_inner()).on_tick(
                     playing,
                     position_ms,
@@ -1666,7 +1700,7 @@ pub fn play(
     // Stop the OLD track instantly so it doesn't keep playing (and the timer
     // resets) while the new one resolves (~seconds). cmdPlay repopulates it.
     if position_ms <= 0 {
-        POSITION_MS.store(0, Ordering::Release);
+        set_position_ms(0);
         systemint::exo_clear();
     }
     let _ = engine_tx().send(Cmd::PlayFrom { position_ms });
@@ -1868,7 +1902,7 @@ pub fn prev() {
     systemint::exo_prev();
 }
 pub fn seek_ms(ms: i64) {
-    POSITION_MS.store(ms.max(0), Ordering::Release);
+    set_position_ms(ms.max(0));
     systemint::exo_seek(ms);
 }
 pub fn set_volume(v: f32) {
