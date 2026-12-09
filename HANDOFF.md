@@ -180,6 +180,8 @@ Zweiter Fund: play() -> cmdClear -> leere Playlist meldet ENDED, kommt nach dem 
 Ende der 1-Track-Queue -> Autoradio ersetzte den gewaehlten Song nach ~3 s. Fix: ENDED nur bei mediaItemCount > 0.
 Geraetetest (APK test/account-switcher-stream-fix = feat/account-switcher + beide Fixes): durchgehend PLAYING, kein
 BUFFERING; Einzelsong per Suche -> kein "(ended)" nach clear, laeuft weiter (42 s, MediaSession-Titel korrekt).
-Offen: 403 auf dem Decipher-Fallback-Stream (20:56, waehrend VISIONOS bot-gecheckt war) - ob durch Range-Header,
-nicht nachweisbar (Desktop-Live-Test decipher scheitert: deno laedt meriyah nicht). Absturz 17:35 "FORTIFY:
+403 auf dem Decipher-Fallback-Stream (20:56, waehrend VISIONOS bot-gecheckt war): anonyme Decipher-URL am PC
+ohne Range 200, `bytes=0-` 206 -> Range-Header nicht die Ursache; vermutlich Sitzungsbindung (ExoPlayer ohne Cookies),
+signed-in nicht nachgestellt. Dabei behoben: require-Shim fuer deno/node (ejs 0.9 lib.lib) -> Live-Test wieder gruen.
+Offen: Absturz 17:35 "FORTIFY:
 pthread_mutex_lock called on a destroyed mutex" beim Schliessen ununtersucht. Anzeige bei echtem Autoradio-Start ungeprueft.
