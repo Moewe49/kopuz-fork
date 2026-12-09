@@ -132,7 +132,12 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_ENDED) {
+                // An EMPTY playlist "ending" is our own cmdClear (Rust stops the old
+                // track before it resolves the new one), never a song finishing.
+                // That ENDED reached the engine after the new track was already
+                // playing, and the engine read it as the end of the new one-track
+                // queue → autoradio replaced the song the user had just picked.
+                if (state == Player.STATE_ENDED && player.mediaItemCount > 0) {
                     // Hold the CPU BEFORE handing over to Rust: the engine now
                     // seeds autoradio / recovers the window over the network.
                     holdBridge("ended")
