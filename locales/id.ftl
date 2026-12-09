@@ -675,3 +675,16 @@ profile_delete_confirm = Delete "{ $name }" with its favourites, playlists and l
 profile_delete_active = Switch to another profile before deleting this one.
 profile_settings_title = Profiles
 profile_signed_in_as = Signed in as { $name }
+
+# Untranslated (English fallback)
+profile_add_hint = Sign in with the Google account you want to add. The session of your current account is not reused.
+profile_add_signin = Sign in with Google
+profile_add_waiting = Waiting for sign-in…
+profile_add_paste = Or paste a cookie header
+profile_add_paste_button = Add
+profile_settings_unavailable = Profiles are unavailable right now (the profile list could not be read), so this app runs in single-profile mode.
+profile_active_badge = Active
+profile_switch_to = Switch to
+profile_name_empty = The name cannot be empty.
+profile_action_failed = Could not change the profile: { $error }
+profile_busy = Please wait until the profile switch has finished.
