@@ -15,10 +15,6 @@
 //!
 //! No yt-dlp, no external binary (issue #349).
 
-use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
-
 use serde_json::Value;
 use tokio::sync::OnceCell;
 
@@ -28,6 +24,7 @@ use super::clients::{
 };
 use super::decipher;
 use super::innertube::{self, PlayerExtras};
+use super::tier_memo::{self, Tier};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AudioFormat {
@@ -102,10 +99,15 @@ async fn visitor_data(cookies: Option<&str>) -> Result<&'static str, String> {
         .map(|s| s.as_str())
 }
 
-/// Resolve a YT video to a playable stream. Premium (cookies) → decipher;
-/// anonymous → ANDROID_VR + a webview-minted content pot; last resort →
-/// ANDROID_VR bare.
+/// Resolve a YT video to a playable stream.
+///
+/// Signed-in accounts KNOWN to be Premium (fresh verdict) → native decipher
+/// first (774-class). Everyone else — unknown or non-Premium — → VISIONOS
+/// first, with the tier learned by a background probe; then ANDROID_VR + a
+/// webview-minted content pot, TV, bare clients as the fallbacks.
 pub async fn resolve(video_id: &str, cookies: Option<&str>) -> Result<YtStreamInfo, String> {
+    let uid = cookies.and_then(super::derive_user_id);
+    let tier = uid.as_deref().map_or(Tier::Unknown, tier_memo::tier_of);
     // A Premium *subscription* — not merely being signed in — is what exempts a
     // stream from a PO token. The signal is the itag: subscribers get 774-class
     // Opus; a signed-in *free* account gets the same 251 as anon and still 403s
@@ -117,111 +119,41 @@ pub async fn resolve(video_id: &str, cookies: Option<&str>) -> Result<YtStreamIn
     // (`deep_range_safe: false`), because googlevideo 403s deep ranges on it
     // and a range-backed reader probes the end of the file first.
     let mut decipher_fallback: Option<YtStreamInfo> = None;
-    if let Some(c) = cookies {
-        let uid = super::derive_user_id(c);
-        // Skip the Premium decipher attempt for accounts already known to be
-        // non-Premium — but ONLY while the pot path is actually delivering
-        // streams. It is a latency optimisation, and it may never cost us the
-        // one path that still works.
-        //
-        // Two earlier guards were both wrong about what they proved.
-        // `is_available()` only says a minter registered. `has_minted()` only
-        // says a token came back — and a token does come back: the live log
-        // shows "ANDROID_VR+pot playability LOGIN_REQUIRED", which is the
-        // branch reached *after* a successful mint. YouTube accepts the token
-        // and bot-checks the request anyway. With TVHTML5 now SABR-only and the
-        // bare clients bot-checked too, resolve ended in "ALL stream paths
-        // failed" and tracks sat at 0:00 — while the decipher stream that would
-        // have played was skipped unattempted.
-        //
-        // So the only honest signal is whether a pot-free fallback — VISIONOS
-        // or ANDROID_VR+pot — recently produced a playable stream.
-        //
-        // Also skip it while the solver cannot answer (Android app in the
-        // background): the attempt would cost a watch-page fetch plus a
-        // WEB_REMIX request only to fail — and before the solver knew about the
-        // background it stalled every resolve 5-25 s (car-drive log, 2026-12-08).
-        let skip = (uid.as_deref().is_some_and(known_non_premium) && pot_path_recently_worked())
-            || !decipher::solver_ready();
-        if !skip {
-            match try_native_decipher(video_id, cookies).await {
-                Ok(info) if is_premium_itag(info.itag) => {
-                    if let Some(u) = &uid {
-                        remember_tier(u, true);
-                    }
-                    return Ok(info);
-                }
-                Ok(info) => {
-                    if let Some(u) = &uid {
-                        remember_tier(u, false);
-                    }
-                    tracing::warn!(
-                        "[yt-player] {video_id} signed-in but non-Premium (itag={:?}) — needs a content pot, trying ANDROID_VR",
-                        info.itag
-                    );
-                    decipher_fallback = Some(info);
-                }
-                Err(e) => {
-                    tracing::warn!("[yt-player] {video_id} decipher failed ({e}) — falling back")
-                }
-            }
+    // The decipher costs ~2 s (watch page + WEB_REMIX + JS solve) and for a
+    // non-Premium account its result is discarded, so it only goes FIRST for an
+    // account with a fresh Premium verdict (memo persisted across restarts).
+    // Everyone else tries VISIONOS first and learns the tier in the background.
+    //
+    // The attempt is also skipped while the solver cannot answer (Android app in
+    // the background): it would cost a watch-page fetch plus a WEB_REMIX request
+    // only to fail — before the solver knew about the background it stalled
+    // every resolve 5-25 s (car-drive log, 2026-12-08).
+    let decipher_first = cookies.is_some() && tier_memo::decipher_first(tier);
+    if decipher_first && decipher::solver_ready() {
+        match decipher_attempt(video_id, cookies, uid.as_deref()).await {
+            DecipherOutcome::Premium(info) => return Ok(info),
+            DecipherOutcome::NonPremium(info) => decipher_fallback = Some(info),
+            DecipherOutcome::Failed => {}
         }
     }
 
-    // VISIONOS first. Cheapest thing that works, and the only one measured to
-    // work: no token to mint, no JS to run, no cookies to carry.
-    //
-    // Measured 2026-08-21 across six videos, on the same session and second
-    // that ANDROID_VR was being bot-checked on: 6/6 playable, and every byte
-    // range served — start, middle, last 600 KB, and the 160-byte Matroska
-    // Cues tail that the decoder reads before it plays a note. That last one
-    // is what the pot-less decipher fallback could never serve.
-    //
-    // The same run also settled the open question. A session- or IP-level
-    // reputation gate cannot admit one client and refuse another in the same
-    // instant, so the failure was the client, not us.
-    //
-    // visitor_data is NOT optional here, however anonymous the client is.
-    // Measured 2×2 — visitor_data present/absent × burst/paced:
-    //
-    //   burst / no vd   0/4      paced / no vd   0/4
-    //   burst / vd      4/4      paced / vd      4/4
-    //
-    // Without it every request comes back LOGIN_REQUIRED regardless of rate;
-    // with it, even back-to-back requests pass. Wiring this up without one is
-    // what made a client that measured 6/6 in isolation fail 45/45 in the app.
-    let visitor = visitor_data(None).await.ok();
-    match innertube::player(
-        VISIONOS,
-        video_id,
-        None,
-        PlayerExtras {
-            content_pot: None,
-            visitor_data: visitor,
-            signature_timestamp: None,
-        },
-    )
-    .await
-    {
-        Ok(json) if PlayabilityStatus::from_response(&json) == PlayabilityStatus::Ok => {
-            if let Some(info) = pick_plain_format(&json, VISIONOS) {
-                // A pot-free path delivering streams is the same proof the
-                // decipher skip above waits for. Without this, a non-Premium
-                // account (whose streams always come from here, so the pot
-                // path never runs) paid a WEB_REMIX request plus a decipher
-                // per track only to discard it: every window fill resolved
-                // each song twice.
-                remember_pot_path_worked();
-                return Ok(info);
+    if let Some(info) = try_visionos(video_id).await {
+        if let (Some(u), Some(c)) = (uid.as_deref(), cookies)
+            && tier_memo::needs_probe(tier) {
+                spawn_tier_probe(u, video_id, c);
             }
-            tracing::warn!("[yt-player] {video_id} VISIONOS: no plain audio format");
+        return Ok(info);
+    }
+
+    // VISIONOS failed. A signed-in account that has not tried the decipher yet
+    // gets it now, exactly as it did before VISIONOS-first existed: the Premium
+    // stream (or the linear-read non-Premium fallback) may be all that is left.
+    if !decipher_first && cookies.is_some() && decipher::solver_ready() {
+        match decipher_attempt(video_id, cookies, uid.as_deref()).await {
+            DecipherOutcome::Premium(info) => return Ok(info),
+            DecipherOutcome::NonPremium(info) => decipher_fallback = Some(info),
+            DecipherOutcome::Failed => {}
         }
-        Ok(json) => tracing::warn!(
-            "[yt-player] {video_id} VISIONOS playability {}: {}",
-            PlayabilityStatus::from_response(&json).as_str(),
-            playability_reason(&json)
-        ),
-        Err(e) => tracing::warn!("[yt-player] {video_id} VISIONOS failed ({e})"),
     }
 
     // Legacy: ANDROID_VR + content_pot. Mint + visitor_data in parallel.
@@ -266,7 +198,6 @@ pub async fn resolve(video_id: &str, cookies: Option<&str>) -> Result<YtStreamIn
                         let status = PlayabilityStatus::from_response(&json);
                         if status == PlayabilityStatus::Ok {
                             if let Some(info) = pick_plain_format(&json, ANDROID_VR_1_61_48) {
-                                remember_pot_path_worked();
                                 return Ok(info);
                             }
                             "ANDROID_VR+pot: no plain audio format".to_string()
@@ -364,26 +295,155 @@ pub async fn resolve(video_id: &str, cookies: Option<&str>) -> Result<YtStreamIn
     Err(format!("all stream paths failed; last error: {last_err}"))
 }
 
-/// When ANDROID_VR + content pot last returned a playable stream. `None` = not
-/// in this session, so the decipher attempt must never be skipped.
-static POT_PATH_OK_AT: Mutex<Option<Instant>> = Mutex::new(None);
-/// How long a working pot path is trusted before it has to prove itself again.
-const POT_PATH_TTL: Duration = Duration::from_secs(10 * 60);
+enum DecipherOutcome {
+    Premium(YtStreamInfo),
+    NonPremium(YtStreamInfo),
+    Failed,
+}
 
-fn remember_pot_path_worked() {
-    if let Ok(mut at) = POT_PATH_OK_AT.lock() {
-        *at = Some(Instant::now());
+/// Run the native decipher for a signed-in account and record what it learned
+/// about the tier.
+async fn decipher_attempt(
+    video_id: &str,
+    cookies: Option<&str>,
+    uid: Option<&str>,
+) -> DecipherOutcome {
+    match try_native_decipher(video_id, cookies).await {
+        Ok(info) if is_premium_itag(info.itag) => {
+            if let Some(u) = uid {
+                tier_memo::remember_tier(u, true);
+            }
+            DecipherOutcome::Premium(info)
+        }
+        Ok(info) => {
+            if let Some(u) = uid {
+                tier_memo::remember_tier(u, false);
+            }
+            tracing::warn!(
+                "[yt-player] {video_id} signed-in but non-Premium (itag={:?}) — needs a content pot, trying ANDROID_VR",
+                info.itag
+            );
+            DecipherOutcome::NonPremium(info)
+        }
+        Err(e) => {
+            tracing::warn!("[yt-player] {video_id} decipher failed ({e}) — falling back");
+            DecipherOutcome::Failed
+        }
     }
 }
 
-/// Whether the pot path has produced a stream recently enough to be worth
-/// betting a track's playback on.
-fn pot_path_recently_worked() -> bool {
-    POT_PATH_OK_AT
-        .lock()
-        .ok()
-        .and_then(|at| *at)
-        .is_some_and(|at| at.elapsed() < POT_PATH_TTL)
+/// Learn the account tier off the hot path. At most one probe per uid runs at
+/// a time (the app resolves several tracks in parallel); silently skipped when
+/// there is no tokio runtime or the solver cannot answer right now.
+fn spawn_tier_probe(uid: &str, video_id: &str, cookies: &str) {
+    if !decipher::solver_ready() {
+        return;
+    }
+    let Ok(handle) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    let Some(guard) = tier_memo::try_begin_probe(uid) else {
+        return;
+    };
+    let (uid, video_id, cookies) = (uid.to_string(), video_id.to_string(), cookies.to_string());
+    handle.spawn(async move {
+        let _guard = guard;
+        run_tier_probe(&uid, &video_id, &cookies).await;
+    });
+}
+
+async fn run_tier_probe(uid: &str, video_id: &str, cookies: &str) {
+    match try_native_decipher(video_id, Some(cookies)).await {
+        Ok(info) => {
+            let premium = is_premium_itag(info.itag);
+            tier_memo::remember_tier(uid, premium);
+            tracing::info!("[yt-player] tier probe for {uid}: premium={premium}");
+            if premium {
+                // The 774 stream is already in hand; let the next play use it.
+                super::stream_cache_put(video_id, &info);
+            }
+        }
+        Err(e) => {
+            tier_memo::note_probe_failed(uid);
+            tracing::debug!("[yt-player] tier probe failed ({e}); tier stays unknown");
+        }
+    }
+}
+
+/// Warm the resolver at app start: load the persisted tier memo and the
+/// anonymous visitor_data (whose request also opens the shared youtubei TLS
+/// connection). Never runs the decipher solver. Best effort.
+pub async fn prewarm_resolver(cookies: Option<String>) {
+    tier_memo::preload();
+    if let Some(uid) = cookies.as_deref().and_then(super::derive_user_id) {
+        tracing::info!(
+            "[yt-player] prewarm: tier for {uid} = {:?}",
+            tier_memo::tier_of(&uid)
+        );
+    }
+    let had_visitor = VISITOR_DATA.initialized();
+    match visitor_data(None).await {
+        // Fetching it just opened the connection; if it was cached already,
+        // one cheap request keeps the connection warm instead.
+        Ok(_) if had_visitor => {
+            let _ = innertube::visitor_id(None).await;
+        }
+        Ok(_) => {}
+        Err(e) => tracing::debug!("[yt-player] prewarm: visitor_data failed ({e})"),
+    }
+}
+
+/// VISIONOS: the cheapest thing that works. `None` on any failure.
+async fn try_visionos(video_id: &str) -> Option<YtStreamInfo> {
+    // Cheapest thing that works, and the only one measured to
+    // work: no token to mint, no JS to run, no cookies to carry.
+    //
+    // Measured 2026-08-21 across six videos, on the same session and second
+    // that ANDROID_VR was being bot-checked on: 6/6 playable, and every byte
+    // range served — start, middle, last 600 KB, and the 160-byte Matroska
+    // Cues tail that the decoder reads before it plays a note. That last one
+    // is what the pot-less decipher fallback could never serve.
+    //
+    // The same run also settled the open question. A session- or IP-level
+    // reputation gate cannot admit one client and refuse another in the same
+    // instant, so the failure was the client, not us.
+    //
+    // visitor_data is NOT optional here, however anonymous the client is.
+    // Measured 2×2 — visitor_data present/absent × burst/paced:
+    //
+    //   burst / no vd   0/4      paced / no vd   0/4
+    //   burst / vd      4/4      paced / vd      4/4
+    //
+    // Without it every request comes back LOGIN_REQUIRED regardless of rate;
+    // with it, even back-to-back requests pass. Wiring this up without one is
+    // what made a client that measured 6/6 in isolation fail 45/45 in the app.
+    let visitor = visitor_data(None).await.ok();
+    match innertube::player(
+        VISIONOS,
+        video_id,
+        None,
+        PlayerExtras {
+            content_pot: None,
+            visitor_data: visitor,
+            signature_timestamp: None,
+        },
+    )
+    .await
+    {
+        Ok(json) if PlayabilityStatus::from_response(&json) == PlayabilityStatus::Ok => {
+            if let Some(info) = pick_plain_format(&json, VISIONOS) {
+                return Some(info);
+            }
+            tracing::warn!("[yt-player] {video_id} VISIONOS: no plain audio format");
+        }
+        Ok(json) => tracing::warn!(
+            "[yt-player] {video_id} VISIONOS playability {}: {}",
+            PlayabilityStatus::from_response(&json).as_str(),
+            playability_reason(&json)
+        ),
+        Err(e) => tracing::warn!("[yt-player] {video_id} VISIONOS failed ({e})"),
+    }
+    None
 }
 
 /// A Premium *subscription* yields 774-class Opus and is PO-token-exempt. Any
@@ -391,31 +451,6 @@ fn pot_path_recently_worked() -> bool {
 /// pot for deep ranges, exactly like anonymous.
 fn is_premium_itag(itag: Option<u32>) -> bool {
     matches!(itag, Some(774))
-}
-
-/// Premium-tier memo, keyed by Google user id (so switching accounts re-learns).
-/// Lets us skip the redundant Premium decipher attempt for accounts already
-/// known to be non-Premium. The "free" verdict carries a timestamp and expires
-/// so that an account upgraded free→Premium (same id, no re-sign-in) is
-/// re-checked rather than pinned to ANDROID_VR for the session.
-static ACCOUNT_PREMIUM: OnceLock<Mutex<HashMap<String, (Instant, bool)>>> = OnceLock::new();
-const TIER_TTL: Duration = Duration::from_secs(5 * 60);
-
-fn account_premium() -> &'static Mutex<HashMap<String, (Instant, bool)>> {
-    ACCOUNT_PREMIUM.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn known_non_premium(user_id: &str) -> bool {
-    matches!(
-        account_premium().lock().ok().and_then(|m| m.get(user_id).copied()),
-        Some((at, false)) if at.elapsed() < TIER_TTL
-    )
-}
-
-fn remember_tier(user_id: &str, premium: bool) {
-    if let Ok(mut m) = account_premium().lock() {
-        m.insert(user_id.to_string(), (Instant::now(), premium));
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -714,32 +749,6 @@ async fn try_tv_decipher(video_id: &str, cookies: Option<&str>) -> Result<YtStre
 mod tests {
     use super::*;
     use serde_json::json;
-
-    /// The guard that decides whether the decipher attempt may be skipped.
-    /// Getting this wrong costs playback entirely, which is exactly what
-    /// happened twice: tracks sat at 0:00 because the only working path was
-    /// skipped on the strength of a signal that proved something else.
-    #[test]
-    fn the_decipher_attempt_is_only_skippable_once_the_pot_path_has_delivered() {
-        // Fresh process: nothing has proven itself, so never skip.
-        assert!(
-            !pot_path_recently_worked(),
-            "with no successful pot resolve yet, decipher must always be tried",
-        );
-
-        remember_pot_path_worked();
-        assert!(pot_path_recently_worked());
-
-        // Expiry is what forces the pot path to prove itself again rather than
-        // coasting on one success from an hour ago.
-        if let Ok(mut at) = POT_PATH_OK_AT.lock() {
-            *at = Some(Instant::now() - POT_PATH_TTL - Duration::from_secs(1));
-        }
-        assert!(
-            !pot_path_recently_worked(),
-            "a stale success must stop authorising the skip",
-        );
-    }
 
     #[test]
     fn pick_plain_format_carries_bitrate_and_itag() {

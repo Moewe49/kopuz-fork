@@ -8,6 +8,8 @@ use reader::models::{Library, Track};
 use server::ytmusic::discover::{DiscoverHome, DiscoverItem, DiscoverShelf, YtArtist};
 use std::path::PathBuf;
 
+use super::discover_prefetch::{is_pending, prefetch_card, use_shelf_prefetch, wait_for_pending};
+
 /// Tracks the id (playlist_id or MPRE… album browse id) that last
 /// initiated playback through a Discover surface. Album and playlist
 /// tiles read this to decide whether to render a play or pause icon
@@ -196,6 +198,9 @@ pub fn ShelfRow(
     on_open_artist: EventHandler<(String, String)>,
     on_search_artist: EventHandler<String>,
 ) -> Element {
+    let config = use_context::<Signal<AppConfig>>();
+    let cache = use_context::<DiscoverPrefetchCache>().0;
+    use_shelf_prefetch(&shelf, config, cache);
     if shelf.is_song_list {
         return rsx! { SongListShelf {
             shelf: shelf,
@@ -481,6 +486,48 @@ fn DiscoverTile(
 /// felt unresponsive. The signal gets cleared by `play_queue_linear`
 /// once playback actually begins (or by the early-return branches if
 /// the fetch fails / returns nothing).
+/// Play prefetched tracks. When they are only the first page of a playlist
+/// still being crawled, the rest is appended once the crawl completes.
+fn play_cached(
+    id: String,
+    tracks: Vec<Track>,
+    cookies: Option<String>,
+    cache: Signal<HashMap<String, Vec<Track>>>,
+    mut ctrl: hooks::use_player_controller::PlayerController,
+    now_playing: Signal<Option<String>>,
+) {
+    let played = tracks.len();
+    let partial = super::discover_prefetch::is_partial(&id);
+    ctrl.play_queue_linear(tracks);
+    if partial {
+        super::discover_prefetch::append_rest_when_complete(
+            id,
+            played,
+            cookies,
+            cache,
+            ctrl,
+            now_playing,
+        );
+    }
+}
+
+/// True when `id` was already started within the last 1.5 s.
+fn is_duplicate_tap(id: &str) -> bool {
+    static LAST: std::sync::Mutex<Option<(String, std::time::Instant)>> =
+        std::sync::Mutex::new(None);
+    let Ok(mut last) = LAST.lock() else {
+        return false;
+    };
+    let now = std::time::Instant::now();
+    let dup = last.as_ref().is_some_and(|(prev, at)| {
+        prev == id && now.duration_since(*at) < std::time::Duration::from_millis(1500)
+    });
+    if !dup {
+        *last = Some((id.to_string(), now));
+    }
+    dup
+}
+
 fn play_playlist_async(
     id: String,
     config: Signal<AppConfig>,
@@ -488,6 +535,12 @@ fn play_playlist_async(
     mut now_playing: Signal<Option<String>>,
     cache: Signal<HashMap<String, Vec<Track>>>,
 ) {
+    // A second tap on the same card while it is still starting would start
+    // it twice (both tasks end in play_queue_linear). Time-bounded rather
+    // than tied to is_loading, so a stuck load can always be retried.
+    if is_duplicate_tap(&id) {
+        return;
+    }
     ctrl.is_loading.set(true);
     now_playing.set(Some(id.clone()));
     // Cache hit from hover-prefetch — start playback synchronously, no
@@ -496,7 +549,12 @@ fn play_playlist_async(
     if let Some(tracks) = cache.peek().get(&id).cloned()
         && !tracks.is_empty()
     {
-        ctrl.play_queue_linear(tracks);
+        let cookies = config
+            .peek()
+            .server
+            .as_ref()
+            .and_then(|s| s.access_token.clone());
+        play_cached(id, tracks, cookies, cache, ctrl, now_playing);
         return;
     }
     spawn(async move {
@@ -520,6 +578,21 @@ fn play_playlist_async(
             fail(&mut ctrl, &mut now_playing);
             return;
         };
+        // A background/pointer-down prefetch for this id is running: wait
+        // briefly for it instead of issuing a duplicate fetch.
+        if is_pending(&id)
+            && let Some(tracks) = wait_for_pending(&id, cache_writer).await
+        {
+            play_cached(
+                id,
+                tracks,
+                Some(cookies.clone()),
+                cache_writer,
+                ctrl,
+                now_playing,
+            );
+            return;
+        }
         let yt = ::server::ytmusic::YouTubeMusicClient::with_cookies(cookies);
 
         // Albums come back in a single browse hit. Playlists give the
@@ -568,6 +641,7 @@ fn play_playlist_async(
         // they can retry from the playlist viewer.
         match result {
             Ok(()) => {
+                super::discover_prefetch::mark_complete(&id);
                 cache_writer.write().insert(id, accumulated);
             }
             Err(e) => {
@@ -608,7 +682,7 @@ fn Card(
         "rounded-lg"
     };
     let now_playing = use_context::<DiscoverNowPlaying>().0;
-    let mut cache = use_context::<DiscoverPrefetchCache>().0;
+    let cache = use_context::<DiscoverPrefetchCache>().0;
     let config_ctx = use_context::<Signal<AppConfig>>();
     let mut ctrl = use_context::<hooks::use_player_controller::PlayerController>();
     // Per-tile hover gate that survives across renders so the spawned
@@ -627,7 +701,8 @@ fn Card(
     let is_loading = *ctrl.is_loading.read();
     let show_loading = is_this_source && is_loading;
     let show_pause = is_this_source && is_playing && !is_loading;
-    let prefetch_id = source_id;
+    let prefetch_id = source_id.clone();
+    let pointer_id = source_id;
     rsx! {
         div {
             class: "shrink-0 w-44 text-left cursor-pointer transition-transform duration-200 ease-out hover:scale-[1.03] hover:-translate-y-0.5 group",
@@ -644,9 +719,6 @@ fn Card(
                     if !*hover_armed.peek() {
                         return;
                     }
-                    if cache.peek().contains_key(&id) {
-                        return;
-                    }
                     let Some(cookies) = config_ctx
                         .peek()
                         .server
@@ -655,25 +727,23 @@ fn Card(
                     else {
                         return;
                     };
-                    let yt = ::server::ytmusic::YouTubeMusicClient::with_cookies(cookies);
-                    let fetched: Result<Vec<Track>, String> = if id.starts_with("MPRE") {
-                        yt.fetch_album_tracks(&id).await
-                    } else {
-                        let mut buf = Vec::new();
-                        match yt
-                            .stream_playlist_entries(&id, |batch| buf.extend(batch))
-                            .await
-                        {
-                            Ok(()) => Ok(buf),
-                            Err(e) => Err(e),
-                        }
-                    };
-                    if let Ok(tracks) = fetched
-                        && !tracks.is_empty()
-                    {
-                        cache.write().insert(id, tracks);
-                    }
+                    // Hover is speculative: it waits for the background gate
+                    // like the idle prefetch (only pointer-down skips it).
+                    prefetch_card(id, cookies, cache, false, true).await;
                 });
+            },
+            onpointerdown: move |_| {
+                // Touch: finger-down precedes click by ~100-300 ms.
+                let Some(id) = pointer_id.clone() else { return; };
+                let Some(cookies) = config_ctx
+                    .peek()
+                    .server
+                    .as_ref()
+                    .and_then(|s| s.access_token.clone())
+                else {
+                    return;
+                };
+                spawn(prefetch_card(id, cookies, cache, true, true));
             },
             onmouseleave: move |_| {
                 hover_armed.set(false);

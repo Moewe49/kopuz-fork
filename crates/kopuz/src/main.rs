@@ -2054,6 +2054,11 @@ fn App() -> Element {
         #[cfg(target_arch = "wasm32")]
         std::path::PathBuf::from("./cache")
     });
+    // Persist the YouTube Premium-tier verdict so the first tap after a launch
+    // goes straight to the client that works for this account (OnceLock: only
+    // the first render's call takes effect).
+    #[cfg(not(target_arch = "wasm32"))]
+    ::server::ytmusic::tier_memo::set_tier_cache_path(cache_dir.peek().join("yt-tier.json"));
     let config_dir = use_memo(move || {
         #[cfg(target_os = "android")]
         {
@@ -2139,7 +2144,30 @@ fn App() -> Element {
             }
         };
         if let Some(cookies) = cookies {
-            crate::pot_minter_android::start(cookies);
+            crate::pot_minter_android::start(cookies.clone());
+            // Warm the resolver on the engine thread so the first tap skips
+            // visitor_data, the cold youtubei TLS and the tier re-learn.
+            hooks::android_exo::prewarm(Some(cookies).filter(|c| !c.is_empty()));
+        }
+    });
+    // Desktop: same warm-up on the UI runtime (it is driven continuously).
+    #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+    use_effect(move || {
+        let cookies = {
+            let cfg = config.read();
+            match cfg.server.as_ref() {
+                Some(s) if s.service == config::MusicService::YtMusic => {
+                    Some(s.access_token.clone().filter(|c| !c.is_empty()))
+                }
+                _ => None,
+            }
+        };
+        // The effect re-runs on every config write; warm up once per process.
+        static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if let Some(cookies) = cookies
+            && !DONE.swap(true, std::sync::atomic::Ordering::AcqRel)
+        {
+            spawn(::server::ytmusic::player::prewarm_resolver(cookies));
         }
     });
     #[allow(unused_variables)]

@@ -17,6 +17,9 @@ DEPS = [
     "androidx.webkit:webkit:1.11.0",
     "androidx.media3:media3-exoplayer:1.4.1",
     "androidx.media3:media3-session:1.4.1",
+    # Explicit (also transitive via exoplayer): SimpleCache + StandaloneDatabaseProvider.
+    "androidx.media3:media3-datasource:1.4.1",
+    "androidx.media3:media3-database:1.4.1",
 ]
 
 MARKER = "// Added by patch_gradle.py"

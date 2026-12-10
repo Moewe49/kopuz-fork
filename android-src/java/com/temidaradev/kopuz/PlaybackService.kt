@@ -28,6 +28,12 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.TransferListener
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheWriter
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -35,6 +41,9 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.MediaStyleNotificationHelper
 import org.json.JSONArray
+import java.io.File
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 /**
  * Native Android playback via Media3 ExoPlayer inside a MediaSessionService.
@@ -78,15 +87,17 @@ class PlaybackService : MediaSessionService() {
             // the seek; the rest was ExoPlayer deliberately waiting.
             //
             // Opus at ~150 kbps needs a fraction of what a video stream does, so
-            // these come down to something a listener won't sit through. The
-            // min/max stay large: a deep buffer is what carries playback through
+            // these come down to something a listener won't sit through
+            // (500 ms of Opus is ~10 KB; the head cache + prefetch below take
+            // the connect cost out of upcoming items, so the wait is only
+            // this buffer). The min/max stay large: a deep buffer is what carries playback through
             // Doze and a screen that has been off for a while.
             .setLoadControl(
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(
                         DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
                         DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
-                        /* bufferForPlaybackMs = */ 1_000,
+                        /* bufferForPlaybackMs = */ 500,
                         /* bufferForPlaybackAfterRebufferMs = */ 1_500,
                     )
                     .build()
@@ -97,7 +108,7 @@ class PlaybackService : MediaSessionService() {
             // slept and playback stopped after a few songs. Needs WAKE_LOCK
             // (declared in the manifest).
             .setWakeMode(C.WAKE_MODE_NETWORK)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(rangedDataSourceFactory(this)))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(cachingDataSourceFactory(this)))
             .build()
 
         player.addListener(object : Player.Listener {
@@ -331,6 +342,7 @@ class PlaybackService : MediaSessionService() {
             release()
         }
         mediaSession = null
+        cancelPrefetch()
         if (INSTANCE === this) INSTANCE = null
         RendererRecovery.onPlaybackMaybeIdle()
         super.onDestroy()
@@ -371,6 +383,7 @@ class PlaybackService : MediaSessionService() {
                 p.setMediaItems(items, startIndex, positionMs.coerceAtLeast(0))
                 p.prepare()
                 p.playWhenReady = true
+                prefetchUpcoming(p)
             }
         }
 
@@ -381,7 +394,10 @@ class PlaybackService : MediaSessionService() {
         fun cmdSetUpcoming(itemsJson: String) {
             val items = parseItems(itemsJson)
             if (items.isEmpty()) return
-            onPlayer { p -> p.addMediaItems(items) }
+            onPlayer { p ->
+                p.addMediaItems(items)
+                prefetchUpcoming(p)
+            }
         }
 
         /** Replace everything AFTER the currently-playing item with `itemsJson`
@@ -397,6 +413,7 @@ class PlaybackService : MediaSessionService() {
                     p.removeMediaItems(from, p.mediaItemCount)
                 }
                 if (items.isNotEmpty()) p.addMediaItems(items)
+                prefetchUpcoming(p)
             }
         }
 
@@ -426,6 +443,7 @@ class PlaybackService : MediaSessionService() {
             // The timeline is empty (IDLE, no ExoPlayer wake lock) until Rust
             // has resolved the new track and calls cmdPlay — keep the CPU up.
             INSTANCE?.holdBridge("clear")
+            cancelPrefetch()
             it.clearMediaItems()
         }
 
@@ -450,6 +468,7 @@ class PlaybackService : MediaSessionService() {
         fun cmdStop(context: Context) {
             onPlayer {
                 INSTANCE?.releaseBridge()
+                cancelPrefetch()
                 it.stop()
             }
             try {
@@ -529,6 +548,129 @@ class PlaybackService : MediaSessionService() {
             return spec.withAdditionalHeaders(mapOf("Range" to "bytes=0-"))
         }
 
+        // --- Head cache + prefetch -----------------------------------------
+        // googlevideo URLs expire and change per resolve, so cached bytes are
+        // filed under the item's customCacheKey ("yt:<videoId>:<itag>") instead
+        // of the URL. Only items WITH a key are cached (see KeyRoutingDataSource);
+        // radio and local files bypass the cache entirely.
+        private const val HEAD_CACHE_BYTES = 64L * 1024 * 1024
+        private const val HEAD_PREFETCH_BYTES = 256L * 1024
+        private const val PREFETCH_COUNT = 3
+        private val cacheLock = Any()
+        private var headCache: SimpleCache? = null
+        private var headCacheFactoryInstance: CacheDataSource.Factory? = null
+
+        /** One process-wide cache factory; SimpleCache must exist once per directory. */
+        @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
+        private fun headCacheFactory(context: Context): CacheDataSource.Factory =
+            synchronized(cacheLock) {
+                headCacheFactoryInstance ?: run {
+                    val app = context.applicationContext
+                    val cache = headCache ?: SimpleCache(
+                        File(app.cacheDir, "exo-head"),
+                        LeastRecentlyUsedCacheEvictor(HEAD_CACHE_BYTES),
+                        StandaloneDatabaseProvider(app),
+                    ).also { headCache = it }
+                    CacheDataSource.Factory()
+                        .setCache(cache)
+                        .setUpstreamDataSourceFactory(rangedDataSourceFactory(app))
+                        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                        .also { headCacheFactoryInstance = it }
+                }
+            }
+
+        /** Player data source: cached for items with a cache key, plain upstream otherwise. */
+        @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
+        private fun cachingDataSourceFactory(context: Context): DataSource.Factory {
+            val cached = headCacheFactory(context)
+            val plain = rangedDataSourceFactory(context)
+            return DataSource.Factory {
+                KeyRoutingDataSource(cached.createDataSource(), plain.createDataSource())
+            }
+        }
+
+        private class PrefetchTask(val key: String, val uri: Uri) {
+            @Volatile var cancelled = false
+            @Volatile var writer: CacheWriter? = null
+        }
+
+        private val prefetchTasks = ArrayList<PrefetchTask>()
+        private val prefetchExecutor: ExecutorService by lazy {
+            Executors.newSingleThreadExecutor { r ->
+                Thread(r, "kopuz-prefetch").apply { isDaemon = true }
+            }
+        }
+
+        /** Warm the cache with the first bytes of the next few keyed upcoming items. Main thread. */
+        private fun prefetchUpcoming(p: Player) {
+            val svc = INSTANCE ?: return
+            var queued = 0
+            var i = p.currentMediaItemIndex + 1
+            while (i < p.mediaItemCount && queued < PREFETCH_COUNT) {
+                val cfg = p.getMediaItemAt(i).localConfiguration
+                val key = cfg?.customCacheKey
+                if (cfg != null && !key.isNullOrEmpty()) {
+                    enqueuePrefetch(svc.applicationContext, key, cfg.uri)
+                    queued++
+                }
+                i++
+            }
+        }
+
+        private fun enqueuePrefetch(context: Context, key: String, uri: Uri) {
+            val task = PrefetchTask(key, uri)
+            synchronized(prefetchTasks) {
+                if (prefetchTasks.any { it.key == key }) return
+                prefetchTasks.add(task)
+            }
+            try {
+                prefetchExecutor.execute { runPrefetch(context, task) }
+            } catch (e: Exception) {
+                Log.w(TAG, "prefetch enqueue failed: $e")
+                synchronized(prefetchTasks) { prefetchTasks.remove(task) }
+            }
+        }
+
+        @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
+        private fun runPrefetch(context: Context, task: PrefetchTask) {
+            var ok = false
+            try {
+                if (task.cancelled) return
+                val spec = DataSpec.Builder()
+                    .setUri(task.uri)
+                    .setPosition(0)
+                    .setLength(HEAD_PREFETCH_BYTES)
+                    .setKey(task.key)
+                    .build()
+                val writer = CacheWriter(
+                    headCacheFactory(context).createDataSource(),
+                    spec,
+                    /* temporaryBuffer = */ null,
+                    /* progressListener = */ null,
+                )
+                task.writer = writer
+                if (task.cancelled) return
+                writer.cache()
+                ok = true
+            } catch (e: Exception) {
+                if (!task.cancelled) Log.w(TAG, "prefetch failed for ${task.key}: $e")
+            } finally {
+                // Finished keys stay queued (no repeat); failed/cancelled ones may retry.
+                if (!ok) synchronized(prefetchTasks) { prefetchTasks.remove(task) }
+            }
+        }
+
+        /** Cancel queued and in-flight prefetches (clear/stop/destroy). Never blocks. */
+        private fun cancelPrefetch() {
+            val snapshot = synchronized(prefetchTasks) {
+                ArrayList(prefetchTasks).also { prefetchTasks.clear() }
+            }
+            for (t in snapshot) {
+                t.cancelled = true
+                try { t.writer?.cancel() } catch (e: Exception) { Log.w(TAG, "prefetch cancel: $e") }
+            }
+        }
+
         private fun ensureStarted(context: Context) {
             if (INSTANCE != null) return
             val intent = Intent(context, PlaybackService::class.java)
@@ -581,13 +723,13 @@ class PlaybackService : MediaSessionService() {
                         }
                     }
                     val dur = o.optLong("durationMs", 0L)
-                    out.add(
-                        MediaItem.Builder()
-                            .setMediaId(o.optString("mediaId"))
-                            .setUri(url)
-                            .setMediaMetadata(metaBuilder.build())
-                            .build()
-                    )
+                    val itemBuilder = MediaItem.Builder()
+                        .setMediaId(o.optString("mediaId"))
+                        .setUri(url)
+                        .setMediaMetadata(metaBuilder.build())
+                    val cacheKey = o.optString("cacheKey")
+                    if (cacheKey.isNotEmpty()) itemBuilder.setCustomCacheKey(cacheKey)
+                    out.add(itemBuilder.build())
                     // dur is carried in metadata by ExoPlayer once loaded; kept in JSON for Rust.
                     if (dur < 0) { /* placeholder to keep dur referenced */ }
                 }
@@ -595,6 +737,46 @@ class PlaybackService : MediaSessionService() {
                 e.printStackTrace()
             }
             return out
+        }
+    }
+}
+
+/**
+ * Sends specs that carry a cache key (DataSpec.key, set by ExoPlayer from
+ * MediaItem.customCacheKey) through the cache and everything else straight to
+ * the plain upstream, so radio streams and local files are never written to disk.
+ */
+@androidx.annotation.OptIn(markerClass = [UnstableApi::class])
+private class KeyRoutingDataSource(
+    private val cached: DataSource,
+    private val plain: DataSource,
+) : DataSource {
+    private var active: DataSource? = null
+
+    override fun addTransferListener(transferListener: TransferListener) {
+        cached.addTransferListener(transferListener)
+        plain.addTransferListener(transferListener)
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        val ds = if (dataSpec.key.isNullOrEmpty()) plain else cached
+        active = ds
+        return ds.open(dataSpec)
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+        active?.read(buffer, offset, length) ?: C.RESULT_END_OF_INPUT
+
+    override fun getUri(): Uri? = active?.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> =
+        active?.responseHeaders ?: emptyMap()
+
+    override fun close() {
+        try {
+            active?.close()
+        } finally {
+            active = null
         }
     }
 }
