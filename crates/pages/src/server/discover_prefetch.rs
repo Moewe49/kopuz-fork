@@ -79,14 +79,107 @@ fn first_video_id(tracks: &[Track]) -> Option<String> {
     Some(rest.split(':').next().unwrap_or(rest).to_string())
 }
 
-async fn fetch_tracks(yt: &YouTubeMusicClient, id: &str) -> Result<Vec<Track>, String> {
+fn partial() -> &'static Mutex<HashSet<String>> {
+    static P: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    P.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// True while the cache holds only the first page of `id`'s tracks and the
+/// rest is still being crawled.
+pub fn is_partial(id: &str) -> bool {
+    partial().lock().map(|s| s.contains(id)).unwrap_or(false)
+}
+
+fn set_partial(id: &str, on: bool) {
+    if let Ok(mut s) = partial().lock() {
+        if on {
+            s.insert(id.to_string());
+        } else {
+            s.remove(id);
+        }
+    }
+}
+
+/// Fetches `id`'s tracks. A playlist's FIRST page is published to the cache
+/// (marked partial) the moment it arrives: a 287-track playlist took ~2 s to
+/// crawl, and a tap meanwhile waited out the whole crawl (measured 2.3 s).
+async fn fetch_tracks(
+    yt: &YouTubeMusicClient,
+    id: &str,
+    mut cache: Signal<HashMap<String, Vec<Track>>>,
+) -> Result<Vec<Track>, String> {
     if id.starts_with("MPRE") {
         return yt.fetch_album_tracks(id).await;
     }
+    let _partial_guard = PartialGuard {
+        id: id.to_string(),
+        cache,
+    };
     let mut buf = Vec::new();
-    yt.stream_playlist_entries(id, |batch| buf.extend(batch))
-        .await?;
-    Ok(buf)
+    let result = yt
+        .stream_playlist_entries(id, |batch| {
+            let first = buf.is_empty();
+            buf.extend(batch);
+            if first && !buf.is_empty() {
+                set_partial(id, true);
+                cache.write().insert(id.to_string(), buf.clone());
+            }
+        })
+        .await;
+    // Success: store the full list and clear the flag, so the guard leaves the
+    // entry alone. Error or cancellation: the guard drops the first page.
+    if result.is_ok() {
+        cache.write().insert(id.to_string(), buf.clone());
+        set_partial(id, false);
+    }
+    result.map(|()| buf)
+}
+
+/// Drops a still-partial cache entry if the crawl never completes (task
+/// cancelled when its shelf unmounts, or an error): a first page must never
+/// outlive the crawl that would complete it.
+struct PartialGuard {
+    id: String,
+    cache: Signal<HashMap<String, Vec<Track>>>,
+}
+
+impl Drop for PartialGuard {
+    fn drop(&mut self) {
+        if is_partial(&self.id) {
+            set_partial(&self.id, false);
+            if let Ok(mut c) = self.cache.try_write() {
+                c.remove(&self.id);
+            }
+        }
+    }
+}
+
+/// After a tap played the cached FIRST page of `id`, append the rest once the
+/// crawl lands — only while the user is still on this playlist.
+pub fn append_rest_when_complete(
+    id: String,
+    played: usize,
+    cache: Signal<HashMap<String, Vec<Track>>>,
+    mut ctrl: hooks::use_player_controller::PlayerController,
+    now_playing: Signal<Option<String>>,
+) {
+    spawn(async move {
+        let started = Instant::now();
+        while is_partial(&id) && started.elapsed() < Duration::from_secs(120) {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        if is_partial(&id) || now_playing.peek().as_deref() != Some(id.as_str()) {
+            return;
+        }
+        let rest: Vec<Track> = cache
+            .peek()
+            .get(&id)
+            .map(|all| all.iter().skip(played).cloned().collect())
+            .unwrap_or_default();
+        if !rest.is_empty() {
+            ctrl.add_to_queue(rest);
+        }
+    });
 }
 
 /// Fetches `id`'s track list into `cache` (skipped when cached or already
@@ -116,7 +209,7 @@ pub async fn prefetch_card(
         return;
     };
     let yt = YouTubeMusicClient::with_cookies(cookies);
-    let Ok(tracks) = fetch_tracks(&yt, &id).await else {
+    let Ok(tracks) = fetch_tracks(&yt, &id, cache).await else {
         return;
     };
     if tracks.is_empty() {

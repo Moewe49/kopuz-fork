@@ -486,6 +486,23 @@ fn DiscoverTile(
 /// felt unresponsive. The signal gets cleared by `play_queue_linear`
 /// once playback actually begins (or by the early-return branches if
 /// the fetch fails / returns nothing).
+/// Play prefetched tracks. When they are only the first page of a playlist
+/// still being crawled, the rest is appended once the crawl completes.
+fn play_cached(
+    id: String,
+    tracks: Vec<Track>,
+    cache: Signal<HashMap<String, Vec<Track>>>,
+    mut ctrl: hooks::use_player_controller::PlayerController,
+    now_playing: Signal<Option<String>>,
+) {
+    let played = tracks.len();
+    let partial = super::discover_prefetch::is_partial(&id);
+    ctrl.play_queue_linear(tracks);
+    if partial {
+        super::discover_prefetch::append_rest_when_complete(id, played, cache, ctrl, now_playing);
+    }
+}
+
 /// True when `id` was already started within the last 1.5 s.
 fn is_duplicate_tap(id: &str) -> bool {
     static LAST: std::sync::Mutex<Option<(String, std::time::Instant)>> =
@@ -524,7 +541,7 @@ fn play_playlist_async(
     if let Some(tracks) = cache.peek().get(&id).cloned()
         && !tracks.is_empty()
     {
-        ctrl.play_queue_linear(tracks);
+        play_cached(id, tracks, cache, ctrl, now_playing);
         return;
     }
     spawn(async move {
@@ -553,7 +570,7 @@ fn play_playlist_async(
         if is_pending(&id)
             && let Some(tracks) = wait_for_pending(&id, cache_writer).await
         {
-            ctrl.play_queue_linear(tracks);
+            play_cached(id, tracks, cache_writer, ctrl, now_playing);
             return;
         }
         let yt = ::server::ytmusic::YouTubeMusicClient::with_cookies(cookies);
