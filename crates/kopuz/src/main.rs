@@ -2054,6 +2054,11 @@ fn App() -> Element {
         #[cfg(target_arch = "wasm32")]
         std::path::PathBuf::from("./cache")
     });
+    // Persist the YouTube Premium-tier verdict so the first tap after a launch
+    // goes straight to the client that works for this account (OnceLock: only
+    // the first render's call takes effect).
+    #[cfg(not(target_arch = "wasm32"))]
+    ::server::ytmusic::tier_memo::set_tier_cache_path(cache_dir.peek().join("yt-tier.json"));
     let config_dir = use_memo(move || {
         #[cfg(target_os = "android")]
         {

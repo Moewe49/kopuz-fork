@@ -49,6 +49,7 @@ pub mod oauth;
 pub mod player;
 pub mod playlists;
 pub mod search;
+pub mod tier_memo;
 pub mod verify_session_keepalive;
 pub mod ytdlp_resolve;
 
