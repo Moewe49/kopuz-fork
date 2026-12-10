@@ -15,12 +15,13 @@ Baseline (0.7.134, YT-Music, Konto angemeldet, nicht Premium):
 | ID | Ziel | Dateien | Wer | Status | Abnahme |
 |----|------|---------|-----|--------|---------|
 | W0 | Schnittstelle `server::ytmusic::player::prewarm_resolver(cookies: Option<String>)` (Stub) | server/src/ytmusic/player.rs | Claude | fertig | cargo check -p server |
-| W1 | Resolver: VISIONOS zuerst solange Tier nicht als Premium bekannt, Tier im Hintergrund lernen + auf Platte merken; prewarm_resolver fuellen | server/src/ytmusic/player.rs (+ ggf. neues Modul) | Sonnet Worktree | offen | cargo test -p server --lib |
-| W2 | Touch-Prefetch: Playlist/Album-Karten ohne Hover vorladen (sichtbare Shelves, begrenzt) + ersten Track vorab aufloesen; pointerdown-Trigger | pages/src/server/discover.rs, pages/src/server/home.rs | Sonnet Worktree | offen | cargo check -p pages; cargo clippy -p pages |
-| W3 | ExoPlayer: Kopf-Cache (SimpleCache, Cache-Key videoId) + Vorladen der Koepfe kommender Items, bufferForPlaybackMs runter | android-src/java/.../PlaybackService.kt, android-src/patch_gradle.py | Sonnet Worktree | offen | CI mobile gruen + Geraet |
-| W4 | Engine: Notify-Wakeup statt 120ms-Poll; prewarm_resolver beim App-Start aufrufen | hooks/src/android_exo.rs, kopuz/src/main.rs | Claude | offen | cargo test -p hooks --lib, cargo check -p kopuz |
-| W5 | Desktop RangeStreamSource: geteilter Client, kein 0-0-Probe (Content-Range des 1. Chunks), Kopf-Chunk behalten | utils/src/range_source.rs | Sonnet Worktree | offen | cargo test -p utils |
-| M1 | Messung nach Integration (Szenarien A/B/C, je 3x) | – | Claude | offen | logcat |
+| W1 | Resolver: VISIONOS zuerst solange Tier nicht als Premium bekannt, Tier im Hintergrund lernen + auf Platte merken; prewarm_resolver fuellen | server/src/ytmusic/player.rs (+ ggf. neues Modul) | Sonnet Worktree | gemergt f4db2a44 (0f5bd9cd; tier_memo.rs, set_tier_cache_path in main.rs) | cargo test -p server --lib (156 gruen) |
+| W2 | Touch-Prefetch: Playlist/Album-Karten ohne Hover vorladen (sichtbare Shelves, begrenzt) + ersten Track vorab aufloesen; pointerdown-Trigger | pages/src/server/discover.rs, pages/src/server/home.rs | Sonnet Worktree | gemergt (6f7d3ddf, discover_prefetch.rs) + Fix Warte-Schleife | cargo check -p pages; cargo clippy -p pages |
+| W3 | ExoPlayer: Kopf-Cache (SimpleCache, Cache-Key videoId) + Vorladen der Koepfe kommender Items, bufferForPlaybackMs runter | android-src/java/.../PlaybackService.kt, android-src/patch_gradle.py | Sonnet Worktree | gemergt (4ab412fa) + Fix: kein cacheKey ohne deep_range_safe (3997e7a1); Kotlin nur per CI | CI mobile gruen + Geraet |
+| W4 | Engine: Notify-Wakeup statt 120ms-Poll; prewarm_resolver beim App-Start aufrufen | hooks/src/android_exo.rs, kopuz/src/main.rs | Claude | fertig 0e2c9518 + Refill-Abbruch bei neuer Queue (Fund: Tap wartete 2 s hinter alter Fensterfuellung) | cargo test -p hooks --lib (64), cargo check -p kopuz |
+| W5 | Desktop RangeStreamSource: geteilter Client, kein 0-0-Probe (Content-Range des 1. Chunks), Kopf-Chunk behalten | utils/src/range_source.rs | Sonnet Worktree | gemergt (c80bf0a0), 4->2 Roundtrips vor 1. Audio | cargo test -p utils (59) |
+| R1 | Adversariales Review des Gesamt-Diffs | – | Sonnet | in Arbeit | Funde einarbeiten |
+| M1 | Messung nach Integration (Szenarien A/B/C, je 3x), Skript scratchpad/measure.sh | – | Claude | offen (CI 48584936989 = Stand ohne W1/W2/W5) | logcat |
 
 Nebenbefund: Jellyfin/Subsonic haben auf Android keinen Resolver in android_exo::resolve_item (spielen nie) – ausserhalb dieses Ziels.
 
