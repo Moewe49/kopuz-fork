@@ -1,3 +1,31 @@
+# HANDOFF – perf/play-latency (Runde 12): Tap -> Audio mindestens 50% schneller
+
+Ziel: Zeit vom Antippen (Play) bis Audio laeuft >=50% senken. Messung auf Pixel-Ersatz S24 Ultra (SM-S928B, adb -s RFCX10FLLXD),
+Master-APK 0.7.134 (CI 48416262348). Messmethode: logcat -v threadtime, Start = InputDispatcher "Inject motion action=0x1",
+Ende = AudioPlayerStateMonitor "state:started" der App-PID.
+
+Baseline (0.7.134, YT-Music, Konto angemeldet, nicht Premium):
+| Szenario | Baseline | Ziel | Hauptkosten |
+|---|---|---|---|
+| A Erstes Play nach App-Start (Playlist-Karte Home) | 3,72 s | <=1,86 s | 0,78 Playlist-Fetch, 1,92 WEB_REMIX-Decipher (verworfen, Tier-Memo leer), 0,51 VISIONOS kalt, 0,51 Exo |
+| B Playlist-Karte, App warm | 1,32 s | <=0,66 s | 0,87 Playlist-Fetch (Hover-Prefetch greift auf Touch nie), 0,15 Resolve, 0,3 Exo |
+| C Song in Liste, URL gecacht | 0,42 s | <=0,21 s | 0,08 Engine-Poll (120ms sleep), ~0,3 ExoPlayer (TLS googlevideo + 1s Puffer) |
+
+## Pakete
+| ID | Ziel | Dateien | Wer | Status | Abnahme |
+|----|------|---------|-----|--------|---------|
+| W0 | Schnittstelle `server::ytmusic::player::prewarm_resolver(cookies: Option<String>)` (Stub) | server/src/ytmusic/player.rs | Claude | fertig | cargo check -p server |
+| W1 | Resolver: VISIONOS zuerst solange Tier nicht als Premium bekannt, Tier im Hintergrund lernen + auf Platte merken; prewarm_resolver fuellen | server/src/ytmusic/player.rs (+ ggf. neues Modul) | Sonnet Worktree | offen | cargo test -p server --lib |
+| W2 | Touch-Prefetch: Playlist/Album-Karten ohne Hover vorladen (sichtbare Shelves, begrenzt) + ersten Track vorab aufloesen; pointerdown-Trigger | pages/src/server/discover.rs, pages/src/server/home.rs | Sonnet Worktree | offen | cargo check -p pages; cargo clippy -p pages |
+| W3 | ExoPlayer: Kopf-Cache (SimpleCache, Cache-Key videoId) + Vorladen der Koepfe kommender Items, bufferForPlaybackMs runter | android-src/java/.../PlaybackService.kt, android-src/patch_gradle.py | Sonnet Worktree | offen | CI mobile gruen + Geraet |
+| W4 | Engine: Notify-Wakeup statt 120ms-Poll; prewarm_resolver beim App-Start aufrufen | hooks/src/android_exo.rs, kopuz/src/main.rs | Claude | offen | cargo test -p hooks --lib, cargo check -p kopuz |
+| W5 | Desktop RangeStreamSource: geteilter Client, kein 0-0-Probe (Content-Range des 1. Chunks), Kopf-Chunk behalten | utils/src/range_source.rs | Sonnet Worktree | offen | cargo test -p utils |
+| M1 | Messung nach Integration (Szenarien A/B/C, je 3x) | – | Claude | offen | logcat |
+
+Nebenbefund: Jellyfin/Subsonic haben auf Android keinen Resolver in android_exo::resolve_item (spielen nie) – ausserhalb dieses Ziels.
+
+---
+
 # HANDOFF – fix/ui-round4 (PR #9), Runde 5: Lyrics-Ausweichwege
 
 Ziel: Songs ohne Lyrics ("nicht gefunden") bekommen Ausweichwege: mehr Quellen, YT-Music-Querverweis,

@@ -364,6 +364,17 @@ pub async fn resolve(video_id: &str, cookies: Option<&str>) -> Result<YtStreamIn
     Err(format!("all stream paths failed; last error: {last_err}"))
 }
 
+/// Warm everything the first resolve after app start would otherwise pay for
+/// on the user's tap: the anonymous visitor_data, the TLS connection to
+/// youtubei in the shared reqwest pool, and the persisted Premium-tier verdict
+/// for `cookies`' account. Never runs the decipher solver. Best-effort: errors
+/// are logged, never returned. Safe to call more than once.
+pub async fn prewarm_resolver(cookies: Option<String>) {
+    // Interface stub (perf/play-latency, package W1 fills it in).
+    let _ = cookies;
+    let _ = visitor_data(None).await;
+}
+
 /// When ANDROID_VR + content pot last returned a playable stream. `None` = not
 /// in this session, so the decipher attempt must never be skipped.
 static POT_PATH_OK_AT: Mutex<Option<Instant>> = Mutex::new(None);
