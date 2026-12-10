@@ -82,7 +82,10 @@ fn local_row(p: &Playlist, library: &Library, covers: bool) -> Row {
         cover: covers
             .then(|| local_playlist_cover(p, library, Some(COVER_PX)))
             .flatten(),
-        mixed: p.is_portable(),
+        mixed: p
+            .tracks
+            .iter()
+            .any(|t| server::soundcloud::is_soundcloud_path(&t.to_string_lossy())),
     }
 }
 

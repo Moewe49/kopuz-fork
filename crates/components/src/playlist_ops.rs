@@ -224,10 +224,10 @@ pub fn remove_overlay_entry(store: &mut PlaylistStore, playlist_id: &str, path: 
 }
 
 /// Fetch a server playlist's tracks and append its overlay entries, so a
-/// mixed playlist shows (and queues) YouTube/Jellyfin/Subsonic songs and the
-/// SoundCloud songs attached to it alike. The overlay still shows when the
-/// server call fails (e.g. an expired session); the error is returned only
-/// when there is nothing at all to show.
+/// mixed playlist plays (and copies) YouTube/Jellyfin/Subsonic songs and the
+/// SoundCloud songs attached to it alike. Strict: if the server call fails
+/// this is an error, never a silently partial list — "Duplicate" or "Play"
+/// on half a playlist would look like success.
 pub async fn fetch_server_tracks(
     ctx: &ServerCtx,
     playlist_id: &str,
@@ -253,20 +253,9 @@ pub async fn fetch_server_tracks(
     let overlay_tracks = overlay
         .iter()
         .filter_map(|p| server::soundcloud::track_from_path(&p.to_string_lossy()));
-    match remote {
-        Ok(mut tracks) => {
-            tracks.extend(overlay_tracks);
-            Ok(tracks)
-        }
-        Err(e) => {
-            let tracks: Vec<Track> = overlay_tracks.collect();
-            if tracks.is_empty() {
-                Err(e)
-            } else {
-                Ok(tracks)
-            }
-        }
-    }
+    let mut tracks = remote?;
+    tracks.extend(overlay_tracks);
+    Ok(tracks)
 }
 
 fn jellyfin_item_to_track(item: server::jellyfin::Item) -> Track {
@@ -447,14 +436,20 @@ pub fn local_copy(store: &mut PlaylistStore, name: String, tracks: &[Track]) -> 
     (id, skipped)
 }
 
-/// Playlists the sidebar and pickers offer for the active source: in local
-/// mode the local ones; in server mode the server ones followed by the mixed
-/// (all-portable) local ones, which play the same way in either mode.
+/// Local playlists the sidebar and pickers offer for the active source: in
+/// local mode all of them; in server mode the ones that play there too, i.e.
+/// every entry portable (YouTube/SoundCloud). An emptied one stays listed, or
+/// removing its last song would make it unreachable until a mode switch.
 pub fn visible_local_playlists(store: &PlaylistStore, server_mode: bool) -> Vec<&Playlist> {
     store
         .playlists
         .iter()
-        .filter(|p| !server_mode || p.is_portable())
+        .filter(|p| {
+            !server_mode
+                || p.tracks
+                    .iter()
+                    .all(|t| reader::models::is_portable_entry(t))
+        })
         .collect()
 }
 
@@ -622,6 +617,13 @@ mod tests {
         assert_eq!(
             ids(visible_local_playlists(&store, false)),
             vec!["files", "mixed"]
+        );
+        let mut emptied = store.clone();
+        emptied.playlists[1].tracks.clear();
+        assert_eq!(
+            ids(visible_local_playlists(&emptied, true)),
+            vec!["mixed"],
+            "an emptied mixed playlist must stay reachable in server mode"
         );
     }
 }

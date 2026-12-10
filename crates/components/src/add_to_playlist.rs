@@ -301,6 +301,7 @@ pub fn AddToPlaylistHost(
         });
     };
 
+    let track_path_for_modal = track.path.clone();
     let track_for_add = track.clone();
     let track_for_create = track;
 
@@ -308,7 +309,11 @@ pub fn AddToPlaylistHost(
         PlaylistModal {
             playlist_store,
             is_jellyfin: is_server,
-            include_portable: true,
+            // Only a portable (YouTube/SoundCloud) song may go into a mixed
+            // local playlist from server mode: a Jellyfin/Subsonic entry
+            // can't play outside its server and would make the playlist
+            // disappear from server mode.
+            include_portable: reader::models::is_portable_entry(&track_path_for_modal),
             on_close: move |_| pending.set(None),
             on_add_to_playlist: move |playlist_id: String| {
                 let target_is_local = playlist_store

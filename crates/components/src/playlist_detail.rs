@@ -16,11 +16,17 @@ pub fn PlaylistDetail(
     #[props(default = false)] is_downloading_all: bool,
 ) -> Element {
     let store = playlist_store.read();
+    // Rows on screen: for a server playlist, the server's rows followed by the
+    // SoundCloud songs attached to it (the overlay); for a local playlist,
+    // its entries. Derived by the effects below — handlers edit the sources
+    // (`remote_tracks`, the store), never this list directly.
     let mut tracks = use_signal(Vec::<reader::models::Track>::new);
+    // A server playlist's own rows, as fetched (and as edited since).
+    let mut remote_tracks = use_signal(Vec::<reader::models::Track>::new);
     let mut has_loaded_jellyfin_tracks = use_signal(|| false);
 
     // YT Music's InnerTube has no playlist-reorder mutation, so reorder
-    // affordances need to be hidden / no-op on YT playlists. Doing the
+    // affordances need to be hidden / no-op on YT server playlists. Doing the
     // optimistic local swap and then no-op'ing the server side leaves a
     // visual ghost that reverts on next sync — silent UX loss.
     let active_service_is_ytmusic = config
@@ -73,94 +79,106 @@ pub fn PlaylistDetail(
         });
     });
 
-    let (playlist_name, is_jellyfin, playlist_custom_cover, playlist_image_tag) =
-        if let Some(p) = store.playlists.iter().find(|p| p.id == playlist_id) {
-            (
-                p.name.clone(),
-                false,
-                p.cover_path.clone(),
-                None::<String>,
-            )
-        } else if let Some(p) = store
+    let found = if let Some(p) = store.playlists.iter().find(|p| p.id == playlist_id) {
+        Some((p.name.clone(), false, p.cover_path.clone(), None::<String>))
+    } else {
+        store
             .jellyfin_playlists
             .iter()
             .find(|p| p.id == playlist_id)
-        {
-            (
-                p.name.clone(),
-                true,
-                p.cover_path.clone(),
-                p.image_tag.clone(),
-            )
-        } else {
-            return rsx! { div { "{i18n::t(\"playlist_not_found\")}" } };
+            .map(|p| {
+                (
+                    p.name.clone(),
+                    true,
+                    p.cover_path.clone(),
+                    p.image_tag.clone(),
+                )
+            })
+    };
+    let is_jellyfin = found.as_ref().is_some_and(|f| f.1);
+    let is_local = found.as_ref().is_some_and(|f| !f.1);
+
+    // All hooks run on every render, whatever the playlist kind (and also on
+    // the render right after a delete, when the playlist is already gone);
+    // each effect decides for itself whether it applies.
+
+    // Local playlist: reactive on the store and library, so removing,
+    // reordering or adding a song (here or from another page) shows at once.
+    let pid_local = playlist_id.clone();
+    use_effect(move || {
+        if !is_local {
+            return;
+        }
+        // Older builds parked SoundCloud songs for LOCAL playlists in the
+        // server overlay, where this view never looked. Fold them into the
+        // playlist itself once, so they show, reorder and copy like every
+        // other entry.
+        let has_stray_overlay = playlist_store
+            .peek()
+            .external_tracks
+            .get(&pid_local)
+            .is_some_and(|v| !v.is_empty());
+        if has_stray_overlay {
+            playlist_store.write().absorb_overlay_into_local(&pid_local);
+        }
+        let list = {
+            let store = playlist_store.read();
+            let lib = library.read();
+            store
+                .playlists
+                .iter()
+                .find(|p| p.id == pid_local)
+                .map(|p| crate::playlist_ops::local_playlist_tracks(p, &lib, &store))
+                .unwrap_or_default()
         };
+        tracks.set(list);
+    });
+
+    // Server playlist: fetch its own rows once.
+    let pid_fetch = playlist_id.clone();
+    use_effect(move || {
+        if !is_jellyfin || *has_loaded_jellyfin_tracks.read() {
+            return;
+        }
+        let pid = pid_fetch.clone();
+        spawn(async move {
+            let Some(ctx) = crate::playlist_ops::ServerCtx::from_config(&config.peek()) else {
+                return;
+            };
+            match crate::playlist_ops::fetch_server_tracks(&ctx, &pid, &[]).await {
+                Ok(list) => remote_tracks.set(list),
+                // The attached SoundCloud songs still show below.
+                Err(e) => {
+                    crate::toast::show_toast(i18n::t_with("playlist_load_failed", &[("error", e)]))
+                }
+            }
+            has_loaded_jellyfin_tracks.set(true);
+        });
+    });
+
+    // Server playlist: its rows, then the SoundCloud songs attached to it
+    // (YT/Jellyfin/Subsonic can't store them). Reactive on the overlay, so a
+    // song attached while the playlist is open appears right away.
+    let pid_merge = playlist_id.clone();
+    use_effect(move || {
+        if !is_jellyfin {
+            return;
+        }
+        let mut list = remote_tracks.read().clone();
+        let overlay = crate::playlist_ops::overlay_paths(&playlist_store.read(), &pid_merge);
+        list.extend(
+            overlay
+                .iter()
+                .filter_map(|p| server::soundcloud::track_from_path(&p.to_string_lossy())),
+        );
+        tracks.set(list);
+    });
+
+    let Some((playlist_name, _, playlist_custom_cover, playlist_image_tag)) = found else {
+        return rsx! { div { "{i18n::t(\"playlist_not_found\")}" } };
+    };
 
     let lib = library.read();
-
-    if !is_jellyfin {
-        let pid_local = playlist_id.clone();
-        // Reactive on the store and library: removing, reordering or adding a
-        // song (here or from another page) shows up without reopening.
-        use_effect(move || {
-            // Older builds parked SoundCloud songs for LOCAL playlists in the
-            // server overlay, where this view never looked. Fold them into the
-            // playlist itself once, so they show, reorder and copy like every
-            // other entry.
-            let has_stray_overlay = playlist_store
-                .peek()
-                .external_tracks
-                .get(&pid_local)
-                .is_some_and(|v| !v.is_empty());
-            if has_stray_overlay {
-                playlist_store
-                    .write()
-                    .absorb_overlay_into_local(&pid_local);
-            }
-            let list = {
-                let store = playlist_store.read();
-                let lib = library.read();
-                store
-                    .playlists
-                    .iter()
-                    .find(|p| p.id == pid_local)
-                    .map(|p| crate::playlist_ops::local_playlist_tracks(p, &lib, &store))
-                    .unwrap_or_default()
-            };
-            tracks.set(list);
-        });
-    } else {
-        let pid = playlist_id.clone();
-        use_effect(move || {
-            if !*has_loaded_jellyfin_tracks.read() {
-                let pid_clone = pid.clone();
-                spawn(async move {
-                    let Some(ctx) = crate::playlist_ops::ServerCtx::from_config(&config.peek())
-                    else {
-                        return;
-                    };
-                    // Server tracks first, then the SoundCloud songs attached
-                    // to this playlist (YT/Jellyfin/Subsonic can't store
-                    // them). The overlay still shows if the server call fails.
-                    let overlay =
-                        crate::playlist_ops::overlay_paths(&playlist_store.peek(), &pid_clone);
-                    match crate::playlist_ops::fetch_server_tracks(&ctx, &pid_clone, &overlay).await
-                    {
-                        Ok(list) => {
-                            tracks.set(list);
-                            has_loaded_jellyfin_tracks.set(true);
-                        }
-                        Err(e) => {
-                            crate::toast::show_toast(i18n::t_with(
-                                "playlist_load_failed",
-                                &[("error", e)],
-                            ));
-                        }
-                    }
-                });
-            }
-        });
-    }
 
     let tracks_val = tracks.read().clone();
 
@@ -215,6 +233,9 @@ pub fn PlaylistDetail(
     let pid_for_cover = playlist_id.clone();
 
     let pid_for_menu = playlist_id.clone();
+    // Only a YT Music *server* playlist can't be reordered; a local (or
+    // mixed) playlist can, even while YT Music is the configured server.
+    let cant_reorder = is_jellyfin && active_service_is_ytmusic;
 
     rsx! {
         crate::track_list_view::TrackListView {
@@ -257,261 +278,20 @@ pub fn PlaylistDetail(
                 }
             },
             on_remove_from_playlist: move |idx: usize| {
-                let row = tracks.read().get(idx).cloned();
-                if let Some(t) = row {
-                    // A SoundCloud song attached to the playlist lives in the
-                    // local overlay, never on the server: asking YouTube or
-                    // Jellyfin to remove it would fail (or hit a song that
-                    // happens to share the id). Drop it from the overlay.
-                    if crate::playlist_ops::is_overlay_row(&playlist_store.peek(), &pid_for_remove, &t.path) {
-                        let removed = crate::playlist_ops::remove_overlay_entry(
-                            &mut playlist_store.write(),
-                            &pid_for_remove,
-                            &t.path,
-                        );
-                        if removed {
-                            let mut tw = tracks.write();
-                            if idx < tw.len() {
-                                tw.remove(idx);
-                            }
-                        }
-                        return;
-                    }
-                    if !is_jellyfin {
-                        // Remove only the clicked row: with duplicate entries
-                        // `retain` would drop every copy of the track.
-                        let ui_paths: Vec<PathBuf> =
-                            tracks.read().iter().map(|x| x.path.clone()).collect();
-                        let mut store = playlist_store.write();
-                        if let Some(playlist) =
-                            store.playlists.iter_mut().find(|p| p.id == pid_for_remove)
-                            && let Some(pos) = store_index_for_row(&playlist.tracks, &ui_paths, idx)
-                            {
-                                playlist.tracks.remove(pos);
-                            }
-                    } else {
-                        let pid_clone = pid_for_remove.clone();
-                        let entry_id_opt = t.playlist_item_id.clone();
-                        let track_video_id = t
-                            .path
-                            .to_string_lossy()
-                            .split(':')
-                            .nth(1)
-                            .map(|s| s.to_string());
-                        let remove_idx = idx;
-                        spawn(async move {
-                            let server = config.peek().server.clone();
-                            let device_id = config.peek().device_id.clone();
-                            if let Some(server) = &server
-                                && let (Some(token), Some(user_id)) =
-                                    (&server.access_token, &server.user_id)
-                                {
-                                    let removed = match server.service {
-                                        MusicService::YtMusic => {
-                                            if let Some(vid) = track_video_id.as_deref() {
-                                                let yt =
-                                                    server::ytmusic::YouTubeMusicClient::with_cookies(
-                                                        token.clone(),
-                                                    );
-                                                yt.remove_from_playlist(&pid_clone, vid)
-                                                    .await
-                                                    .is_ok()
-                                            } else {
-                                                false
-                                            }
-                                        }
-                                        MusicService::Jellyfin => {
-                                            if let Some(entry_id) = entry_id_opt {
-                                                let remote = server::jellyfin::JellyfinClient::new(
-                                                    &server.url,
-                                                    Some(token),
-                                                    &device_id,
-                                                    Some(user_id),
-                                                );
-                                                remote
-                                                    .remove_from_playlist(&pid_clone, &entry_id)
-                                                    .await
-                                                    .is_ok()
-                                            } else {
-                                                false
-                                            }
-                                        }
-                                        MusicService::Subsonic | MusicService::Custom => {
-                                            let remote = server::subsonic::SubsonicClient::new(
-                                                &server.url,
-                                                user_id,
-                                                token,
-                                            );
-                                            remote
-                                                .remove_from_playlist(&pid_clone, remove_idx)
-                                                .await
-                                                .is_ok()
-                                        }
-                                    };
-                                    if removed {
-                                        let mut tw = tracks.write();
-                                        if remove_idx < tw.len() {
-                                            tw.remove(remove_idx);
-                                        }
-                                        drop(tw);
-                                        // Keep the cached id list (overview count,
-                                        // add-dedup, downloads) in step.
-                                        if let Some(id) = track_video_id.as_deref() {
-                                            let mut store = playlist_store.write();
-                                            if let Some(pl) = store
-                                                .jellyfin_playlists
-                                                .iter_mut()
-                                                .find(|p| p.id == pid_clone)
-                                                && let Some(pos) = pl.tracks.iter().position(|x| x == id)
-                                            {
-                                                pl.tracks.remove(pos);
-                                            }
-                                        }
-                                    } else {
-                                        crate::toast::show_toast(i18n::t("playlist_remove_failed"));
-                                    }
-                                }
-                        });
-                    }
-                }
+                remove_row(idx, &pid_for_remove, is_jellyfin, tracks, remote_tracks, playlist_store, config);
             },
-            is_reorderable: !active_service_is_ytmusic,
+            is_reorderable: !cant_reorder,
             on_move_up: move |idx: usize| {
-                if idx == 0 || active_service_is_ytmusic { return; }
-                let ui_paths: Vec<PathBuf> =
-                    tracks.read().iter().map(|x| x.path.clone()).collect();
-                tracks.write().swap(idx - 1, idx);
-                if !is_jellyfin {
-                    let mut store = playlist_store.write();
-                    if let Some(pl) =
-                        store.playlists.iter_mut().find(|p| p.id == pid_for_move_up)
-                    {
-                        swap_store_rows(&mut pl.tracks, &ui_paths, idx - 1, idx);
-                    }
-                } else {
-                    let track_list = tracks.read().clone();
-                    let pid = pid_for_move_up.clone();
-                    spawn(async move {
-                        let server = config.peek().server.clone();
-                        let device_id = config.peek().device_id.clone();
-                        if let Some(server) = &server
-                            && let (Some(token), Some(user_id)) =
-                                (&server.access_token, &server.user_id)
-                            {
-                                let moved_item =
-                                    track_list.get(idx - 1).and_then(|t| t.playlist_item_id.clone());
-                                match server.service {
-                                    MusicService::YtMusic => {}
-                                    MusicService::Jellyfin => {
-                                        if let Some(item_id) = moved_item {
-                                            let remote = server::jellyfin::JellyfinClient::new(
-                                                &server.url,
-                                                Some(token),
-                                                    &device_id,
-                                                    Some(user_id),
-                                                );
-                                                let _ = remote
-                                                    .move_playlist_item(&pid, &item_id, idx - 1)
-                                                .await;
-                                        }
-                                    }
-                                    MusicService::Subsonic | MusicService::Custom => {
-                                        let remote = server::subsonic::SubsonicClient::new(
-                                            &server.url,
-                                            user_id,
-                                            token,
-                                        );
-                                        let ids: Vec<String> = track_list
-                                            .iter()
-                                            .filter_map(|t| {
-                                                let s = t.path.to_string_lossy();
-                                                let parts: Vec<&str> = s.split(':').collect();
-                                                if parts.len() >= 2 {
-                                                    Some(parts[1].to_string())
-                                                } else {
-                                                    None
-                                                }
-                                            })
-                                            .collect();
-                                        let id_refs: Vec<&str> =
-                                            ids.iter().map(|s| s.as_str()).collect();
-                                        let _ = remote
-                                            .reorder_playlist(&pid, &id_refs, id_refs.len())
-                                            .await;
-                                    }
-                                }
-                            }
-                    });
+                if idx == 0 || cant_reorder {
+                    return;
                 }
+                move_rows(idx - 1, idx, idx - 1, &pid_for_move_up, is_jellyfin, tracks, remote_tracks, playlist_store, config);
             },
             on_move_down: move |idx: usize| {
-                let len = tracks.read().len();
-                if idx + 1 >= len || active_service_is_ytmusic { return; }
-                let ui_paths: Vec<PathBuf> =
-                    tracks.read().iter().map(|x| x.path.clone()).collect();
-                tracks.write().swap(idx, idx + 1);
-                if !is_jellyfin {
-                    let mut store = playlist_store.write();
-                    if let Some(pl) =
-                        store.playlists.iter_mut().find(|p| p.id == pid_for_move_down)
-                    {
-                        swap_store_rows(&mut pl.tracks, &ui_paths, idx, idx + 1);
-                    }
-                } else {
-                    let track_list = tracks.read().clone();
-                    let pid = pid_for_move_down.clone();
-                    spawn(async move {
-                        let server = config.peek().server.clone();
-                        let device_id = config.peek().device_id.clone();
-                        if let Some(server) = &server
-                            && let (Some(token), Some(user_id)) =
-                                (&server.access_token, &server.user_id)
-                            {
-                                let moved_item =
-                                    track_list.get(idx + 1).and_then(|t| t.playlist_item_id.clone());
-                                match server.service {
-                                    MusicService::YtMusic => {}
-                                    MusicService::Jellyfin => {
-                                        if let Some(item_id) = moved_item {
-                                            let remote = server::jellyfin::JellyfinClient::new(
-                                                &server.url,
-                                                Some(token),
-                                                    &device_id,
-                                                    Some(user_id),
-                                                );
-                                                let _ = remote
-                                                    .move_playlist_item(&pid, &item_id, idx + 1)
-                                                .await;
-                                        }
-                                    }
-                                    MusicService::Subsonic | MusicService::Custom => {
-                                        let remote = server::subsonic::SubsonicClient::new(
-                                            &server.url,
-                                            user_id,
-                                            token,
-                                        );
-                                        let ids: Vec<String> = track_list
-                                            .iter()
-                                            .filter_map(|t| {
-                                                let s = t.path.to_string_lossy();
-                                                let parts: Vec<&str> = s.split(':').collect();
-                                                if parts.len() >= 2 {
-                                                    Some(parts[1].to_string())
-                                                } else {
-                                                    None
-                                                }
-                                            })
-                                            .collect();
-                                        let id_refs: Vec<&str> =
-                                            ids.iter().map(|s| s.as_str()).collect();
-                                        let _ = remote
-                                            .reorder_playlist(&pid, &id_refs, id_refs.len())
-                                            .await;
-                                    }
-                                }
-                            }
-                    });
+                if idx + 1 >= tracks.peek().len() || cant_reorder {
+                    return;
                 }
+                move_rows(idx, idx + 1, idx + 1, &pid_for_move_down, is_jellyfin, tracks, remote_tracks, playlist_store, config);
             },
             on_download_all: if is_jellyfin { on_download_all } else { None },
             on_download_track: if is_jellyfin { on_download_track } else { None },
@@ -521,6 +301,194 @@ pub fn PlaylistDetail(
         }
 
     }
+}
+
+/// Remove one row of the open playlist from wherever it is stored: the
+/// overlay (a SoundCloud song attached to a server playlist), the local
+/// playlist, or the server.
+fn remove_row(
+    idx: usize,
+    pid: &str,
+    is_server: bool,
+    tracks: Signal<Vec<reader::models::Track>>,
+    mut remote_tracks: Signal<Vec<reader::models::Track>>,
+    mut playlist_store: Signal<PlaylistStore>,
+    config: Signal<config::AppConfig>,
+) {
+    let Some(t) = tracks.peek().get(idx).cloned() else {
+        return;
+    };
+    // An attached SoundCloud song lives only in the local overlay: asking
+    // YouTube or Jellyfin to remove it would fail (or hit a song that happens
+    // to share the id). The merge effect redraws the list.
+    if crate::playlist_ops::is_overlay_row(&playlist_store.peek(), pid, &t.path) {
+        crate::playlist_ops::remove_overlay_entry(&mut playlist_store.write(), pid, &t.path);
+        return;
+    }
+    if !is_server {
+        // Remove only the clicked row: with duplicate entries `retain` would
+        // drop every copy. The local effect redraws the list.
+        let ui_paths: Vec<PathBuf> = tracks.peek().iter().map(|x| x.path.clone()).collect();
+        let mut store = playlist_store.write();
+        if let Some(playlist) = store.playlists.iter_mut().find(|p| p.id == pid)
+            && let Some(pos) = store_index_for_row(&playlist.tracks, &ui_paths, idx)
+        {
+            playlist.tracks.remove(pos);
+        }
+        drop(store);
+        playlist_store.write().prune_entry_meta();
+        return;
+    }
+    // Server rows come first, so the row index is also the server index.
+    if idx >= remote_tracks.peek().len() {
+        return;
+    }
+    let pid = pid.to_string();
+    let entry_id = t.playlist_item_id.clone();
+    let item_id = crate::playlist_ops::yt_video_id(&t.path).or_else(|| {
+        t.path
+            .to_string_lossy()
+            .split(':')
+            .nth(1)
+            .map(str::to_string)
+    });
+    spawn(async move {
+        let Some(ctx) = crate::playlist_ops::ServerCtx::from_config(&config.peek()) else {
+            return;
+        };
+        let result = match ctx.service {
+            MusicService::YtMusic => match item_id.as_deref() {
+                Some(vid) => {
+                    server::ytmusic::YouTubeMusicClient::with_cookies(ctx.token.clone())
+                        .remove_from_playlist(&pid, vid)
+                        .await
+                }
+                None => Err(String::new()),
+            },
+            MusicService::Jellyfin => match entry_id {
+                Some(entry) => {
+                    server::jellyfin::JellyfinClient::new(
+                        &ctx.url,
+                        Some(&ctx.token),
+                        &ctx.device_id,
+                        Some(&ctx.user_id),
+                    )
+                    .remove_from_playlist(&pid, &entry)
+                    .await
+                }
+                None => Err(String::new()),
+            },
+            MusicService::Subsonic | MusicService::Custom => {
+                server::subsonic::SubsonicClient::new(&ctx.url, &ctx.user_id, &ctx.token)
+                    .remove_from_playlist(&pid, idx)
+                    .await
+            }
+        };
+        if result.is_err() {
+            crate::toast::show_toast(i18n::t("playlist_remove_failed"));
+            return;
+        }
+        {
+            let mut rows = remote_tracks.write();
+            if idx < rows.len() {
+                rows.remove(idx);
+            }
+        }
+        // Keep the cached id list (overview count, add-dedup, downloads) in step.
+        if let Some(id) = item_id {
+            let mut store = playlist_store.write();
+            if let Some(pl) = store.jellyfin_playlists.iter_mut().find(|p| p.id == pid)
+                && let Some(pos) = pl.tracks.iter().position(|x| *x == id)
+            {
+                pl.tracks.remove(pos);
+            }
+        }
+    });
+}
+
+/// Swap two adjacent rows `a < b` of the open playlist; `moved_to` is the
+/// index the moved row ends up at (the server APIs want that one).
+///
+/// A server playlist's own rows and its attached SoundCloud rows are kept in
+/// two places, and the server can't hold the SoundCloud ones, so a move
+/// within each group is stored where that group lives and a move across the
+/// boundary is refused (it could not be saved anywhere).
+#[allow(clippy::too_many_arguments)]
+fn move_rows(
+    a: usize,
+    b: usize,
+    moved_to: usize,
+    pid: &str,
+    is_server: bool,
+    mut tracks: Signal<Vec<reader::models::Track>>,
+    mut remote_tracks: Signal<Vec<reader::models::Track>>,
+    mut playlist_store: Signal<PlaylistStore>,
+    config: Signal<config::AppConfig>,
+) {
+    if !is_server {
+        let ui_paths: Vec<PathBuf> = tracks.peek().iter().map(|x| x.path.clone()).collect();
+        tracks.write().swap(a, b);
+        let mut store = playlist_store.write();
+        if let Some(pl) = store.playlists.iter_mut().find(|p| p.id == pid) {
+            swap_store_rows(&mut pl.tracks, &ui_paths, a, b);
+        }
+        return;
+    }
+    let server_rows = remote_tracks.peek().len();
+    if a >= server_rows {
+        // Both rows are attached SoundCloud songs: reorder the overlay.
+        let mut store = playlist_store.write();
+        if let Some(list) = store.external_tracks.get_mut(pid)
+            && b - server_rows < list.len()
+        {
+            list.swap(a - server_rows, b - server_rows);
+        }
+        return;
+    }
+    if b >= server_rows {
+        return;
+    }
+    remote_tracks.write().swap(a, b);
+    let rows = remote_tracks.peek().clone();
+    let pid = pid.to_string();
+    spawn(async move {
+        let Some(ctx) = crate::playlist_ops::ServerCtx::from_config(&config.peek()) else {
+            return;
+        };
+        match ctx.service {
+            MusicService::YtMusic => {}
+            MusicService::Jellyfin => {
+                if let Some(item_id) = rows.get(moved_to).and_then(|t| t.playlist_item_id.clone()) {
+                    let _ = server::jellyfin::JellyfinClient::new(
+                        &ctx.url,
+                        Some(&ctx.token),
+                        &ctx.device_id,
+                        Some(&ctx.user_id),
+                    )
+                    .move_playlist_item(&pid, &item_id, moved_to)
+                    .await;
+                }
+            }
+            MusicService::Subsonic | MusicService::Custom => {
+                // Only the server's own rows: attached SoundCloud ids are not
+                // Subsonic song ids.
+                let ids: Vec<String> = rows
+                    .iter()
+                    .filter_map(|t| {
+                        t.path
+                            .to_string_lossy()
+                            .split(':')
+                            .nth(1)
+                            .map(str::to_string)
+                    })
+                    .collect();
+                let id_refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+                let _ = server::subsonic::SubsonicClient::new(&ctx.url, &ctx.user_id, &ctx.token)
+                    .reorder_playlist(&pid, &id_refs, rows.len())
+                    .await;
+            }
+        }
+    });
 }
 
 /// Maps a row of the UI list (which omits playlist entries missing from the

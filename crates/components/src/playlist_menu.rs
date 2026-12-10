@@ -479,16 +479,22 @@ fn MenuPanel(
                     y = c.y
                 ));
             },
+        }
+        div {
+            class: "fixed z-[61] min-w-52 bg-neutral-900 border border-white/10 rounded-lg py-1 shadow-xl dots-menu-panel outline-none",
+            style: "{style}",
+            role: "menu",
+            // Focused on open so Escape closes it.
+            tabindex: "-1",
+            onmounted: move |evt| async move {
+                let _ = evt.set_focus(true).await;
+            },
             onkeydown: move |evt| {
                 if evt.key() == Key::Escape {
+                    evt.stop_propagation();
                     *PLAYLIST_MENU.write() = None;
                 }
             },
-        }
-        div {
-            class: "fixed z-[61] min-w-52 bg-neutral-900 border border-white/10 rounded-lg py-1 shadow-xl dots-menu-panel",
-            style: "{style}",
-            role: "menu",
             onclick: move |evt| evt.stop_propagation(),
             oncontextmenu: move |evt| evt.prevent_default(),
             for (idx, action) in labels.into_iter().enumerate() {
@@ -649,10 +655,12 @@ fn DeleteDialog(
             // failed delete would reappear on the next refresh.
             match playlist_ops::delete_remote(ctx.as_ref(), kind, &id).await {
                 Ok(()) => {
-                    playlist_store.write().remove_playlist(&id);
+                    // Leave the playlist's page before it disappears, so its
+                    // detail view never renders a missing playlist.
                     if selected_playlist_id.peek().as_deref() == Some(id.as_str()) {
                         selected_playlist_id.set(None);
                     }
+                    playlist_store.write().remove_playlist(&id);
                     close_dialog();
                     show_toast(i18n::t_with("playlist_deleted", &[("name", deleted_name)]));
                 }
