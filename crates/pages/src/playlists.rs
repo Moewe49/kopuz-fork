@@ -159,6 +159,10 @@ pub fn PlaylistsPage(
                     let pid_for_dl_track = pid.clone();
                     rsx! {
                         PlaylistDetail {
+                            // Keyed by id: opening another playlist (e.g. from
+                            // the sidebar while one is open) must remount, or
+                            // the previous playlist's tracks stay on screen.
+                            key: "{pid}",
                             playlist_id: pid,
                             playlist_store,
                             library,
@@ -166,121 +170,13 @@ pub fn PlaylistsPage(
                             on_close: move |_| selected_playlist_id.set(None),
                             is_downloading_all,
                             on_download_all: move |_| {
-                                // Snapshot the cached list as a FALLBACK only.
-                                // The store's ids go stale the moment a song is
-                                // added from the search/album/artist pages
-                                // (those only mutate server-side), which made
-                                // this button toast "Already downloaded" while
-                                // the fresh song was never queued — so for YT
-                                // the list is re-fetched live on every click.
-                                let (store_requests, name): (Vec<(String, String, String)>, String) = {
-                                    let store = playlist_store.read();
-                                    let lib = library.read();
-                                    store
-                                        .jellyfin_playlists
-                                        .iter()
-                                        .find(|p| p.id == pid_for_dl)
-                                        .map(|p| {
-                                            let reqs = p
-                                                .tracks
-                                                .iter()
-                                                .map(|tid| {
-                                                    let meta = lib
-                                                        .jellyfin_tracks
-                                                        .iter()
-                                                        .find(|t| t.path.to_string_lossy().contains(tid.as_str()));
-                                                    (
-                                                        tid.clone(),
-                                                        meta.map(|t| t.title.clone()).unwrap_or_default(),
-                                                        meta.map(|t| t.artist.clone()).unwrap_or_default(),
-                                                    )
-                                                })
-                                                .collect();
-                                            (reqs, p.name.clone())
-                                        })
-                                        .unwrap_or_default()
-                                };
-                                // SoundCloud tracks attached to this playlist
-                                // live only in the local overlay, never in the
-                                // server's track list — without this they were
-                                // silently skipped by bulk downloads.
-                                let sc_requests = crate::server::download_manager::soundcloud_requests_for(
-                                    &playlist_store.read(),
-                                    &pid_for_dl,
+                                download_playlist(
+                                    pid_for_dl.clone(),
+                                    playlist_store,
+                                    library,
+                                    config,
+                                    download_queue,
                                 );
-                                let subdir = Some(name);
-                                let is_yt = matches!(
-                                    config.peek().server.as_ref().map(|s| s.service),
-                                    Some(MusicService::YtMusic)
-                                );
-                                if !is_yt {
-                                    let mut requests = store_requests;
-                                    requests.extend(sc_requests);
-                                    if !requests.is_empty() {
-                                        crate::server::download_manager::queue_downloads_into(
-                                            requests,
-                                            subdir,
-                                            config,
-                                            download_queue,
-                                        );
-                                    }
-                                    return;
-                                }
-                                // YT: fetch the playlist's CURRENT entries so
-                                // songs added after the last sync download too.
-                                // spawn_forever: navigating away mustn't cancel it.
-                                let pid_dl = pid_for_dl.clone();
-                                dioxus::core::spawn_forever(async move {
-                                    let cookies = config
-                                        .peek()
-                                        .server
-                                        .as_ref()
-                                        .and_then(|s| s.access_token.clone());
-                                    let mut live: Vec<(String, String, String)> = Vec::new();
-                                    if let Some(cookies) = cookies {
-                                        let yt = ::server::ytmusic::YouTubeMusicClient::with_cookies(
-                                            cookies,
-                                        );
-                                        if let Ok(tracks) = yt.get_playlist_entries(&pid_dl).await {
-                                            live = tracks
-                                                .iter()
-                                                .filter_map(|t| {
-                                                    let vid = t
-                                                        .path
-                                                        .to_string_lossy()
-                                                        .split(':')
-                                                        .nth(1)
-                                                        .filter(|s| !s.is_empty())
-                                                        .map(|s| s.to_string())?;
-                                                    Some((vid, t.title.clone(), t.artist.clone()))
-                                                })
-                                                .collect();
-                                        }
-                                    }
-                                    let mut requests = if live.is_empty() {
-                                        // Live fetch failed → the cached list
-                                        // still beats a dead button.
-                                        store_requests
-                                    } else {
-                                        // Keep the store in sync so delete-all
-                                        // and the overview grid see fresh ids.
-                                        if let Some(pl) = playlist_store
-                                            .write()
-                                            .jellyfin_playlists
-                                            .iter_mut()
-                                            .find(|p| p.id == pid_dl)
-                                        {
-                                            pl.tracks = live.iter().map(|(id, _, _)| id.clone()).collect();
-                                        }
-                                        live
-                                    };
-                                    requests.extend(sc_requests);
-                                    if !requests.is_empty() {
-                                        crate::server::download_manager::queue_downloads_into(
-                                            requests, subdir, config, download_queue,
-                                        );
-                                    }
-                                });
                             },
                             on_delete_all: {
                                 move |_| {
@@ -518,4 +414,130 @@ pub fn PlaylistsPage(
             }
         }
     }
+}
+
+/// Queue every track of a server playlist — and the SoundCloud songs attached
+/// to it — for offline playback. Shared by the detail view's download button
+/// and the playlist context menu.
+pub fn download_playlist(
+    pid: String,
+    mut playlist_store: Signal<PlaylistStore>,
+    library: Signal<Library>,
+    config: Signal<AppConfig>,
+    download_queue: Signal<DownloadQueue>,
+) {
+    // Snapshot the cached list as a FALLBACK only.
+    // The store's ids go stale the moment a song is
+    // added from the search/album/artist pages
+    // (those only mutate server-side), which made
+    // this button toast "Already downloaded" while
+    // the fresh song was never queued — so for YT
+    // the list is re-fetched live on every click.
+    let (store_requests, name): (Vec<(String, String, String)>, String) = {
+        let store = playlist_store.read();
+        let lib = library.read();
+        store
+            .jellyfin_playlists
+            .iter()
+            .find(|p| p.id == pid)
+            .map(|p| {
+                let reqs = p
+                    .tracks
+                    .iter()
+                    .map(|tid| {
+                        let meta = lib
+                            .jellyfin_tracks
+                            .iter()
+                            .find(|t| t.path.to_string_lossy().contains(tid.as_str()));
+                        (
+                            tid.clone(),
+                            meta.map(|t| t.title.clone()).unwrap_or_default(),
+                            meta.map(|t| t.artist.clone()).unwrap_or_default(),
+                        )
+                    })
+                    .collect();
+                (reqs, p.name.clone())
+            })
+            .unwrap_or_default()
+    };
+    // SoundCloud tracks attached to this playlist
+    // live only in the local overlay, never in the
+    // server's track list — without this they were
+    // silently skipped by bulk downloads.
+    let sc_requests =
+        crate::server::download_manager::soundcloud_requests_for(&playlist_store.read(), &pid);
+    let subdir = Some(name);
+    let is_yt = matches!(
+        config.peek().server.as_ref().map(|s| s.service),
+        Some(MusicService::YtMusic)
+    );
+    if !is_yt {
+        let mut requests = store_requests;
+        requests.extend(sc_requests);
+        if !requests.is_empty() {
+            crate::server::download_manager::queue_downloads_into(
+                requests,
+                subdir,
+                config,
+                download_queue,
+            );
+        }
+        return;
+    }
+    // YT: fetch the playlist's CURRENT entries so
+    // songs added after the last sync download too.
+    // spawn_forever: navigating away mustn't cancel it.
+    let pid_dl = pid.clone();
+    dioxus::core::spawn_forever(async move {
+        let cookies = config
+            .peek()
+            .server
+            .as_ref()
+            .and_then(|s| s.access_token.clone());
+        let mut live: Vec<(String, String, String)> = Vec::new();
+        if let Some(cookies) = cookies {
+            let yt = ::server::ytmusic::YouTubeMusicClient::with_cookies(cookies);
+            if let Ok(tracks) = yt.get_playlist_entries(&pid_dl).await {
+                live = tracks
+                    .iter()
+                    .filter_map(|t| {
+                        let vid = t
+                            .path
+                            .to_string_lossy()
+                            .split(':')
+                            .nth(1)
+                            .filter(|s| !s.is_empty())
+                            .map(|s| s.to_string())?;
+                        Some((vid, t.title.clone(), t.artist.clone()))
+                    })
+                    .collect();
+            }
+        }
+        let mut requests = if live.is_empty() {
+            // Live fetch failed → the cached list
+            // still beats a dead button.
+            store_requests
+        } else {
+            // Keep the store in sync so delete-all
+            // and the overview grid see fresh ids.
+            if let Some(pl) = playlist_store
+                .write()
+                .jellyfin_playlists
+                .iter_mut()
+                .find(|p| p.id == pid_dl)
+            {
+                pl.tracks = live.iter().map(|(id, _, _)| id.clone()).collect();
+            }
+            live
+        };
+        requests.extend(sc_requests);
+        if !requests.is_empty() {
+            crate::server::download_manager::queue_downloads_into(
+                requests,
+                subdir,
+                config,
+                download_queue,
+            );
+        }
+    });
 }

@@ -543,11 +543,25 @@ pub fn JellyfinPlaylists(
                                 .map(|v| v.len())
                                 .unwrap_or(0);
 
+                        let playlist_id_menu = playlist.id.clone();
+                        let playlist_id_more = playlist.id.clone();
                         rsx! {
                             div {
                                 key: "{playlist.id}",
                                 class: "bg-white/5 border border-white/5 rounded-2xl p-6 hover:bg-white/10 transition-all cursor-pointer group relative",
                                 onclick: move |_| selected_playlist_id.set(Some(playlist_id_nav.clone())),
+                                oncontextmenu: move |evt| {
+                                    components::playlist_menu::open_playlist_menu(&evt, &playlist_id_menu, None);
+                                },
+                                button {
+                                    class: "absolute top-4 right-14 w-8 h-8 rounded-full bg-black/40 border border-white/10 flex items-center justify-center text-white/60 hover:text-white hover:border-white/30 transition-colors opacity-0 group-hover:opacity-100 focus:opacity-100 z-10",
+                                    title: i18n::t("playlist_more"),
+                                    aria_label: i18n::t("playlist_more"),
+                                    onclick: move |evt| {
+                                        components::playlist_menu::open_playlist_menu(&evt, &playlist_id_more, None);
+                                    },
+                                    i { class: "fa-solid fa-ellipsis text-xs" }
+                                }
                                 div {
                                     class: "mb-4 w-full aspect-square rounded-xl flex items-center justify-center overflow-hidden transition-all bg-white/5",
                                     if let Some(url) = cover_url {
@@ -642,8 +656,113 @@ pub fn JellyfinPlaylists(
                     })}
                 }
             }
+
+            MixedPlaylistsSection { playlist_store, library, selected_playlist_id }
         }
     }
+}
+
+/// Local playlists made only of YouTube and SoundCloud songs. They play the
+/// same in server mode as in local mode, so they are listed here too — a
+/// playlist created from a SoundCloud song while YT Music is active lands
+/// here, instead of disappearing into the local-mode list.
+#[component]
+fn MixedPlaylistsSection(
+    playlist_store: Signal<PlaylistStore>,
+    library: Signal<Library>,
+    mut selected_playlist_id: Signal<Option<String>>,
+) -> Element {
+    let cards: Vec<(String, String, usize, Option<utils::CoverUrl>)> = {
+        let store = playlist_store.read();
+        let lib = library.read();
+        components::playlist_ops::visible_local_playlists(&store, true)
+            .into_iter()
+            .map(|p| {
+                (
+                    p.id.clone(),
+                    p.name.clone(),
+                    p.tracks.len(),
+                    components::sidebar_playlists::local_playlist_cover(p, &lib, None)
+                        .or_else(|| first_portable_cover(p, &lib)),
+                )
+            })
+            .collect()
+    };
+    if cards.is_empty() {
+        return rsx! {};
+    }
+    rsx! {
+        h2 { class: "text-sm font-semibold text-white/40 uppercase tracking-widest mt-10 mb-4 flex items-center gap-2",
+            i { class: "fa-brands fa-soundcloud text-orange-400/70" }
+            "{i18n::t(\"mixed_playlists\")}"
+        }
+        div { class: "grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6 pb-8",
+            for (id, name, count, cover) in cards {
+                {
+                    let id_nav = id.clone();
+                    let id_menu = id.clone();
+                    let id_more = id.clone();
+                    rsx! {
+                        div {
+                            key: "{id}",
+                            class: "bg-white/5 border border-white/5 rounded-2xl p-6 hover:bg-white/10 transition-all cursor-pointer group relative",
+                            onclick: move |_| selected_playlist_id.set(Some(id_nav.clone())),
+                            oncontextmenu: move |evt| {
+                                components::playlist_menu::open_playlist_menu(&evt, &id_menu, None);
+                            },
+                            button {
+                                class: "absolute top-4 right-4 w-8 h-8 rounded-full bg-black/40 border border-white/10 flex items-center justify-center text-white/60 hover:text-white hover:border-white/30 transition-colors opacity-0 group-hover:opacity-100 focus:opacity-100 z-10",
+                                title: i18n::t("playlist_more"),
+                                aria_label: i18n::t("playlist_more"),
+                                onclick: move |evt| {
+                                    components::playlist_menu::open_playlist_menu(&evt, &id_more, None);
+                                },
+                                i { class: "fa-solid fa-ellipsis text-xs" }
+                            }
+                            div {
+                                class: "mb-4 w-full aspect-square rounded-xl flex items-center justify-center overflow-hidden bg-white/5",
+                                if let Some(url) = cover {
+                                    img { src: "{url}", class: "w-full h-full object-cover", decoding: "async", loading: "lazy" }
+                                } else {
+                                    div {
+                                        class: "w-full h-full flex items-center justify-center gap-3 text-2xl",
+                                        style: "background: linear-gradient(135deg, color-mix(in srgb, var(--color-red-500), transparent 82%), color-mix(in srgb, var(--color-orange-500), transparent 82%));",
+                                        i { class: "fa-brands fa-youtube text-red-400/80" }
+                                        i { class: "fa-brands fa-soundcloud text-orange-400/80" }
+                                    }
+                                }
+                            }
+                            h3 { class: "text-xl font-bold text-white mb-1 truncate", title: "{name}", "{name}" }
+                            p { class: "text-sm text-slate-400",
+                                "{i18n::t_with(\"playlist_track_count\", &[(\"count\", count.to_string())])}"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Cover of the first YouTube entry of a portable playlist, via the synced
+/// library copy of that song (its path carries the thumbnail).
+fn first_portable_cover(p: &reader::models::Playlist, lib: &Library) -> Option<utils::CoverUrl> {
+    let cover_of = |path_str: &str, album_id: &str| {
+        utils::map_cover_url(utils::jellyfin_image::track_cover_url_with_album_fallback(
+            path_str, album_id, "", None, 384, 80,
+        ))
+    };
+    p.tracks.iter().find_map(|path| {
+        // A `ytmusic:<id>:urlhex_…` entry carries its own thumbnail.
+        if let Some(url) = cover_of(&path.to_string_lossy(), "") {
+            return Some(url);
+        }
+        let vid = components::playlist_ops::yt_video_id(path)?;
+        let t = lib.jellyfin_tracks.iter().find(|t| {
+            components::playlist_ops::yt_video_id(&t.path).as_deref() == Some(vid.as_str())
+        })?;
+        cover_of(&t.path.to_string_lossy(), &t.album_id)
+    })
 }
 
 pub use JellyfinPlaylists as ServerPlaylists;

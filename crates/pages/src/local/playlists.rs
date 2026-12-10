@@ -1,5 +1,4 @@
 use components::dots_menu::{DotsMenu, MenuAction};
-use components::folder_picker::FolderPickerModal;
 use config::AppConfig;
 use dioxus::prelude::*;
 use reader::{Library, PlaylistStore};
@@ -14,9 +13,6 @@ pub fn LocalPlaylists(
 ) -> Element {
     let mut active_menu = use_signal(|| Option::<String>::None);
     let mut open_folder_id = use_signal(|| Option::<String>::None);
-    let mut move_target_id = use_signal(|| Option::<String>::None);
-    let mut rename_playlist_id = use_signal(|| Option::<String>::None);
-    let mut rename_playlist_name = use_signal(String::new);
     let mut rename_folder_id = use_signal(|| Option::<String>::None);
     let mut rename_folder_name = use_signal(String::new);
 
@@ -47,24 +43,9 @@ pub fn LocalPlaylists(
         vec![]
     };
 
-    let delete_playlist_text = i18n::t("delete_playlist");
-    let rename_playlist_text = i18n::t("rename_playlist");
     let rename_folder_text = i18n::t("rename_folder");
-    let move_text = i18n::t("move_to_folder");
-    let remove_folder_text = i18n::t("remove_from_folder");
     let delete_folder_text = i18n::t("delete_folder");
 
-    let playlist_actions = vec![
-        MenuAction::new(move_text.as_str(), "fa-solid fa-folder-open"),
-        MenuAction::new(rename_playlist_text.as_str(), "fa-solid fa-pen"),
-        MenuAction::new(delete_playlist_text.as_str(), "fa-solid fa-trash").destructive(),
-    ];
-    let folder_playlist_actions = vec![
-        MenuAction::new(move_text.as_str(), "fa-solid fa-folder-open"),
-        MenuAction::new(remove_folder_text.as_str(), "fa-solid fa-folder-minus"),
-        MenuAction::new(rename_playlist_text.as_str(), "fa-solid fa-pen"),
-        MenuAction::new(delete_playlist_text.as_str(), "fa-solid fa-trash").destructive(),
-    ];
     let folder_actions = vec![
         MenuAction::new(rename_folder_text.as_str(), "fa-solid fa-pen"),
         MenuAction::new(delete_folder_text.as_str(), "fa-solid fa-trash").destructive(),
@@ -83,41 +64,6 @@ pub fn LocalPlaylists(
 
     rsx! {
         div {
-            if let Some(target_id) = move_target_id.read().clone() {
-                FolderPickerModal {
-                    playlist_store,
-                    playlist_id: target_id,
-                    on_close: move |_| move_target_id.set(None),
-                }
-            }
-
-            if let Some(rename_id) = rename_playlist_id.read().clone() {
-                RenameTextModal {
-                    title: rename_playlist_text,
-                    value: rename_playlist_name,
-                    on_close: move |_| {
-                        rename_playlist_id.set(None);
-                        rename_playlist_name.set(String::new());
-                    },
-                    on_save: move |_| {
-                        let name = rename_playlist_name.read().trim().to_string();
-                        if name.is_empty() {
-                            return;
-                        }
-                        if let Some(playlist) = playlist_store
-                            .write()
-                            .playlists
-                            .iter_mut()
-                            .find(|playlist| playlist.id == rename_id)
-                        {
-                            playlist.name = name;
-                        }
-                        rename_playlist_id.set(None);
-                        rename_playlist_name.set(String::new());
-                    },
-                }
-            }
-
             if let Some(rename_id) = rename_folder_id.read().clone() {
                 RenameTextModal {
                     title: rename_folder_text,
@@ -177,15 +123,16 @@ pub fn LocalPlaylists(
                                         let pid_click = playlist.id.clone();
                                         let pid_menu = playlist.id.clone();
                                         let pid_action = playlist.id.clone();
-                                        let playlist_name_for_rename = playlist.name.clone();
                                         let fid_remove = folder.id.clone();
-                                        let is_menu_open = active_menu.read().as_deref()
-                                            == Some(playlist.id.as_str());
+                                        let fid_ctx = folder.id.clone();
                                         rsx! {
                                             div {
                                                 key: "{pid}",
                                                 class: "bg-white/5 border border-white/5 rounded-2xl p-4 hover:bg-white/10 transition-all cursor-pointer group relative",
                                                 onclick: move |_| selected_playlist_id.set(Some(pid_click.clone())),
+                                                oncontextmenu: move |evt| {
+                                                    components::playlist_menu::open_playlist_menu(&evt, &pid_action, Some(fid_ctx.clone()));
+                                                },
                                                 div { class: "mb-4 w-full h-32 rounded-xl flex items-center justify-center overflow-hidden transition-all bg-white/5",
                                                     if let Some(url) = cover_url {
                                                         img {
@@ -216,43 +163,7 @@ pub fn LocalPlaylists(
                                                             }
                                                         }
                                                     }
-                                                    div { onclick: move |evt| evt.stop_propagation(),
-                                                        DotsMenu {
-                                                            actions: folder_playlist_actions.clone(),
-                                                            is_open: is_menu_open,
-                                                            on_open: move |_| active_menu.set(Some(pid_menu.clone())),
-                                                            on_close: move |_| active_menu.set(None),
-                                                            button_class: "opacity-0 group-hover:opacity-100 focus:opacity-100".to_string(),
-                                                            anchor: "right".to_string(),
-                                                            on_action: move |idx: usize| {
-                                                                match idx {
-                                                                    0 => {
-                                                                        move_target_id.set(Some(pid_action.clone()));
-                                                                        active_menu.set(None);
-                                                                    }
-                                                                    1 => {
-                                                                        let mut store = playlist_store.write();
-                                                                        if let Some(f) = store.folders.iter_mut().find(|f| f.id == fid_remove) {
-                                                                            f.playlist_ids.retain(|id| id != &pid_action);
-                                                                        }
-                                                                        active_menu.set(None);
-                                                                    }
-                                                                    2 => {
-                                                                        rename_playlist_id.set(Some(pid_action.clone()));
-                                                                        rename_playlist_name.set(playlist_name_for_rename.clone());
-                                                                        active_menu.set(None);
-                                                                    }
-                                                                    _ => {
-                                                                        playlist_store.write().playlists.retain(|p| p.id != pid_action);
-                                                                        for f in &mut playlist_store.write().folders {
-                                                                            f.playlist_ids.retain(|id| id != &pid_action);
-                                                                        }
-                                                                        active_menu.set(None);
-                                                                    }
-                                                                }
-                                                            },
-                                                        }
-                                                    }
+                                                    PlaylistMoreButton { playlist_id: pid_menu.clone(), folder_id: Some(fid_remove.clone()) }
                                                 }
                                             }
                                         }
@@ -363,14 +274,14 @@ pub fn LocalPlaylists(
                                             let pid_click = playlist.id.clone();
                                             let pid_menu = playlist.id.clone();
                                             let pid_action = playlist.id.clone();
-                                            let playlist_name_for_rename = playlist.name.clone();
-                                            let is_menu_open = active_menu.read().as_deref()
-                                                == Some(playlist.id.as_str());
                                             rsx! {
                                                 div {
                                                     key: "{pid}",
                                                     class: "bg-white/5 border border-white/5 rounded-2xl p-4 hover:bg-white/10 transition-all cursor-pointer group relative",
                                                     onclick: move |_| selected_playlist_id.set(Some(pid_click.clone())),
+                                                    oncontextmenu: move |evt| {
+                                                        components::playlist_menu::open_playlist_menu(&evt, &pid_action, None);
+                                                    },
                                                     div { class: "mb-4 w-full h-32 rounded-xl flex items-center justify-center overflow-hidden transition-all bg-white/5",
                                                         if let Some(url) = cover_url {
                                                             img {
@@ -401,33 +312,7 @@ pub fn LocalPlaylists(
                                                                 }
                                                             }
                                                         }
-                                                        div { onclick: move |evt| evt.stop_propagation(),
-                                                            DotsMenu {
-                                                                actions: playlist_actions.clone(),
-                                                                is_open: is_menu_open,
-                                                                on_open: move |_| active_menu.set(Some(pid_menu.clone())),
-                                                                on_close: move |_| active_menu.set(None),
-                                                                button_class: "opacity-0 group-hover:opacity-100 focus:opacity-100".to_string(),
-                                                                anchor: "right".to_string(),
-                                                                on_action: move |idx: usize| {
-                                                                    match idx {
-                                                                        0 => {
-                                                                            move_target_id.set(Some(pid_action.clone()));
-                                                                            active_menu.set(None);
-                                                                        }
-                                                                        1 => {
-                                                                            rename_playlist_id.set(Some(pid_action.clone()));
-                                                                            rename_playlist_name.set(playlist_name_for_rename.clone());
-                                                                            active_menu.set(None);
-                                                                        }
-                                                                        _ => {
-                                                                            playlist_store.write().playlists.retain(|p| p.id != pid_action);
-                                                                            active_menu.set(None);
-                                                                        }
-                                                                    }
-                                                                },
-                                                            }
-                                                        }
+                                                        PlaylistMoreButton { playlist_id: pid_menu.clone(), folder_id: None }
                                                     }
                                                 }
                                             }
@@ -482,6 +367,22 @@ fn RenameTextModal(
                     }
                 }
             }
+        }
+    }
+}
+
+/// The "more" button on a playlist card: opens the shared playlist menu.
+#[component]
+fn PlaylistMoreButton(playlist_id: String, folder_id: Option<String>) -> Element {
+    rsx! {
+        button {
+            class: "w-8 h-8 shrink-0 flex items-center justify-center rounded-full hover:bg-white/10 text-slate-400 hover:text-white transition-colors opacity-0 group-hover:opacity-100 focus:opacity-100",
+            title: i18n::t("playlist_more"),
+            aria_label: i18n::t("playlist_more"),
+            onclick: move |evt| {
+                components::playlist_menu::open_playlist_menu(&evt, &playlist_id, folder_id.clone());
+            },
+            i { class: "fa-solid fa-ellipsis-vertical" }
         }
     }
 }

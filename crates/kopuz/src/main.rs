@@ -3755,6 +3755,13 @@ fn App() -> Element {
     // Sidebar component reads this from context.
     let mut is_sidebar_collapsed = use_signal(|| cfg!(target_os = "android"));
     use_context_provider(|| components::sidebar::SidebarCollapsed(is_sidebar_collapsed));
+    // The playlist open on the Playlists page, for the sidebar highlight.
+    let open_playlist = use_memo(move || {
+        (*current_route.read() == Route::Playlists)
+            .then(|| selected_playlist_id.read().clone())
+            .flatten()
+    });
+    use_context_provider(|| components::sidebar_playlists::OpenPlaylist(open_playlist));
 
     hooks::use_player_task(ctrl);
 
@@ -4031,6 +4038,23 @@ fn App() -> Element {
             components::add_to_playlist::AddToPlaylistHost {
                 config: config,
                 playlist_store: playlist_store,
+            }
+            // App-wide playlist context menu (right-click a playlist in the
+            // sidebar, on the Playlists page, or "more" in its header).
+            components::playlist_menu::PlaylistMenuHost {
+                config,
+                playlist_store,
+                library,
+                selected_playlist_id,
+                on_download: move |pid: String| {
+                    pages::playlists::download_playlist(
+                        pid,
+                        playlist_store,
+                        library,
+                        config,
+                        download_queue,
+                    );
+                },
             }
             components::toast::ToastHost {}
             {

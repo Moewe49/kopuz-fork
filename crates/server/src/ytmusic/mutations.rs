@@ -153,6 +153,31 @@ pub async fn create_playlist(
         .ok_or_else(|| "create_playlist: no playlistId in response".to_string())
 }
 
+/// `edit_playlist` body that renames a playlist. Split out so the request
+/// shape (bare id, `ACTION_SET_PLAYLIST_NAME`) is testable without a session.
+fn rename_playlist_body(playlist_id: &str, name: &str) -> Value {
+    let bare = playlist_id.strip_prefix("VL").unwrap_or(playlist_id);
+    json!({
+        "context": { "client": ytmusic_context()["client"], "user": { "lockedSafetyMode": false } },
+        "playlistId": bare,
+        "actions": [{
+            "action": "ACTION_SET_PLAYLIST_NAME",
+            "playlistName": name,
+        }],
+    })
+}
+
+/// Rename one of the signed-in user's own playlists.
+pub async fn rename_playlist(playlist_id: &str, name: &str, cookies: &str) -> Result<(), String> {
+    post(
+        "browse/edit_playlist",
+        rename_playlist_body(playlist_id, name),
+        cookies,
+    )
+    .await
+    .map(|_| ())
+}
+
 /// Delete one of the signed-in user's own playlists. `playlist_id` is the bare
 /// playlist id (no `VL` browse prefix). Library/system shelves (Liked Music,
 /// uploads) aren't user playlists and will be rejected by the server.
@@ -165,4 +190,18 @@ pub async fn delete_playlist(playlist_id: &str, cookies: &str) -> Result<(), Str
         "playlistId": bare,
     });
     post("playlist/delete", body, cookies).await.map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rename_sends_the_bare_id_and_the_new_name() {
+        let body = rename_playlist_body("VLPLabc", "Road trip");
+        assert_eq!(body["playlistId"], "PLabc");
+        assert_eq!(body["actions"][0]["action"], "ACTION_SET_PLAYLIST_NAME");
+        assert_eq!(body["actions"][0]["playlistName"], "Road trip");
+        assert_eq!(rename_playlist_body("PLabc", "x")["playlistId"], "PLabc");
+    }
 }

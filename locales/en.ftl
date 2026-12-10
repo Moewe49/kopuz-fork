@@ -683,3 +683,22 @@ profile_switch_to = Switch to
 profile_name_empty = The name cannot be empty.
 profile_action_failed = Could not change the profile: { $error }
 profile_busy = Please wait until the profile switch has finished.
+
+# Playlist context menu (sidebar, Playlists page, playlist header)
+playlist_more = More actions
+shuffle_play = Shuffle play
+change_playlist_cover = Change cover
+duplicate_playlist = Duplicate
+download_playlist = Download for offline
+playlist_is_empty = This playlist is empty.
+playlist_load_failed = Couldn't load the playlist: { $error }
+playlist_playing_next = Playing next: { $count } from this playlist
+playlist_added_to_queue = Added to the queue: { $count } from this playlist
+playlist_copy_name = { $name } (copy)
+playlist_copied = Created “{ $name }”.
+playlist_copy_skipped = Left out (server-only): { $count }
+delete_playlist_server_note = This also deletes it from your { $service } account.
+playlist_deleted = Deleted “{ $name }”.
+mixed_playlists = Mixed playlists
+mixed_playlist_hint = Contains SoundCloud songs
+added_as_youtube_match = Added as its YouTube Music version, so it syncs to your account.

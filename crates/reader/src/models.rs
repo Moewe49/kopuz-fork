@@ -365,6 +365,150 @@ impl Playlist {
 mod playlist_tests {
     use super::*;
 
+    fn local(id: &str, tracks: &[&str]) -> Playlist {
+        Playlist {
+            id: id.into(),
+            name: id.into(),
+            tracks: tracks.iter().map(PathBuf::from).collect(),
+            cover_path: None,
+        }
+    }
+
+    fn server(id: &str) -> JellyfinPlaylist {
+        JellyfinPlaylist {
+            id: id.into(),
+            name: id.into(),
+            tracks: vec!["vid1".into()],
+            image_tag: None,
+            cover_path: None,
+        }
+    }
+
+    fn portable_track(path: &str, title: &str) -> Track {
+        Track {
+            path: PathBuf::from(path),
+            album_id: String::new(),
+            title: title.into(),
+            artist: "A".into(),
+            album: String::new(),
+            duration: 200,
+            khz: 0,
+            bitrate: 0,
+            bit_depth: 0,
+            format: String::new(),
+            track_number: None,
+            disc_number: None,
+            musicbrainz_release_id: None,
+            musicbrainz_recording_id: None,
+            musicbrainz_track_id: None,
+            playlist_item_id: None,
+            artists: vec![],
+            replay_gain: Default::default(),
+        }
+    }
+
+    #[test]
+    fn portable_means_every_entry_plays_without_the_library() {
+        assert!(local("m", &["ytmusic:abc", "soundcloud:00:x"]).is_portable());
+        assert!(!local("f", &["ytmusic:abc", "C:/music/a.flac"]).is_portable());
+        assert!(
+            !local("e", &[]).is_portable(),
+            "an empty playlist is not portable"
+        );
+    }
+
+    #[test]
+    fn removing_a_playlist_cleans_folders_overlay_and_metadata() {
+        let mut store = PlaylistStore {
+            playlists: vec![local("a", &["ytmusic:x"]), local("b", &["ytmusic:y"])],
+            jellyfin_playlists: vec![server("PL1")],
+            folders: vec![PlaylistFolder {
+                id: "f".into(),
+                name: "f".into(),
+                playlist_ids: vec!["a".into(), "b".into()],
+            }],
+            ..Default::default()
+        };
+        store
+            .external_tracks
+            .insert("PL1".into(), vec![PathBuf::from("soundcloud:sc1")]);
+        store.remember_entry(&portable_track("ytmusic:x", "X"));
+        store.remember_entry(&portable_track("ytmusic:y", "Y"));
+        store.remember_entry(&portable_track("soundcloud:sc1", "SC"));
+
+        assert!(store.remove_playlist("a"));
+        assert_eq!(store.folders[0].playlist_ids, vec!["b".to_string()]);
+        assert!(!store.entry_meta.contains_key("ytmusic:x"));
+        assert!(store.entry_meta.contains_key("ytmusic:y"));
+
+        assert!(store.remove_playlist("PL1"));
+        assert!(store.jellyfin_playlists.is_empty());
+        assert!(!store.external_tracks.contains_key("PL1"));
+        assert!(!store.entry_meta.contains_key("soundcloud:sc1"));
+
+        assert!(!store.remove_playlist("nope"));
+    }
+
+    #[test]
+    fn rename_trims_and_refuses_empty_names() {
+        let mut store = PlaylistStore {
+            playlists: vec![local("a", &[])],
+            jellyfin_playlists: vec![server("PL1")],
+            ..Default::default()
+        };
+        assert!(store.rename_playlist("a", "  Chill  "));
+        assert_eq!(store.playlists[0].name, "Chill");
+        assert!(store.rename_playlist("PL1", "Gym"));
+        assert_eq!(store.jellyfin_playlists[0].name, "Gym");
+        assert!(!store.rename_playlist("a", "   "));
+        assert_eq!(store.playlists[0].name, "Chill");
+        assert!(!store.rename_playlist("missing", "x"));
+    }
+
+    #[test]
+    fn only_portable_entries_with_a_title_are_remembered() {
+        let mut store = PlaylistStore::default();
+        store.remember_entry(&portable_track("C:/m/a.flac", "File"));
+        store.remember_entry(&portable_track("ytmusic:abc", ""));
+        assert!(store.entry_meta.is_empty());
+        store.remember_entry(&portable_track("ytmusic:abc", "Song"));
+        assert_eq!(store.entry_meta["ytmusic:abc"].title, "Song");
+    }
+
+    #[test]
+    fn stray_overlay_of_a_local_playlist_is_folded_in_once() {
+        let mut store = PlaylistStore {
+            playlists: vec![local("a", &["soundcloud:x"])],
+            jellyfin_playlists: vec![server("PL1")],
+            ..Default::default()
+        };
+        store.external_tracks.insert(
+            "a".into(),
+            vec![PathBuf::from("soundcloud:x"), PathBuf::from("soundcloud:y")],
+        );
+        store
+            .external_tracks
+            .insert("PL1".into(), vec![PathBuf::from("soundcloud:z")]);
+        assert_eq!(store.absorb_overlay_into_local("a"), 1);
+        assert_eq!(store.playlists[0].tracks.len(), 2);
+        assert!(!store.external_tracks.contains_key("a"));
+        assert_eq!(store.absorb_overlay_into_local("a"), 0);
+        assert_eq!(
+            store.absorb_overlay_into_local("PL1"),
+            0,
+            "server overlay stays"
+        );
+        assert!(store.external_tracks.contains_key("PL1"));
+    }
+
+    #[test]
+    fn old_store_files_without_entry_meta_still_load() {
+        let json = r#"{"playlists":[{"id":"a","name":"A","tracks":["ytmusic:x"]}]}"#;
+        let store: PlaylistStore = serde_json::from_str(json).unwrap();
+        assert!(store.entry_meta.is_empty());
+        assert_eq!(store.playlists[0].tracks.len(), 1);
+    }
+
     #[test]
     fn add_unique_counts_added_and_skipped() {
         let mut pl = Playlist {
@@ -411,9 +555,129 @@ pub struct PlaylistStore {
     /// inside a YouTube Music playlist even though YT can't store it.
     #[serde(default)]
     pub external_tracks: std::collections::HashMap<String, Vec<PathBuf>>,
+    /// Title/artist/duration of playlist entries that are not files in the
+    /// scanned library — YouTube ids and SoundCloud paths. A local playlist
+    /// only stores paths, and a bare `ytmusic:<id>` path carries no title, so
+    /// without this a YouTube song in a local (mixed) playlist could not be
+    /// shown. Keyed by the entry's path string.
+    #[serde(default)]
+    pub entry_meta: std::collections::HashMap<String, EntryMeta>,
+}
+
+/// Display data remembered for a portable playlist entry.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct EntryMeta {
+    pub title: String,
+    #[serde(default)]
+    pub artist: String,
+    #[serde(default)]
+    pub album: String,
+    #[serde(default)]
+    pub duration: u64,
+    #[serde(default)]
+    pub album_id: String,
+}
+
+/// Whether a playlist entry plays without the local library: a YouTube id or
+/// a self-describing SoundCloud path. Such entries work in every source mode.
+pub fn is_portable_entry(path: &Path) -> bool {
+    let s = path.to_string_lossy();
+    s.starts_with("ytmusic:") || s.starts_with("soundcloud:")
+}
+
+impl Playlist {
+    /// True when every entry is portable (and there is at least one), i.e. the
+    /// playlist does not depend on the local library at all. These are the
+    /// mixed YouTube + SoundCloud playlists; they are offered in server mode
+    /// as well as in local mode.
+    pub fn is_portable(&self) -> bool {
+        !self.tracks.is_empty() && self.tracks.iter().all(|p| is_portable_entry(p))
+    }
 }
 
 impl PlaylistStore {
+    /// Remove a playlist of any kind together with everything that hangs off
+    /// its id: folder membership, the external-track overlay and remembered
+    /// entry metadata nothing else uses. Returns whether anything was removed.
+    pub fn remove_playlist(&mut self, id: &str) -> bool {
+        let before = self.playlists.len() + self.jellyfin_playlists.len();
+        self.playlists.retain(|p| p.id != id);
+        self.jellyfin_playlists.retain(|p| p.id != id);
+        let removed = before != self.playlists.len() + self.jellyfin_playlists.len();
+        for folder in &mut self.folders {
+            folder.playlist_ids.retain(|pid| pid != id);
+        }
+        let had_overlay = self.external_tracks.remove(id).is_some();
+        self.prune_entry_meta();
+        removed || had_overlay
+    }
+
+    /// Rename a local or server playlist in the store. Returns whether a
+    /// playlist with that id exists. The name is trimmed; empty is refused.
+    pub fn rename_playlist(&mut self, id: &str, name: &str) -> bool {
+        let name = name.trim();
+        if name.is_empty() {
+            return false;
+        }
+        if let Some(p) = self.playlists.iter_mut().find(|p| p.id == id) {
+            p.name = name.to_string();
+            return true;
+        }
+        if let Some(p) = self.jellyfin_playlists.iter_mut().find(|p| p.id == id) {
+            p.name = name.to_string();
+            return true;
+        }
+        false
+    }
+
+    /// Remember display data for a portable entry so a local playlist can
+    /// show it later. Non-portable (file) entries are ignored: the library
+    /// already knows them.
+    pub fn remember_entry(&mut self, track: &Track) {
+        if !is_portable_entry(&track.path) || track.title.is_empty() {
+            return;
+        }
+        self.entry_meta.insert(
+            track.path.to_string_lossy().into_owned(),
+            EntryMeta {
+                title: track.title.clone(),
+                artist: track.artist.clone(),
+                album: track.album.clone(),
+                duration: track.duration,
+                album_id: track.album_id.clone(),
+            },
+        );
+    }
+
+    /// Move overlay entries stored under a LOCAL playlist's id into the
+    /// playlist itself (skipping ones it already holds). Returns how many
+    /// moved. Server playlists keep their overlay: it is the only place their
+    /// SoundCloud songs can live.
+    pub fn absorb_overlay_into_local(&mut self, id: &str) -> usize {
+        let Some(pl) = self.playlists.iter_mut().find(|p| p.id == id) else {
+            return 0;
+        };
+        let Some(extra) = self.external_tracks.remove(id) else {
+            return 0;
+        };
+        pl.add_unique(extra).0
+    }
+
+    /// Drop remembered metadata no playlist or overlay refers to any more.
+    pub fn prune_entry_meta(&mut self) {
+        if self.entry_meta.is_empty() {
+            return;
+        }
+        let used: std::collections::HashSet<String> = self
+            .playlists
+            .iter()
+            .flat_map(|p| p.tracks.iter())
+            .chain(self.external_tracks.values().flatten())
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        self.entry_meta.retain(|k, _| used.contains(k));
+    }
+
     pub fn load(path: &Path) -> std::io::Result<Self> {
         if !path.exists() {
             return Ok(Self::default());

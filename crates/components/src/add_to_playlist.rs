@@ -96,6 +96,7 @@ pub fn AddToPlaylistHost(
             });
             match video_id {
                 Some(vid) => {
+                    show_toast(i18n::t("added_as_youtube_match"));
                     // Optimistic local reflect + remote add to the YT playlist.
                     {
                         let mut s = store.write();
@@ -136,24 +137,30 @@ pub fn AddToPlaylistHost(
         }
     };
 
+    // Local playlists store any path — library files and portable YouTube /
+    // SoundCloud entries alike — so a local playlist is where truly mixed
+    // playlists live. Portable entries get their title remembered, since a
+    // bare `ytmusic:<id>` path carries none.
     let mut add_local = move |playlist_id: String, track: Track| {
         let mut store = playlist_store.write();
-        if let Some(pl) = store.playlists.iter_mut().find(|p| p.id == playlist_id)
-            && !pl.tracks.contains(&track.path)
-        {
-            pl.tracks.push(track.path);
+        let Some(pl) = store.playlists.iter_mut().find(|p| p.id == playlist_id) else {
+            return;
+        };
+        if pl.tracks.contains(&track.path) {
+            return;
         }
+        pl.tracks.push(track.path.clone());
+        store.remember_entry(&track);
     };
     let mut create_local = move |name: String, track: Track| {
-        playlist_store
-            .write()
-            .playlists
-            .push(reader::models::Playlist {
-                id: uuid::Uuid::new_v4().to_string(),
-                name,
-                tracks: vec![track.path],
-                cover_path: None,
-            });
+        let mut store = playlist_store.write();
+        store.remember_entry(&track);
+        store.playlists.push(reader::models::Playlist {
+            id: uuid::Uuid::new_v4().to_string(),
+            name,
+            tracks: vec![track.path],
+            cover_path: None,
+        });
     };
 
     // Server add/create: dispatch on the active service. Optimistically
@@ -301,11 +308,22 @@ pub fn AddToPlaylistHost(
         PlaylistModal {
             playlist_store,
             is_jellyfin: is_server,
+            include_portable: true,
             on_close: move |_| pending.set(None),
             on_add_to_playlist: move |playlist_id: String| {
+                let target_is_local = playlist_store
+                    .peek()
+                    .playlists
+                    .iter()
+                    .any(|p| p.id == playlist_id);
                 let (pl_name, already_held) = {
                     let store = playlist_store.peek();
-                    let held = if is_external {
+                    let held = if target_is_local {
+                        store
+                            .playlists
+                            .iter()
+                            .any(|p| p.id == playlist_id && p.tracks.contains(&track_for_add.path))
+                    } else if is_external {
                         store
                             .external_tracks
                             .get(&playlist_id)
@@ -333,17 +351,21 @@ pub fn AddToPlaylistHost(
                     pending.set(None);
                     return;
                 }
-                if is_external && is_server && is_ytmusic {
+                if target_is_local {
+                    // Any track — file, YouTube or SoundCloud — goes straight
+                    // into a local playlist. (SoundCloud songs used to be put
+                    // in the server overlay here, where the local playlist
+                    // view never looked, so they silently vanished.)
+                    add_local(playlist_id, track_for_add.clone());
+                } else if is_external && is_server && is_ytmusic {
                     // Match to a YT video (syncs across devices); overlay fallback.
                     attach_external_matched(playlist_id, track_for_add.clone());
                 } else if is_external {
-                    // Non-YT server / local source: keep in the overlay for this
-                    // playlist id (works for both server and local).
+                    // Jellyfin/Subsonic can't hold a SoundCloud song: keep it
+                    // in the overlay for this server playlist.
                     add_external(playlist_id, track_for_add.clone());
-                } else if is_server {
-                    server_add(playlist_id, track_for_add.clone());
                 } else {
-                    add_local(playlist_id, track_for_add.clone());
+                    server_add(playlist_id, track_for_add.clone());
                 }
                 show_toast(i18n::t_with(
                     "added_to_playlist_toast",
@@ -354,7 +376,8 @@ pub fn AddToPlaylistHost(
             on_create_playlist: move |name: String| {
                 if is_external {
                     // A brand-new playlist holding only an external track is a
-                    // local playlist (no point creating an empty server one).
+                    // local, portable playlist: it shows in server mode too
+                    // and takes YouTube songs as well as SoundCloud ones.
                     create_local(name.clone(), track_for_create.clone());
                 } else if is_server {
                     server_create(name.clone(), track_for_create.clone());
