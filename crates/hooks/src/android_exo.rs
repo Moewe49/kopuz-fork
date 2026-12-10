@@ -634,7 +634,10 @@ async fn resolve_item(
         );
         match yt.get_stream(&vid).await {
             Ok(info) => {
-                if let Some(itag) = info.itag {
+                // Not for the non-Premium decipher fallback: googlevideo 403s
+                // deep ranges on it, and a cached head makes ExoPlayer reopen
+                // upstream at the head's end (256 KiB in) — a deep range.
+                if let (Some(itag), true) = (info.itag, info.deep_range_safe) {
                     cache_key = format!("yt:{vid}:{itag}");
                 }
                 info.url
