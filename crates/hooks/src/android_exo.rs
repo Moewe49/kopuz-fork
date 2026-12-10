@@ -727,7 +727,12 @@ async fn refill_window(from: usize, to: usize, cookies: &Option<String>, flush: 
         let wave_len = to.min(i + RESOLVE_CONCURRENCY - 1) + 1 - i;
         let pause = exo_radio::wave_pause(resolved_in_pass, BURST_FREE, wave_len, RESOLVE_SPACING);
         if !pause.is_zero() {
-            tokio::time::sleep(pause).await;
+            // A new tap must not wait out the pacing (up to 2 s per wave,
+            // measured 2.0 s tap-to-command on device): wake on a queue change.
+            tokio::select! {
+                _ = tokio::time::sleep(pause) => {}
+                _ = queue_replaced(gen_at_start) => {}
+            }
         }
         if QUEUE_GEN.load(Ordering::Acquire) != gen_at_start {
             eprintln!("[exo] refill {from}..={to} abandoned — queue changed");
@@ -738,7 +743,15 @@ async fn refill_window(from: usize, to: usize, cookies: &Option<String>, flush: 
         if wave.is_empty() {
             break;
         }
-        let results = resolve_wave(&wave, i, cookies, &offline).await;
+        // Same for a wave in flight: drop it (its requests are cancelled) the
+        // moment the queue is replaced, instead of finishing a dead window.
+        let results = tokio::select! {
+            r = resolve_wave(&wave, i, cookies, &offline) => r,
+            _ = queue_replaced(gen_at_start) => {
+                eprintln!("[exo] refill {from}..={to} abandoned mid-resolve — queue changed");
+                return;
+            }
+        };
         // The resolves took seconds; the queue may have changed underneath them.
         // A generation bump means a newer pass owns the mirror now — touching
         // `resolved_upto`/`attempts` or flushing would undo its reset.
@@ -755,6 +768,15 @@ async fn refill_window(from: usize, to: usize, cookies: &Option<String>, flush: 
     }
     if !pending.is_empty() || replace_pending {
         send_items(pending, &mut replace_pending);
+    }
+}
+
+/// Resolves once [`QUEUE_GEN`] has moved past `generation` (checked every
+/// 25 ms). Used to cut a refill's pacing pause or in-flight wave short so a new
+/// play command is not stuck behind a window that no longer matters.
+async fn queue_replaced(generation: u64) {
+    while QUEUE_GEN.load(Ordering::Acquire) == generation {
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }
 }
 
