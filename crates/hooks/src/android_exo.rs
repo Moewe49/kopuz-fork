@@ -623,6 +623,8 @@ async fn resolve_item(
         .and_then(|k| offline.get(&k).cloned())
         .filter(|p| std::path::Path::new(p).exists());
     let mut local_file: Option<String> = None;
+    // Stable ExoPlayer cache key (URLs expire); only YT Music streams are cached.
+    let mut cache_key = String::new();
     let url = if let Some(local) = downloaded {
         local_file = Some(local.clone());
         format!("file://{local}")
@@ -631,7 +633,12 @@ async fn resolve_item(
             cookies.clone().unwrap_or_default(),
         );
         match yt.get_stream(&vid).await {
-            Ok(info) => info.url,
+            Ok(info) => {
+                if let Some(itag) = info.itag {
+                    cache_key = format!("yt:{vid}:{itag}");
+                }
+                info.url
+            }
             Err(e) => {
                 eprintln!("[exo] resolve failed for {vid}: {e}");
                 return None;
@@ -657,6 +664,7 @@ async fn resolve_item(
     let mut item = serde_json::json!({
         "url": url,
         "mediaId": index.to_string(),
+        "cacheKey": cache_key,
         "title": track.title,
         "artist": track.artist,
         "album": track.album,
