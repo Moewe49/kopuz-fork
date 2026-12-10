@@ -1,3 +1,33 @@
+# HANDOFF – feat/playlist-sidebar-actions (Runde 13): Playlist-Kontextmenue + gemischte Playlists
+
+Ziel: Playlists links in der Seitenleiste (und auf der Playlists-Seite, im Playlist-Kopf) per Rechtsklick verwalten
+(alles, was eine Playlist kann) und gemischte Playlists (YouTube + SoundCloud) in jedem Modus voll funktionsfaehig.
+Vorher: perf/play-latency direkt nach master gemergt (f8469619) – GitHub lieferte HTTP 500 fuer JEDES PR-Anlegen.
+
+| ID | Ziel | Dateien | Wer | Status | Abnahme |
+|----|------|---------|-----|--------|---------|
+| P0 | Server-API: rename (YT edit_playlist ACTION_SET_PLAYLIST_NAME, Jellyfin POST /Playlists/{id}, Subsonic updatePlaylist name=), delete (Jellyfin DELETE /Items/{id}, Subsonic deletePlaylist) | server/src/ytmusic/{mutations,mod}.rs, jellyfin.rs, subsonic.rs | Claude | fertig | cargo test -p server --lib |
+| P1 | Store: entry_meta (Titel portabler Eintraege), remove_playlist, rename_playlist, absorb_overlay_into_local, is_portable_entry | reader/src/models.rs | Claude | fertig | cargo test -p reader --lib playlist_tests |
+| P2 | playlist_ops: Eintraege aufloesen (Datei/Meta/SC/YT-Sync/YT-Stub), Server-Tracks + Overlay, rename/delete remote, lokale Kopie | components/src/playlist_ops.rs | Claude | fertig | cargo test -p components --lib playlist_ops |
+| P3 | Kontextmenue-Host (Abspielen, Zufall, Als Naechstes, Warteschlange, Umbenennen, Cover, Ordner, Duplizieren, Download, Loeschen) | components/src/playlist_menu.rs, kopuz/src/main.rs | Claude | fertig | cargo test -p components --lib playlist_menu |
+| P4 | Anbindung: Seitenleiste (Rechtsklick, Markierung offene Playlist, SC-Symbol), Server-/Lokal-Uebersicht, Detail-Kopf "…" | sidebar_playlists.rs, pages/src/{playlists,server/playlists,local/playlists}.rs, showcase*.rs | Claude | fertig | cargo check -p kopuz |
+| P5 | Gemischt-Fixes: YT-Eintraege in lokalen Playlists sichtbar, SC in lokale Playlist statt Overlay, SC-Zeile aus YT-Playlist entfernen, Overlay bei Jellyfin/Subsonic, gemischte Playlists im Server-Modus, Detail per key | add_to_playlist.rs, playlist_modal.rs, playlist_detail.rs | Claude | fertig | Tests oben |
+| R1 | Adversariales Review | – | Sonnet | fertig: 3 HIGH + 5 MEDIUM eingearbeitet (54f28154) | – |
+| T1 | Geraetetest Android + Desktop (manuell) | – | User | offen | s. Testpfade |
+
+Manuelle Testpfade (Einstellungen → "Playlists in der Seitenleiste" an):
+1. YT-Modus: Rechtsklick auf YT-Playlist links → Umbenennen (Name auch auf music.youtube.com), Loeschen (Hinweis "auch im Konto").
+2. SoundCloud-Song → "Zur Playlist" → YT-Playlist: ohne YT-Treffer haengt er als SC-Zeile an; Entfernen der SC-Zeile.
+3. SoundCloud-Song → neue Playlist im YT-Modus → erscheint links (SC-Symbol) und unter "Gemischte Playlists"; YT-Song dazu.
+4. Waehrend Playlist A offen ist, links B anklicken → B's Titel (vorher blieben A's stehen).
+5. Lokaler Modus: Rechtsklick in Ordner-Ansicht → "Aus Ordner entfernen"; Duplizieren; Cover aendern (Desktop).
+
+Offen/Hinweise: YT-Server-Playlists bleiben nicht umsortierbar (kein InnerTube-Reorder). Unbekannte YT-Eintraege ohne Meta
+zeigen "YouTube · <id>" bis zum Abspielen. Jellyfin-Rename braucht Server >= 10.9 (sonst Fehlermeldung im Dialog).
+Weitere Sprachen ausser de/en fallen fuer die neuen Texte auf Englisch zurueck (Q8-Paket fuer Qwen moeglich).
+
+---
+
 # HANDOFF – perf/play-latency (Runde 12): Tap -> Audio mindestens 50% schneller
 
 Ziel: Zeit vom Antippen (Play) bis Audio laeuft >=50% senken. Messung auf Pixel-Ersatz S24 Ultra (SM-S928B, adb -s RFCX10FLLXD),
