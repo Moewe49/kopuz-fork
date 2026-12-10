@@ -404,6 +404,9 @@ enum Cmd {
         generation: u64,
         old: std::sync::Arc<Vec<std::path::PathBuf>>,
     },
+    /// App start: warm the resolver (visitor_data, youtubei TLS, tier memo) on
+    /// the engine's own runtime, so the first tap does not pay for it.
+    Prewarm { cookies: Option<String> },
 }
 
 /// The queue generation a command was issued for. Edits bump [`QUEUE_GEN`] on
@@ -421,6 +424,19 @@ fn stale(generation: u64) -> bool {
 /// queue edit must trim everything after the current item, not just from the
 /// first changed slot.
 static REPLACE_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// Wakes the engine loop the moment a command is queued. The loop used to
+/// notice commands only on its 120 ms poll, so every play / skip waited 0-120 ms
+/// (measured ~80 ms on a tap) before anything happened. `notify_one` stores a
+/// permit when nobody is waiting, so a command sent while the engine is busy is
+/// never missed.
+static ENGINE_WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// Queue a command for the engine thread and wake it immediately.
+fn send_cmd(cmd: Cmd) {
+    let _ = engine_tx().send(cmd);
+    ENGINE_WAKE.notify_one();
+}
 
 fn engine_tx() -> &'static Sender<Cmd> {
     static TX: OnceLock<Sender<Cmd>> = OnceLock::new();
@@ -476,7 +492,12 @@ fn engine_tx() -> &'static Sender<Cmd> {
                             SLEEP_DEADLINE.store(0, Ordering::Release);
                             pause();
                         }
-                        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+                        // Idle tick for events / stall retry / sleep timer,
+                        // cut short by any new command.
+                        tokio::select! {
+                            _ = ENGINE_WAKE.notified() => {}
+                            _ = tokio::time::sleep(std::time::Duration::from_millis(120)) => {}
+                        }
                     }
                 });
             });
@@ -869,6 +890,10 @@ fn send_items(items: Vec<serde_json::Value>, replace_pending: &mut bool) {
 
 async fn handle_cmd(cmd: Cmd) {
     let position_ms = match cmd {
+        Cmd::Prewarm { cookies } => {
+            server::ytmusic::player::prewarm_resolver(cookies).await;
+            return;
+        }
         Cmd::PlayFrom { position_ms } => {
             // A new queue / restart: nothing heard so far belongs to it.
             reset_listen();
@@ -1127,7 +1152,7 @@ fn apply_radio_replace(radio: Vec<Track>) {
         m.attempts.clear();
     }
     DURATION_MS.store(0, Ordering::Release);
-    let _ = engine_tx().send(Cmd::PlayFrom { position_ms: 0 });
+    send_cmd(Cmd::PlayFrom { position_ms: 0 });
 }
 
 /// The apply half for the ahead-of-time continuation: append `radio` behind the
@@ -1155,7 +1180,7 @@ fn apply_radio_append(radio: Vec<Track>, fetched_for: &str) -> bool {
     eprintln!("[exo] radio ahead: appended {} tracks", radio.len());
     push_ui_queue_update(QueueUpdate::Append(radio));
     let generation = QUEUE_GEN.load(Ordering::Acquire);
-    let _ = engine_tx().send(Cmd::Refill { generation });
+    send_cmd(Cmd::Refill { generation });
     true
 }
 
@@ -1575,7 +1600,7 @@ async fn handle_event(ev: ExoEvent) {
             };
             if window_incomplete {
                 eprintln!("[exo] ended while the window was still filling — recovering");
-                let _ = engine_tx().send(Cmd::PlayFrom { position_ms: 0 });
+                send_cmd(Cmd::PlayFrom { position_ms: 0 });
                 return;
             }
 
@@ -1586,7 +1611,7 @@ async fn handle_event(ev: ExoEvent) {
                     m.index += 1;
                 }
                 eprintln!("[exo] ended early with tracks remaining — recovering");
-                let _ = engine_tx().send(Cmd::PlayFrom { position_ms: 0 });
+                send_cmd(Cmd::PlayFrom { position_ms: 0 });
             } else if AUTORADIO_ON.load(Ordering::Acquire) && seed_autoradio().await {
                 // Seeded a radio continuation ON THIS THREAD — works even while
                 // the app is backgrounded (the Dioxus driver, which runs the
@@ -1636,7 +1661,7 @@ async fn handle_event(ev: ExoEvent) {
                     }
                 }
                 let pos = POSITION_MS.load(Ordering::Acquire);
-                let _ = engine_tx().send(Cmd::Reresolve { position_ms: pos });
+                send_cmd(Cmd::Reresolve { position_ms: pos });
             } else {
                 let (skip_from, has_more) = {
                     let m = mirror().lock().unwrap_or_else(|e| e.into_inner());
@@ -1654,7 +1679,7 @@ async fn handle_event(ev: ExoEvent) {
                         let mut m = mirror().lock().unwrap_or_else(|e| e.into_inner());
                         m.index = skip_from;
                     }
-                    let _ = engine_tx().send(Cmd::PlayFrom { position_ms: 0 });
+                    send_cmd(Cmd::PlayFrom { position_ms: 0 });
                 } else {
                     eprintln!("[exo] error {code} on {media_id} — last track, ending");
                     PLAYING.store(false, Ordering::Release);
@@ -1703,7 +1728,19 @@ pub fn play(
         set_position_ms(0);
         systemint::exo_clear();
     }
-    let _ = engine_tx().send(Cmd::PlayFrom { position_ms });
+    send_cmd(Cmd::PlayFrom { position_ms });
+}
+
+/// Start the engine thread now and warm the YouTube resolver on it, so the
+/// first tap after launch finds visitor_data, a live youtubei connection and
+/// the account's tier already in place. Idempotent enough to call on every
+/// launch; never runs the decipher solver.
+pub fn prewarm(cookies: Option<String>) {
+    // The caller is a config effect that re-runs on every config write.
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if !DONE.swap(true, Ordering::AcqRel) {
+        send_cmd(Cmd::Prewarm { cookies });
+    }
 }
 
 /// Shuffle toggled during playback: swap the mirror to the new play order but
@@ -1729,7 +1766,7 @@ pub fn reorder_upcoming(
         m.attempts.clear();
     }
     REPLACE_PENDING.store(true, Ordering::Release);
-    let _ = engine_tx().send(Cmd::ReorderUpcoming { generation });
+    send_cmd(Cmd::ReorderUpcoming { generation });
 }
 
 /// The UI edited the queue (add, play next, song-radio blend, queue-view
@@ -1814,7 +1851,7 @@ pub fn sync_queue(
                 m.cookies = cookies;
                 m.offline = offline;
                 let generation = QUEUE_GEN.load(Ordering::Acquire);
-                let _ = engine_tx().send(Cmd::Refill { generation });
+                send_cmd(Cmd::Refill { generation });
                 None
             }
             SyncPlan::TrimFrom { from, .. } => {
@@ -1829,7 +1866,7 @@ pub fn sync_queue(
                     REPLACE_PENDING.store(false, Ordering::Release);
                 }
                 let old = std::sync::Arc::new(old_paths);
-                let _ = engine_tx().send(Cmd::TrimRefill {
+                send_cmd(Cmd::TrimRefill {
                     from,
                     generation,
                     old,

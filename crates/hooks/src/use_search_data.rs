@@ -437,7 +437,9 @@ pub fn use_search_data(
                 let lib = library.read();
                 match &active_source {
                     MusicSource::Local => (lib.tracks.clone(), lib.albums.clone()),
-                    MusicSource::Server => (lib.jellyfin_tracks.clone(), lib.jellyfin_albums.clone()),
+                    MusicSource::Server => {
+                        (lib.jellyfin_tracks.clone(), lib.jellyfin_albums.clone())
+                    }
                 }
             }
         };
