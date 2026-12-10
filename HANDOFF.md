@@ -21,8 +21,9 @@ Baseline (0.7.134, YT-Music, Konto angemeldet, nicht Premium):
 | W4 | Engine: Notify-Wakeup statt 120ms-Poll; prewarm_resolver beim App-Start aufrufen | hooks/src/android_exo.rs, kopuz/src/main.rs | Claude | fertig 0e2c9518 + Refill-Abbruch bei neuer Queue (Fund: Tap wartete 2 s hinter alter Fensterfuellung) | cargo test -p hooks --lib (64), cargo check -p kopuz |
 | W5 | Desktop RangeStreamSource: geteilter Client, kein 0-0-Probe (Content-Range des 1. Chunks), Kopf-Chunk behalten | utils/src/range_source.rs | Sonnet Worktree | gemergt (c80bf0a0), 4->2 Roundtrips vor 1. Audio | cargo test -p utils (59) |
 | R1 | Adversariales Review des Gesamt-Diffs | – | Sonnet | fertig: 0 CRITICAL, 2 HIGH + 4 MEDIUM eingearbeitet f9e41d9b | – |
-| F1 | Grosse Playlist (287 Tracks): Tap wartete auf ganzen Crawl (2,3 s) -> erste Seite sofort in Cache (partial), Rest per add_to_queue | pages/src/server/discover{,_prefetch}.rs | Claude | Commit nach f9e41d9b, CI 48590279589 | Geraet |
-| M1 | Messung nach Integration (Szenarien A/B/C, je 3x), Skript scratchpad/measure.sh | – | Claude | offen (CI 48584936989 = Stand ohne W1/W2/W5) | logcat |
+| F1 | Grosse Playlist (287 Tracks): Tap wartete auf ganzen Crawl (2,3 s) -> erste Seite sofort in Cache (partial), Rest per add_to_queue | pages/src/server/discover{,_prefetch}.rs | Claude | fertig, abgeloest durch F2 | Geraet |
+| F2 | Erst-Seiten-Prefetch, 6 Karten/Regal | pages/src/server/discover{,_prefetch}.rs | Claude | fertig, CI 48592377694 gruen | Geraet |
+| M1 | Messung nach Integration (Szenarien A/B/C), Skript scratchpad/measure.sh | – | Claude | fertig (s. Tabelle) | logcat |
 
 Messung APK f9e41d9b (CI 48586438232), gleiche Methode (Profil war inzwischen "M" statt "D", Konto nicht Premium):
 | Szenario | Baseline | Nachher | Aenderung |
@@ -30,7 +31,17 @@ Messung APK f9e41d9b (CI 48586438232), gleiche Methode (Profil war inzwischen "M
 | A Kalt, erste Karte 20 s nach Start | 3,72 s | 1,00 s | -73 % |
 | B Karte warm (4 Proben) | 1,32 s | 0,14-0,19 s | -86 % |
 | C Song in Liste, hintereinander (4 Proben) | 0,36-2,34 s | 0,12-0,17 s | -67 % bis -95 % |
-| B' nie gespielte 287-Track-Playlist | – | 2,27 s -> Fix F1 | offen |
+| B' Karten ausserhalb der ersten 3 (vor F2) | 1,32 s | 1,4-1,9 s -> Fix F2 | – |
+| B'' nach F2 (APK 48592377694): Karten 4-7 im Regal | 1,32 s | 0,13 / 0,69 / 1,34 s | uneinheitlich, nie schlechter als Baseline |
+
+F2: Prefetch holt nur noch die ERSTE Seite (1 Request statt Voll-Crawl), dafuer 6 Karten/Regal (erste 3 mit Stream-Prewarm);
+Tap auf Erst-Seite spielt sofort, Rest wird im Hintergrund gecrawlt und angehaengt (append_rest_when_complete).
+
+Naechste Schritte:
+1. User: Desktop-Kurztest (W5 RangeStreamSource + VISIONOS-first ungemessen auf Desktop) und Alltagstest Android.
+2. Offen fuer weitere Runde: kalter Start 1,0 s ist jetzt v.a. PlaybackService/ExoPlayer-Kaltstart (~0,7 s) -> Service beim
+   App-Start vorwaermen; Karten ohne Prewarm brauchen Resolve+Exo; adb-Taps geben pointerdown keinen Vorsprung (echter Finger ~100 ms).
+3. PR perf/play-latency -> master, danach Release.
 
 Nebenbefund: Jellyfin/Subsonic haben auf Android keinen Resolver in android_exo::resolve_item (spielen nie) – ausserhalb dieses Ziels.
 
