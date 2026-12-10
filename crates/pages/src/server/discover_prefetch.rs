@@ -14,8 +14,11 @@ use server::ytmusic::discover::{DiscoverItem, DiscoverShelf};
 
 /// Idle delay after a shelf appears before background prefetch starts.
 const IDLE_DELAY: Duration = Duration::from_millis(1500);
-/// Cards prefetched per shelf.
-const CARDS_PER_SHELF: usize = 3;
+/// Cards prefetched per shelf: what a phone shows plus a scroll or two. Only
+/// first pages are fetched, so this costs one request per card.
+const CARDS_PER_SHELF: usize = 6;
+/// Of those, cards whose first track's stream is also resolved ahead.
+const PREWARM_PER_SHELF: usize = 3;
 /// Shelves prefetched per load window.
 const SHELVES_PER_WINDOW: u64 = 4;
 /// Window in which at most SHELVES_PER_WINDOW shelves are auto-prefetched.
@@ -90,6 +93,11 @@ pub fn is_partial(id: &str) -> bool {
     partial().lock().map(|s| s.contains(id)).unwrap_or(false)
 }
 
+/// The cache now holds `id`'s complete list (stored by another path).
+pub fn mark_complete(id: &str) {
+    set_partial(id, false);
+}
+
 fn set_partial(id: &str, on: bool) {
     if let Ok(mut s) = partial().lock() {
         if on {
@@ -100,70 +108,84 @@ fn set_partial(id: &str, on: bool) {
     }
 }
 
-/// Fetches `id`'s tracks. A playlist's FIRST page is published to the cache
-/// (marked partial) the moment it arrives: a 287-track playlist took ~2 s to
-/// crawl, and a tap meanwhile waited out the whole crawl (measured 2.3 s).
+/// How much of a playlist a fetch reads.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Depth {
+    /// One browse request: enough to start playback. Prefetches use this, so
+    /// many cards can be warmed for the price one full crawl used to cost.
+    FirstPage,
+    /// Every continuation page (completes a list after a tap).
+    Full,
+}
+
+/// Fetches `id`'s tracks to `depth`. A playlist's first page is published to
+/// the cache the moment it arrives, marked partial until the full list is in.
+/// Albums are always complete in one request.
 async fn fetch_tracks(
     yt: &YouTubeMusicClient,
     id: &str,
     mut cache: Signal<HashMap<String, Vec<Track>>>,
+    depth: Depth,
 ) -> Result<Vec<Track>, String> {
     if id.starts_with("MPRE") {
         return yt.fetch_album_tracks(id).await;
     }
-    let _partial_guard = PartialGuard {
-        id: id.to_string(),
-        cache,
-    };
+    let first_page = tokio::sync::Notify::new();
     let mut buf = Vec::new();
-    let result = yt
-        .stream_playlist_entries(id, |batch| {
+    let complete = {
+        let crawl = yt.stream_playlist_entries(id, |batch| {
             let first = buf.is_empty();
             buf.extend(batch);
             if first && !buf.is_empty() {
                 set_partial(id, true);
                 cache.write().insert(id.to_string(), buf.clone());
+                first_page.notify_one();
             }
-        })
-        .await;
-    // Success: store the full list and clear the flag, so the guard leaves the
-    // entry alone. Error or cancellation: the guard drops the first page.
-    if result.is_ok() {
-        cache.write().insert(id.to_string(), buf.clone());
-        set_partial(id, false);
-    }
-    result.map(|()| buf)
-}
-
-/// Drops a still-partial cache entry if the crawl never completes (task
-/// cancelled when its shelf unmounts, or an error): a first page must never
-/// outlive the crawl that would complete it.
-struct PartialGuard {
-    id: String,
-    cache: Signal<HashMap<String, Vec<Track>>>,
-}
-
-impl Drop for PartialGuard {
-    fn drop(&mut self) {
-        if is_partial(&self.id) {
-            set_partial(&self.id, false);
-            if let Ok(mut c) = self.cache.try_write() {
-                c.remove(&self.id);
-            }
+        });
+        tokio::pin!(crawl);
+        match depth {
+            Depth::Full => Some(crawl.await),
+            // Stop after the first page: dropping the crawl cancels the next
+            // continuation request. A one-page playlist finishes first.
+            Depth::FirstPage => tokio::select! {
+                biased;
+                r = &mut crawl => Some(r),
+                _ = first_page.notified() => None,
+            },
         }
+    };
+    match complete {
+        Some(Ok(())) => {
+            cache.write().insert(id.to_string(), buf.clone());
+            set_partial(id, false);
+            Ok(buf)
+        }
+        Some(Err(e)) => Err(e),
+        None => Ok(buf),
     }
 }
 
-/// After a tap played the cached FIRST page of `id`, append the rest once the
-/// crawl lands — only while the user is still on this playlist.
+/// After a tap played the cached FIRST page of `id`: crawl the full list (or
+/// wait for a crawl already running) and append what follows the played
+/// part — only while the user is still on this playlist.
 pub fn append_rest_when_complete(
     id: String,
     played: usize,
+    cookies: Option<String>,
     cache: Signal<HashMap<String, Vec<Track>>>,
     mut ctrl: hooks::use_player_controller::PlayerController,
     now_playing: Signal<Option<String>>,
 ) {
     spawn(async move {
+        if !is_pending(&id)
+            && let Some(cookies) = cookies
+            && let Some(_guard) = PendingGuard::claim(&id)
+        {
+            let yt = YouTubeMusicClient::with_cookies(cookies);
+            if fetch_tracks(&yt, &id, cache, Depth::Full).await.is_err() {
+                return;
+            }
+        }
         let started = Instant::now();
         while is_partial(&id) && started.elapsed() < Duration::from_secs(120) {
             tokio::time::sleep(Duration::from_millis(200)).await;
@@ -182,14 +204,15 @@ pub fn append_rest_when_complete(
     });
 }
 
-/// Fetches `id`'s track list into `cache` (skipped when cached or already
-/// pending) and prewarms the first track's stream. `urgent` bypasses the
-/// background in-flight gate (used for pointer-down on a card).
+/// Fetches the first page of `id`'s tracks into `cache` (skipped when cached
+/// or already pending) and, with `prewarm`, resolves the first track's stream.
+/// `urgent` bypasses the background in-flight gate (pointer-down on a card).
 pub async fn prefetch_card(
     id: String,
     cookies: String,
-    mut cache: Signal<HashMap<String, Vec<Track>>>,
+    cache: Signal<HashMap<String, Vec<Track>>>,
     urgent: bool,
+    prewarm: bool,
 ) {
     if cache.peek().contains_key(&id) {
         return;
@@ -209,15 +232,10 @@ pub async fn prefetch_card(
         return;
     };
     let yt = YouTubeMusicClient::with_cookies(cookies);
-    let Ok(tracks) = fetch_tracks(&yt, &id, cache).await else {
+    let Ok(tracks) = fetch_tracks(&yt, &id, cache, Depth::FirstPage).await else {
         return;
     };
-    if tracks.is_empty() {
-        return;
-    }
-    let first = first_video_id(&tracks);
-    cache.write().insert(id, tracks);
-    if let Some(vid) = first {
+    if prewarm && let Some(vid) = first_video_id(&tracks) {
         yt.prewarm_stream(&vid).await;
     }
 }
@@ -272,8 +290,8 @@ pub fn use_shelf_prefetch(
             let Some(cookies) = cookies else {
                 return;
             };
-            for id in ids {
-                prefetch_card(id, cookies.clone(), cache, false).await;
+            for (i, id) in ids.into_iter().enumerate() {
+                prefetch_card(id, cookies.clone(), cache, false, i < PREWARM_PER_SHELF).await;
             }
         });
     });

@@ -491,6 +491,7 @@ fn DiscoverTile(
 fn play_cached(
     id: String,
     tracks: Vec<Track>,
+    cookies: Option<String>,
     cache: Signal<HashMap<String, Vec<Track>>>,
     mut ctrl: hooks::use_player_controller::PlayerController,
     now_playing: Signal<Option<String>>,
@@ -499,7 +500,14 @@ fn play_cached(
     let partial = super::discover_prefetch::is_partial(&id);
     ctrl.play_queue_linear(tracks);
     if partial {
-        super::discover_prefetch::append_rest_when_complete(id, played, cache, ctrl, now_playing);
+        super::discover_prefetch::append_rest_when_complete(
+            id,
+            played,
+            cookies,
+            cache,
+            ctrl,
+            now_playing,
+        );
     }
 }
 
@@ -541,7 +549,12 @@ fn play_playlist_async(
     if let Some(tracks) = cache.peek().get(&id).cloned()
         && !tracks.is_empty()
     {
-        play_cached(id, tracks, cache, ctrl, now_playing);
+        let cookies = config
+            .peek()
+            .server
+            .as_ref()
+            .and_then(|s| s.access_token.clone());
+        play_cached(id, tracks, cookies, cache, ctrl, now_playing);
         return;
     }
     spawn(async move {
@@ -570,7 +583,14 @@ fn play_playlist_async(
         if is_pending(&id)
             && let Some(tracks) = wait_for_pending(&id, cache_writer).await
         {
-            play_cached(id, tracks, cache_writer, ctrl, now_playing);
+            play_cached(
+                id,
+                tracks,
+                Some(cookies.clone()),
+                cache_writer,
+                ctrl,
+                now_playing,
+            );
             return;
         }
         let yt = ::server::ytmusic::YouTubeMusicClient::with_cookies(cookies);
@@ -621,6 +641,7 @@ fn play_playlist_async(
         // they can retry from the playlist viewer.
         match result {
             Ok(()) => {
+                super::discover_prefetch::mark_complete(&id);
                 cache_writer.write().insert(id, accumulated);
             }
             Err(e) => {
@@ -708,7 +729,7 @@ fn Card(
                     };
                     // Hover is speculative: it waits for the background gate
                     // like the idle prefetch (only pointer-down skips it).
-                    prefetch_card(id, cookies, cache, false).await;
+                    prefetch_card(id, cookies, cache, false, true).await;
                 });
             },
             onpointerdown: move |_| {
@@ -722,7 +743,7 @@ fn Card(
                 else {
                     return;
                 };
-                spawn(prefetch_card(id, cookies, cache, true));
+                spawn(prefetch_card(id, cookies, cache, true, true));
             },
             onmouseleave: move |_| {
                 hover_armed.set(false);
