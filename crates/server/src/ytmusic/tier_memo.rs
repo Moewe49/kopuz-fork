@@ -171,9 +171,36 @@ impl Drop for ProbeGuard {
     }
 }
 
+/// After a failed probe (solver error, bot-check, watch page down) the tier
+/// stays unknown, which would re-probe on every following resolve — a watch
+/// page + WEB_REMIX + JS solve per track, the traffic pattern that invites
+/// bot-checks. Back off instead.
+const PROBE_FAIL_BACKOFF: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+static PROBE_FAILED_AT: Mutex<Option<HashMap<String, std::time::Instant>>> = Mutex::new(None);
+
+/// Record that the probe for `user_id` failed; suppresses probes for a while.
+pub fn note_probe_failed(user_id: &str) {
+    if let Ok(mut g) = PROBE_FAILED_AT.lock() {
+        g.get_or_insert_with(HashMap::new)
+            .insert(user_id.to_string(), std::time::Instant::now());
+    }
+}
+
+fn probe_backing_off(user_id: &str) -> bool {
+    PROBE_FAILED_AT
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().and_then(|m| m.get(user_id).copied()))
+        .is_some_and(|at| at.elapsed() < PROBE_FAIL_BACKOFF)
+}
+
 /// `Some(guard)` for the first caller per uid, `None` while a probe is
-/// already running, so parallel resolves never start more than one.
+/// already running (parallel resolves never start more than one) or a recent
+/// probe failed.
 pub fn try_begin_probe(user_id: &str) -> Option<ProbeGuard> {
+    if probe_backing_off(user_id) {
+        return None;
+    }
     let mut g = PROBING.lock().ok()?;
     let set = g.get_or_insert_with(HashSet::new);
     set.insert(user_id.to_string())
@@ -186,6 +213,14 @@ mod tests {
 
     fn entry(premium: bool, at_unix: u64) -> TierEntry {
         TierEntry { premium, at_unix }
+    }
+
+    #[test]
+    fn failed_probe_backs_off() {
+        let uid = "yt-test-backoff";
+        assert!(try_begin_probe(uid).is_some());
+        note_probe_failed(uid);
+        assert!(try_begin_probe(uid).is_none());
     }
 
     #[test]

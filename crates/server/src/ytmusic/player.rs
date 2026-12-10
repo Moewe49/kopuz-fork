@@ -363,7 +363,10 @@ async fn run_tier_probe(uid: &str, video_id: &str, cookies: &str) {
                 super::stream_cache_put(video_id, &info);
             }
         }
-        Err(e) => tracing::debug!("[yt-player] tier probe failed ({e}); tier stays unknown"),
+        Err(e) => {
+            tier_memo::note_probe_failed(uid);
+            tracing::debug!("[yt-player] tier probe failed ({e}); tier stays unknown");
+        }
     }
 }
 

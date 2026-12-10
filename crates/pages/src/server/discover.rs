@@ -486,6 +486,23 @@ fn DiscoverTile(
 /// felt unresponsive. The signal gets cleared by `play_queue_linear`
 /// once playback actually begins (or by the early-return branches if
 /// the fetch fails / returns nothing).
+/// True when `id` was already started within the last 1.5 s.
+fn is_duplicate_tap(id: &str) -> bool {
+    static LAST: std::sync::Mutex<Option<(String, std::time::Instant)>> =
+        std::sync::Mutex::new(None);
+    let Ok(mut last) = LAST.lock() else {
+        return false;
+    };
+    let now = std::time::Instant::now();
+    let dup = last.as_ref().is_some_and(|(prev, at)| {
+        prev == id && now.duration_since(*at) < std::time::Duration::from_millis(1500)
+    });
+    if !dup {
+        *last = Some((id.to_string(), now));
+    }
+    dup
+}
+
 fn play_playlist_async(
     id: String,
     config: Signal<AppConfig>,
@@ -493,6 +510,12 @@ fn play_playlist_async(
     mut now_playing: Signal<Option<String>>,
     cache: Signal<HashMap<String, Vec<Track>>>,
 ) {
+    // A second tap on the same card while it is still starting would start
+    // it twice (both tasks end in play_queue_linear). Time-bounded rather
+    // than tied to is_loading, so a stuck load can always be retried.
+    if is_duplicate_tap(&id) {
+        return;
+    }
     ctrl.is_loading.set(true);
     now_playing.set(Some(id.clone()));
     // Cache hit from hover-prefetch — start playback synchronously, no
@@ -666,7 +689,9 @@ fn Card(
                     else {
                         return;
                     };
-                    prefetch_card(id, cookies, cache, true).await;
+                    // Hover is speculative: it waits for the background gate
+                    // like the idle prefetch (only pointer-down skips it).
+                    prefetch_card(id, cookies, cache, false).await;
                 });
             },
             onpointerdown: move |_| {

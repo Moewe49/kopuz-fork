@@ -924,7 +924,9 @@ fn send_items(items: Vec<serde_json::Value>, replace_pending: &mut bool) {
 async fn handle_cmd(cmd: Cmd) {
     let position_ms = match cmd {
         Cmd::Prewarm { cookies } => {
-            server::ytmusic::player::prewarm_resolver(cookies).await;
+            // Spawned, not awaited: a tap during a slow warm-up must not queue
+            // behind it. The task runs whenever the loop yields (its select!).
+            tokio::spawn(server::ytmusic::player::prewarm_resolver(cookies));
             return;
         }
         Cmd::PlayFrom { position_ms } => {
@@ -1770,8 +1772,10 @@ pub fn play(
 /// launch; never runs the decipher solver.
 pub fn prewarm(cookies: Option<String>) {
     // The caller is a config effect that re-runs on every config write.
+    // Only a call that carries cookies uses up the once-flag: the first run
+    // can happen before the account is known.
     static DONE: AtomicBool = AtomicBool::new(false);
-    if !DONE.swap(true, Ordering::AcqRel) {
+    if cookies.is_some() && !DONE.swap(true, Ordering::AcqRel) {
         send_cmd(Cmd::Prewarm { cookies });
     }
 }

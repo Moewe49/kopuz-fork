@@ -101,9 +101,9 @@ pub async fn prefetch_card(
     if cache.peek().contains_key(&id) {
         return;
     }
-    let Some(_guard) = PendingGuard::claim(&id) else {
-        return;
-    };
+    // Permit first, claim second: "pending" must mean "running". A prefetch
+    // still queued behind the gate used to look pending, so a click on that
+    // card waited out the full 1.5 s and then fetched the list itself.
     let _permit = if urgent {
         None
     } else {
@@ -112,6 +112,9 @@ pub async fn prefetch_card(
     if cache.peek().contains_key(&id) {
         return;
     }
+    let Some(_guard) = PendingGuard::claim(&id) else {
+        return;
+    };
     let yt = YouTubeMusicClient::with_cookies(cookies);
     let Ok(tracks) = fetch_tracks(&yt, &id).await else {
         return;
