@@ -65,7 +65,9 @@ pub async fn wait_for_pending(
     cache: Signal<HashMap<String, Vec<Track>>>,
 ) -> Option<Vec<Track>> {
     let started = Instant::now();
-    while is_pending(id) && started.elapsed() < WAIT_LIMIT {
+    // The pending marker lives on through the first-track prewarm, but the
+    // track list is usable the moment it is cached — don't wait for the rest.
+    while is_pending(id) && !cache.peek().contains_key(id) && started.elapsed() < WAIT_LIMIT {
         tokio::time::sleep(WAIT_STEP).await;
     }
     cache.peek().get(id).filter(|t| !t.is_empty()).cloned()
