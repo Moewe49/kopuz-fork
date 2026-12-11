@@ -688,7 +688,8 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                             if index < config.music_directory.len() {
                                                 config.music_directory.remove(index);
                                             }
-                                        }
+                                        },
+                                        empty_text: None,
                                     }
                                 }
                             }
@@ -1439,6 +1440,16 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                 }
                             }
                         }
+                    }
+                }
+
+                section {
+                    h2 {
+                        class: "text-lg font-semibold text-white/80 mb-4 border-b border-white/5 pb-2",
+                        "{i18n::t(\"spoken-section-title\")}"
+                    }
+                    div { class: "space-y-4",
+                        components::settings_items::SpokenSettingsSection { config }
                     }
                 }
 
