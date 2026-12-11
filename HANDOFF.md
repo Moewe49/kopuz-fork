@@ -15,7 +15,8 @@ Schnittstellen + Abnahmetests: 10efb6c5. NIE `cargo fmt` crate-weit (master ist 
 | G1 | Gapless (Desktop): Player::queue_next + Decoder-Uebergang im selben Ring-Buffer, Sample-genauer Wechsel im Callback, enable_gapless (Encoder-Delay/Padding) | player/src/player.rs | Sonnet (Worktree) | offen | cargo test -p player; manuell Live-Album |
 | G2 | Gapless: Controller laedt naechsten Titel ~10 s vor Ende vor und uebernimmt "advanced"-Ereignis ohne play() | hooks/src/use_player_task.rs, use_player_controller.rs | Sonnet nach G1 | offen | cargo check -p kopuz; manuell |
 | E1 | Analyse+Fix: YT liefert Clean- statt Explicit-Version | server/src/ytmusic/* | Sonnet | offen | Repro-Test mit Parser-Fixture |
-| (spaeter) | Podcasts/Hoerbuecher, EQ, Ausgabegeraet, Stop-nach/A-B, Visualizer, Tray, Mini-Player | – | Planung | offen | – |
+| T1 | Tray ("In den Infobereich schliessen") + Mini-Player (2. Dioxus-Fenster, always-on-top) | kopuz/src/{desktop_shell,mini_player}.rs, components/src/mini_player_button.rs, config | Sonnet | fertig (c4525b67, 731b6d7b); cargo check/clippy gruen, Android-Check ohne NDK nicht moeglich; manuell offen (Windows: Tray-Klick, Mini-Fenster) | s. Bericht |
+| (spaeter) | Podcasts/Hoerbuecher, EQ, Ausgabegeraet, Stop-nach/A-B, Visualizer | – | Planung | offen | – |
 
 ---
 
