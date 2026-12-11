@@ -18,8 +18,60 @@ pub const MAX_CHAPTERS: usize = 500;
 /// * Sorted by `start_ms`; equal starts keep document order; at most [`MAX_CHAPTERS`].
 /// * Invalid JSON, a non-object root, or a missing/non-array `chapters` -> empty `Vec`.
 pub fn parse_chapters_json(json: &[u8]) -> Vec<Chapter> {
-    let _ = json;
-    todo!("SP-R7")
+    let root: serde_json::Value = match serde_json::from_slice(json) {
+        Ok(v) => v,
+        Err(_) => return Vec::new(),
+    };
+    let chapters = match root.get("chapters").and_then(serde_json::Value::as_array) {
+        Some(a) => a,
+        None => return Vec::new(),
+    };
+
+    let mut result = Vec::new();
+    for entry in chapters {
+        let obj = match entry.as_object() {
+            Some(o) => o,
+            None => continue,
+        };
+
+        // `"toc": false` chapters are not meant for the chapter list.
+        if obj.get("toc").and_then(serde_json::Value::as_bool) == Some(false) {
+            continue;
+        }
+
+        let secs = match obj.get("startTime").and_then(serde_json::Value::as_f64) {
+            Some(s) if s.is_finite() && s >= 0.0 => s,
+            _ => continue,
+        };
+        let start_ms = (secs * 1000.0).round() as u64;
+
+        let title = obj
+            .get("title")
+            .and_then(serde_json::Value::as_str)
+            .map(|t| crate::podcast::text::plain_text(t, crate::podcast::MAX_TITLE_CHARS))
+            .unwrap_or_default();
+
+        let image_url = obj
+            .get("img")
+            .and_then(serde_json::Value::as_str)
+            .and_then(crate::podcast::url_policy::check_image_url);
+
+        let url = obj
+            .get("url")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|s| crate::podcast::url_policy::check_media_url(s).ok());
+
+        result.push(Chapter {
+            start_ms,
+            title,
+            url,
+            image_url,
+        });
+    }
+
+    result.sort_by_key(|c| c.start_ms);
+    result.truncate(MAX_CHAPTERS);
+    result
 }
 
 #[cfg(test)]
