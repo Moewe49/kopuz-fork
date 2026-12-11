@@ -2312,6 +2312,11 @@ fn App() -> Element {
     utils::lyrics::manual::set_override_dir(config_dir().join("lyrics_overrides"));
     let config_path = use_memo(move || config_dir().join("config.json"));
     let mut config = use_signal(config::AppConfig::default);
+    // Hand the "prefer explicit versions" setting to the YT Music search and
+    // matching code, which has no access to the config signal.
+    use_effect(move || {
+        server::ytmusic::explicit::set_prefer_explicit(config.read().prefer_explicit);
+    });
     // Start the PoToken minter whenever a YouTube Music server is active — not
     // just anon. A *signed-in but non-Premium* account streams the same 251 as
     // anon and also needs a content pot for deep ranges; only true Premium
