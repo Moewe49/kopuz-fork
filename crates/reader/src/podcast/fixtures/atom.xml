@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xml:lang="en">
+  <title>Atom Cast</title>
+  <subtitle>Atom-flavoured podcast</subtitle>
+  <id>tag:example.com,2021:atomcast</id>
+  <updated>2021-07-02T00:00:00Z</updated>
+  <link rel="self" href="https://a.example.com/feed.atom"/>
+  <link rel="alternate" type="text/html" href="https://a.example.com/"/>
+  <logo>https://a.example.com/logo.png</logo>
+  <author><name>Alex</name></author>
+  <entry>
+    <id>tag:example.com,2021:1</id>
+    <title>Entry One</title>
+    <published>2021-07-01T12:30:00Z</published>
+    <updated>2021-07-01T13:00:00Z</updated>
+    <link rel="alternate" type="text/html" href="https://a.example.com/1"/>
+    <link rel="enclosure" type="audio/mpeg" length="999" href="https://a.example.com/1.mp3"/>
+    <summary type="html">&lt;p&gt;Hi &amp;amp; bye&lt;/p&gt;</summary>
+  </entry>
+  <entry>
+    <id>tag:example.com,2021:2</id>
+    <title>Entry Two</title>
+    <updated>2021-06-30T12:30:00.500Z</updated>
+    <link rel="enclosure" type="audio/mp4" href="https://a.example.com/2.m4a"/>
+    <content type="text">Plain content</content>
+  </entry>
+  <entry>
+    <id>tag:example.com,2021:3</id>
+    <title>No audio</title>
+    <published>2021-06-29T12:30:00Z</published>
+    <link rel="alternate" type="text/html" href="https://a.example.com/3"/>
+  </entry>
+</feed>
