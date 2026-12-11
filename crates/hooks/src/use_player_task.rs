@@ -568,10 +568,9 @@ pub fn use_player_task(ctrl: PlayerController) {
                     // right at the boundary, like the normal end-of-track path does.
                     let eot_timer = try_consume_context::<crate::sleep_timer::SleepTimerState>()
                         .filter(|s| {
-                            matches!(
-                                *s.0.peek(),
-                                Some(crate::sleep_timer::SleepAfter::EndOfTrack { .. })
-                            )
+                            s.0.peek()
+                                .as_ref()
+                                .is_some_and(crate::sleep_timer::SleepAfter::stops_at_track_end)
                         });
                     if let Some(mut s) = eot_timer {
                         s.0.set(None);
@@ -1043,9 +1042,8 @@ pub fn use_player_task(ctrl: PlayerController) {
                         let sleep_eot =
                             try_consume_context::<crate::sleep_timer::SleepTimerState>()
                                 .is_some_and(|s| {
-                                    matches!(
-                                        *s.0.peek(),
-                                        Some(crate::sleep_timer::SleepAfter::EndOfTrack { .. })
+                                    s.0.peek().as_ref().is_some_and(
+                                        crate::sleep_timer::SleepAfter::stops_at_track_end,
                                     )
                                 });
                         // Keep the next local track queued in the engine for a gapless
@@ -1166,9 +1164,8 @@ pub fn use_player_task(ctrl: PlayerController) {
                                     crate::sleep_timer::SleepTimerState,
                                 >()
                                 .filter(|s| {
-                                    matches!(
-                                        *s.0.peek(),
-                                        Some(crate::sleep_timer::SleepAfter::EndOfTrack { .. })
+                                    s.0.peek().as_ref().is_some_and(
+                                        crate::sleep_timer::SleepAfter::stops_at_track_end,
                                     )
                                 });
                                 if let Some(mut s) = eot_timer {

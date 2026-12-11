@@ -568,6 +568,35 @@ impl SpokenStore {
         self.save_episodes(feed_id);
     }
 
+    /// Stores chapters fetched for an episode (`podcast:chapters` JSON) and saves the list.
+    pub fn set_episode_chapters(
+        &self,
+        feed_id: &str,
+        episode_id: &str,
+        chapters: Vec<config::podcast::Chapter>,
+    ) {
+        if !self.writable() || chapters.is_empty() {
+            return;
+        }
+        let mut episodes = self.episodes;
+        let changed = {
+            let mut map = episodes.write();
+            match map
+                .get_mut(feed_id)
+                .and_then(|list| list.iter_mut().find(|e| e.id == episode_id))
+            {
+                Some(ep) => {
+                    ep.chapters = chapters;
+                    true
+                }
+                None => false,
+            }
+        };
+        if changed {
+            self.save_episodes(feed_id);
+        }
+    }
+
     /// Replaces the audiobook catalogue (after a scan) and saves it.
     pub fn set_books(&self, library: BookLibrary) {
         if !self.writable() {

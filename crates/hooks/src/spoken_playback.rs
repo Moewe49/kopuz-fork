@@ -4,8 +4,9 @@
 //! (`use_player_controller/spoken.rs`) feeds these with store values and acts on the answer.
 
 use config::audiobook::BookProgress;
-use config::podcast::{Episode, EpisodeProgress};
+use config::podcast::{Chapter, Episode, EpisodeProgress};
 use config::spoken::{MIN_RESUME_SECS, SpokenKind, SpokenRef};
+use reader::audiobook::GlobalChapter;
 use reader::podcast::state::{resume_position, rewound_position};
 use reader::podcast::url_policy::check_media_url;
 
@@ -123,6 +124,76 @@ pub fn audio_extension_hint(mime: &str, url: &str) -> Option<&'static str> {
         "wav" => Some("wav"),
         _ => None,
     }
+}
+
+// ---- chapters ----------------------------------------------------------------
+
+/// Sorted, de-duplicated chapter starts of a podcast episode, in whole seconds.
+pub fn podcast_chapter_starts(chapters: &[Chapter]) -> Vec<u64> {
+    let mut starts: Vec<u64> = chapters.iter().map(|c| c.start_ms / 1000).collect();
+    starts.sort_unstable();
+    starts.dedup();
+    starts
+}
+
+/// Chapter starts (seconds from the start of THAT FILE) of the book chapters that lie in
+/// file `file_index`. Chapters never span files (`reader::audiobook::chapters_of`).
+pub fn book_chapter_starts(chapters: &[GlobalChapter], file_index: usize) -> Vec<u64> {
+    let mut starts: Vec<u64> = chapters
+        .iter()
+        .filter(|c| c.file_index == file_index)
+        .map(|c| u64::from(c.offset_in_file_secs))
+        .collect();
+    starts.sort_unstable();
+    starts.dedup();
+    starts
+}
+
+/// Where the chapter containing `pos_secs` ends: the first chapter start after it, else the
+/// end of the track (`duration_secs`; for an unknown duration, `u64::MAX`).
+pub fn chapter_end_secs(starts: &[u64], pos_secs: u64, duration_secs: u64) -> u64 {
+    let end = if duration_secs == 0 {
+        u64::MAX
+    } else {
+        duration_secs
+    };
+    starts
+        .iter()
+        .copied()
+        .find(|&s| s > pos_secs)
+        .map_or(end, |s| s.min(end))
+}
+
+/// The end-of-chapter sleep timer pauses slightly BEFORE the boundary: one timer tick of
+/// media time (`tick_ms * speed`) ahead, so the next chapter is never audible.
+pub fn chapter_end_reached(position_ms: u64, end_ms: u64, speed: f32, tick_ms: u64) -> bool {
+    let speed = if speed.is_finite() && speed > 0.0 {
+        speed
+    } else {
+        1.0
+    };
+    let lead = (tick_ms as f64 * f64::from(speed)) as u64;
+    position_ms.saturating_add(lead) >= end_ms
+}
+
+/// The end-of-chapter timer's decision for one tick. `false` for items without chapters
+/// and for the LAST chapter of a track: there the track end (which the player task already
+/// handles for the end-of-track timer) is the chapter end.
+pub fn pause_at_chapter_end(
+    starts: &[u64],
+    position_ms: u64,
+    duration_secs: u64,
+    speed: f32,
+    tick_ms: u64,
+) -> bool {
+    if starts.is_empty() {
+        return false;
+    }
+    let end = chapter_end_secs(starts, position_ms / 1000, duration_secs);
+    if end == u64::MAX || (duration_secs > 0 && end >= duration_secs) {
+        return false;
+    }
+    chapter_end_reached(position_ms, end.saturating_mul(1000), speed, tick_ms)
 }
 
 #[cfg(test)]
@@ -290,5 +361,95 @@ mod tests {
         );
         assert_eq!(audio_extension_hint("", "https://x/episode"), None);
         assert_eq!(audio_extension_hint("", ""), None);
+    }
+
+    fn chap(ms: u64) -> Chapter {
+        Chapter {
+            start_ms: ms,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn podcast_chapter_starts_are_sorted_unique_seconds() {
+        let list = [chap(600_000), chap(0), chap(600_400), chap(90_000)];
+        assert_eq!(podcast_chapter_starts(&list), vec![0, 90, 600]);
+        assert!(podcast_chapter_starts(&[]).is_empty());
+    }
+
+    fn gc(file_index: usize, offset: u32) -> GlobalChapter {
+        GlobalChapter {
+            title: String::new(),
+            start_secs: 0,
+            end_secs: 0,
+            file_index,
+            offset_in_file_secs: offset,
+        }
+    }
+
+    #[test]
+    fn book_chapter_starts_only_cover_the_playing_file() {
+        let list = [gc(0, 0), gc(0, 300), gc(1, 0), gc(1, 120)];
+        assert_eq!(book_chapter_starts(&list, 0), vec![0, 300]);
+        assert_eq!(book_chapter_starts(&list, 1), vec![0, 120]);
+        assert!(book_chapter_starts(&list, 2).is_empty());
+    }
+
+    #[test]
+    fn chapter_end_is_the_next_start_or_the_track_end() {
+        let starts = [0, 300, 900];
+        assert_eq!(chapter_end_secs(&starts, 10, 1200), 300);
+        assert_eq!(chapter_end_secs(&starts, 299, 1200), 300);
+        assert_eq!(
+            chapter_end_secs(&starts, 300, 1200),
+            900,
+            "on a start = inside it"
+        );
+        assert_eq!(chapter_end_secs(&starts, 950, 1200), 1200);
+        assert_eq!(chapter_end_secs(&[], 10, 1200), 1200);
+        assert_eq!(
+            chapter_end_secs(&starts, 950, 0),
+            u64::MAX,
+            "unknown length"
+        );
+        assert_eq!(
+            chapter_end_secs(&[5000], 10, 1200),
+            1200,
+            "chapter past the end"
+        );
+    }
+
+    #[test]
+    fn chapter_end_is_reached_one_tick_early_scaled_by_speed() {
+        assert!(!chapter_end_reached(299_000, 300_000, 1.0, 250));
+        assert!(!chapter_end_reached(299_700, 300_000, 1.0, 250));
+        assert!(chapter_end_reached(299_750, 300_000, 1.0, 250));
+        assert!(chapter_end_reached(299_500, 300_000, 2.0, 250));
+        assert!(!chapter_end_reached(299_400, 300_000, 2.0, 250));
+        assert!(
+            chapter_end_reached(300_500, 300_000, 1.0, 250),
+            "already past"
+        );
+        assert!(
+            !chapter_end_reached(0, u64::MAX, 3.0, 250),
+            "unknown end never fires"
+        );
+        assert!(
+            chapter_end_reached(299_750, 300_000, f32::NAN, 250),
+            "bad speed counts as 1.0"
+        );
+    }
+
+    #[test]
+    fn pause_decision_ignores_chapterless_items_and_the_last_chapter() {
+        let starts = [0, 300, 900];
+        assert!(!pause_at_chapter_end(&[], 299_900, 1200, 1.0, 250));
+        assert!(!pause_at_chapter_end(&starts, 100_000, 1200, 1.0, 250));
+        assert!(pause_at_chapter_end(&starts, 299_800, 1200, 1.0, 250));
+        assert!(pause_at_chapter_end(&starts, 899_800, 1200, 1.0, 250));
+        // last chapter ends with the track: the end-of-track path owns it
+        assert!(!pause_at_chapter_end(&starts, 1_199_900, 1200, 1.0, 250));
+        // unknown length: the last chapter has no end we could aim at
+        assert!(!pause_at_chapter_end(&starts, 1_000_000, 0, 1.0, 250));
     }
 }

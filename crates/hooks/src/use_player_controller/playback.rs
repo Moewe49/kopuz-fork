@@ -393,6 +393,10 @@ impl PlayerController {
             return;
         };
 
+        // Chapters come from a separate JSON file, fetched once per episode.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.fetch_podcast_chapters(&feed_id, &episode_id);
+
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(file) = self.spoken.downloaded_file(&feed_id, &episode_id) {
             // The queue keeps the `podcast:` path; only this start plays the file.

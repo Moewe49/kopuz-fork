@@ -12,7 +12,7 @@ use crate::spoken_policy::{crossfade_seconds_for, effective_speed, kind_of};
 use config::spoken::{SpokenKind, SpokenRef, clamp_speed};
 use dioxus::prelude::*;
 use reader::Track;
-use reader::audiobook::chapters::{global_position, progress_at};
+use reader::audiobook::chapters::{chapters_of, global_position, progress_at};
 use reader::podcast::state::smart_rewind_secs;
 
 impl PlayerController {
@@ -101,7 +101,9 @@ impl PlayerController {
                         pb::idle_secs(progress.as_ref().map_or(0, |p| p.last_played_at), now),
                         settings.smart_rewind,
                     ),
-                    None => pb::book_start_secs(progress.as_ref(), index, settings.smart_rewind, now),
+                    None => {
+                        pb::book_start_secs(progress.as_ref(), index, settings.smart_rewind, now)
+                    }
                 }
             }
         };
@@ -128,7 +130,8 @@ impl PlayerController {
         match spoken.kind {
             SpokenKind::Podcast => {
                 let shown = *self.current_song_duration.peek();
-                let duration = pb::progress_duration(if shown > 0 { shown } else { track.duration });
+                let duration =
+                    pb::progress_duration(if shown > 0 { shown } else { track.duration });
                 self.spoken.record_episode_position(
                     &spoken.container,
                     &spoken.item,
@@ -148,13 +151,11 @@ impl PlayerController {
                     .spoken
                     .book_progress(&spoken.container)
                     .unwrap_or_default();
-                let global = global_position(
-                    &book,
-                    index,
-                    u32::try_from(position).unwrap_or(u32::MAX),
-                );
+                let global =
+                    global_position(&book, index, u32::try_from(position).unwrap_or(u32::MAX));
                 let next = progress_at(&book, &prev, global, config::plays::now_secs());
-                self.spoken.set_book_progress(&spoken.container, next, force);
+                self.spoken
+                    .set_book_progress(&spoken.container, next, force);
             }
         }
     }
@@ -208,7 +209,9 @@ impl PlayerController {
                 self.spoken.subscription(&r.container).and_then(|s| s.speed),
             ),
             Some(r) => (
-                self.spoken.book_progress(&r.container).and_then(|p| p.speed),
+                self.spoken
+                    .book_progress(&r.container)
+                    .and_then(|p| p.speed),
                 None,
             ),
             None => (None, None),
@@ -228,12 +231,6 @@ impl PlayerController {
         if (self.player.peek().speed() - speed).abs() > f32::EPSILON {
             self.player.write().set_speed(speed);
         }
-    }
-
-    /// Current playback speed of the engine (1.0 for music).
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn playback_speed(&self) -> f32 {
-        self.player.peek().speed()
     }
 
     /// The speed chip: sets the speed of the playing spoken item, remembers it for that
@@ -263,6 +260,69 @@ impl PlayerController {
                 next.speed = Some(speed);
                 self.spoken.set_book_progress(&spoken.container, next, true);
             }
+        }
+    }
+
+    // ---- chapters ------------------------------------------------------------
+
+    /// Chapter starts, in seconds inside the playing track (episode / book file), of the
+    /// current spoken entry; empty for music or when there are none.
+    pub fn current_chapter_starts(&self) -> Vec<u64> {
+        let Some(spoken) = self.current_spoken_ref() else {
+            return Vec::new();
+        };
+        match spoken.kind {
+            SpokenKind::Podcast => self
+                .spoken
+                .episode(&spoken.container, &spoken.item)
+                .map(|e| pb::podcast_chapter_starts(&e.chapters))
+                .unwrap_or_default(),
+            SpokenKind::Audiobook => {
+                let (Some(index), Some(book)) = (
+                    pb::file_index_of(&spoken),
+                    self.spoken.book(&spoken.container),
+                ) else {
+                    return Vec::new();
+                };
+                pb::book_chapter_starts(&chapters_of(&book), index)
+            }
+        }
+    }
+
+    /// Fetches the `podcast:chapters` file of an episode that has none yet and keeps the
+    /// result in the store. Fire and forget; every failure just means "no chapters".
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn fetch_podcast_chapters(&self, feed_id: &str, episode_id: &str) {
+        let Some(episode) = self.spoken.episode(feed_id, episode_id) else {
+            return;
+        };
+        let Some(url) = episode
+            .chapters_url
+            .clone()
+            .filter(|_| episode.chapters.is_empty())
+        else {
+            return;
+        };
+        let store = self.spoken;
+        let (feed_id, episode_id) = (feed_id.to_string(), episode_id.to_string());
+        spawn(async move {
+            let Ok(client) = ::server::podcast::build_client() else {
+                return;
+            };
+            let chapters = ::server::podcast::fetch_chapters(&client, &url).await;
+            store.set_episode_chapters(&feed_id, &episode_id, chapters);
+        });
+    }
+
+    /// Speed the timers and the UI should count with: the engine's, 1.0 where there is none.
+    pub fn effective_playback_speed(&self) -> f32 {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.player.peek().speed()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            1.0
         }
     }
 
