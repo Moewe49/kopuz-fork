@@ -8,14 +8,15 @@ Schnittstellen + Abnahmetests: 10efb6c5. NIE `cargo fmt` crate-weit (master ist 
 
 | ID | Ziel | Dateien | Wer | Status | Abnahme |
 |----|------|---------|-----|--------|---------|
-| K1 | Q2: `hooks::shortcuts::action_for` implementieren (Tabelle in Moduldoku) | hooks/src/shortcuts.rs | Qwen-pc | offen | cargo test -p hooks --lib shortcuts → 11 gruen |
-| K2 | Q2: Shortcuts im Root-onkeydown verdrahten (main.rs ~4052) | kopuz/src/main.rs | Qwen-pc nach K1 | offen | cargo check -p kopuz; manuell |
-| S1 | Q2: `reader::smart_playlist::evaluate` implementieren | reader/src/smart_playlist.rs | Qwen-fw (Worktree) | offen | cargo test -p reader --lib smart_playlist → 15 gruen |
-| S2 | Smart-Playlist-UI: Editor (Regeln, Match, Sortierung, Limit), Liste in Playlists-Seite/Seitenleiste, Detailansicht ueber TrackListView, Abspielen/Shuffle | components/pages (neu: components/src/smart_playlist_editor.rs) | Claude/Sonnet nach S1 | offen | cargo check -p kopuz; Testpfad |
-| G1 | Gapless (Desktop): Player::queue_next + Decoder-Uebergang im selben Ring-Buffer, Sample-genauer Wechsel im Callback, enable_gapless (Encoder-Delay/Padding) | player/src/player.rs | Sonnet (Worktree) | offen | cargo test -p player; manuell Live-Album |
-| G2 | Gapless: Controller laedt naechsten Titel ~10 s vor Ende vor und uebernimmt "advanced"-Ereignis ohne play() | hooks/src/use_player_task.rs, use_player_controller.rs | Sonnet nach G1 | offen | cargo check -p kopuz; manuell |
-| E1 | Analyse+Fix: YT liefert Clean- statt Explicit-Version | server/src/ytmusic/* | Sonnet | offen | Repro-Test mit Parser-Fixture |
-| (spaeter) | Podcasts/Hoerbuecher, EQ, Ausgabegeraet, Stop-nach/A-B, Visualizer, Tray, Mini-Player | – | Planung | offen | – |
+| K1 | Q2: `hooks::shortcuts::action_for` implementieren (Tabelle in Moduldoku) | hooks/src/shortcuts.rs | Qwen-pc | in Arbeit (Qwen-pc, K1+K2 in einem Auftrag, Root-Checkout) | cargo test -p hooks --lib shortcuts → 11 gruen |
+| K2 | Q2: Shortcuts im Root-onkeydown verdrahten (main.rs ~4052) | kopuz/src/main.rs | Qwen-pc nach K1 | in Arbeit (s. K1) | cargo check -p kopuz; manuell |
+| S1 | Q2: `reader::smart_playlist::evaluate` implementieren | reader/src/smart_playlist.rs | Qwen-fw (Worktree) | in Arbeit | cargo test -p reader --lib smart_playlist → 15 gruen |
+| S2 | Smart-Playlist-UI: Editor (Regeln, Match, Sortierung, Limit), Liste in Playlists-Seite/Seitenleiste, Detailansicht ueber TrackListView, Abspielen/Shuffle | components/pages (neu: components/src/smart_playlist_editor.rs) | Sonnet (Worktree) | in Arbeit (gegen Signatur, parallel zu S1) | cargo check -p kopuz; Testpfad |
+| G1 | Gapless (Desktop): Player::queue_next + Decoder-Uebergang im selben Ring-Buffer, Sample-genauer Wechsel im Callback, enable_gapless (Encoder-Delay/Padding) | player/src/player.rs | Sonnet (Worktree, G1+G2 zusammen) | in Arbeit | cargo test -p player; manuell Live-Album |
+| G2 | Gapless: Controller laedt naechsten Titel ~10 s vor Ende vor und uebernimmt "advanced"-Ereignis ohne play() | hooks/src/use_player_task.rs, use_player_controller.rs | s. G1 | in Arbeit | cargo check -p kopuz; manuell |
+| E1 | Analyse+Fix: YT liefert Clean- statt Explicit-Version | server/src/ytmusic/* | Sonnet (Worktree) | in Arbeit | Repro-Test mit Parser-Fixture |
+| T1 | Schliessen-in-Tray + Mini-Player (Option) | kopuz/src/main.rs (nicht onkeydown), config, settings | Sonnet (Worktree) | in Arbeit | cargo check -p kopuz |
+| (Welle 2) | Podcasts/Hoerbuecher (erst Design), EQ 10-Band (nach G1: player), Ausgabegeraet/Exclusive (nach G1), Stop-nach/A-B (nach G2: hooks), Visualizer/Waveform | – | Planung | offen | – |
 
 ---
 
