@@ -18,8 +18,70 @@ pub const MAX_FILE_NAME_CHARS: usize = 120;
 /// * Cut to `max_chars` characters (not bytes) at a character boundary.
 /// * Empty after cleaning -> `"episode"`.
 pub fn safe_file_stem(text: &str, max_chars: usize) -> String {
-    let _ = (text, max_chars);
-    todo!("SP-R9")
+    const FORBIDDEN: &[char] = &['\\', '/', ':', '*', '?', '"', '<', '>', '|'];
+    const TRIM: &[char] = &['-', '.', ' '];
+
+    let mut cleaned = String::with_capacity(text.chars().count());
+    for ch in text.chars() {
+        if FORBIDDEN.contains(&ch) || ch.is_control() || ch.is_whitespace() {
+            cleaned.push('-');
+        } else {
+            cleaned.push(ch);
+        }
+    }
+
+    // Collapse runs of dashes into one.
+    let mut collapsed = String::with_capacity(cleaned.chars().count());
+    let mut prev_dash = false;
+    for ch in cleaned.chars() {
+        if ch == '-' {
+            if !prev_dash {
+                collapsed.push('-');
+            }
+            prev_dash = true;
+        } else {
+            collapsed.push(ch);
+            prev_dash = false;
+        }
+    }
+
+    let trimmed = collapsed.trim_matches(|c| TRIM.contains(&c)).to_owned();
+
+    // Cut to max_chars characters (not bytes), then re-trim what the cut exposed.
+    let mut stem = trimmed;
+    if stem.chars().count() > max_chars {
+        stem = stem.chars().take(max_chars).collect();
+        stem = stem.trim_matches(|c| TRIM.contains(&c)).to_owned();
+    }
+
+    // Windows reserved device names get a `_` prefix (checked on the part before
+    // the first dot, case-insensitive).
+    let mut dotted = stem.split('.');
+    if let Some(base) = dotted.next()
+        && is_reserved_device_name(base)
+    {
+        stem.insert(0, '_');
+    }
+
+    if stem.is_empty() {
+        "episode".to_owned()
+    } else {
+        stem
+    }
+}
+
+fn is_reserved_device_name(base: &str) -> bool {
+    let upper = base.to_ascii_uppercase();
+    const NAMES: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
+    if NAMES.contains(&upper.as_str()) {
+        return true;
+    }
+    ["COM", "LPT"].iter().any(|prefix| {
+        upper.strip_prefix(prefix).is_some_and(|rest| {
+            rest.chars().count() == 1
+                && matches!(rest.chars().next(), Some(c) if ('1'..='9').contains(&c))
+        })
+    })
 }
 
 /// Extension (without dot) for an enclosure: from `enclosure_type` first
@@ -29,8 +91,41 @@ pub fn safe_file_stem(text: &str, max_chars: usize) -> String {
 /// else from the URL path's extension if it is one of
 /// `mp3 m4a m4b aac ogg opus flac wav` (query and fragment ignored), else `mp3`.
 pub fn extension_for(enclosure_type: &str, enclosure_url: &str) -> &'static str {
-    let _ = (enclosure_type, enclosure_url);
-    todo!("SP-R9")
+    // Parameters after `;` are ignored; matching is case-insensitive.
+    let ty = enclosure_type
+        .split(';')
+        .next()
+        .map(|s| s.trim())
+        .unwrap_or_default();
+    let ext = match ty.to_ascii_lowercase().as_str() {
+        "audio/mpeg" | "audio/mp3" => "mp3",
+        "audio/mp4" | "audio/x-m4a" | "audio/m4a" => "m4a",
+        "audio/aac" => "aac",
+        "audio/ogg" => "ogg",
+        "audio/opus" => "opus",
+        "audio/flac" => "flac",
+        "audio/wav" | "audio/x-wav" => "wav",
+        _ => "",
+    };
+    if !ext.is_empty() {
+        return ext;
+    }
+
+    // Fall back to the URL path's extension: cut query and fragment, then the
+    // part after the last `/`, then the part after the last `.`.
+    let url = enclosure_url.split(['?', '#']).next().unwrap_or_default();
+    let file = url.rsplit('/').next().unwrap_or_default();
+    match file.to_ascii_lowercase().rsplit('.').next() {
+        Some("mp3") => "mp3",
+        Some("m4a") => "m4a",
+        Some("m4b") => "m4b",
+        Some("aac") => "aac",
+        Some("ogg") => "ogg",
+        Some("opus") => "opus",
+        Some("flac") => "flac",
+        Some("wav") => "wav",
+        _ => "mp3",
+    }
 }
 
 /// `<yyyy-mm-dd>-<title stem>-<id first 8 chars>.<ext>`; the date part and its dash
@@ -38,16 +133,39 @@ pub fn extension_for(enclosure_type: &str, enclosure_url: &str) -> &'static str 
 /// within [`MAX_FILE_NAME_CHARS`]; the id suffix keeps names of same-titled
 /// episodes distinct. Never contains a path separator.
 pub fn episode_file_name(ep: &Episode) -> String {
-    let _ = ep;
-    todo!("SP-R9")
+    let ext = extension_for(&ep.enclosure_type, &ep.enclosure_url);
+    let id_suffix: String = ep.id.chars().take(8).collect();
+
+    // Fixed overhead: `-<id8>.<ext>` plus, when dated, `<yyyy-mm-dd>-`.
+    let mut name = String::new();
+    if let Some(secs) = ep.published {
+        let (y, m, d) = crate::podcast::date::civil_from_unix(secs);
+        name.push_str(&format!("{y:04}-{m:02}-{d:02}-"));
+    }
+    let fixed = name.chars().count() + id_suffix.chars().count() + 1 + ext.len() + 1;
+    let stem_budget = MAX_FILE_NAME_CHARS.saturating_sub(fixed);
+    let stem = safe_file_stem(&ep.title, stem_budget);
+    name.push_str(&stem);
+    name.push('-');
+    name.push_str(&id_suffix);
+    name.push('.');
+    name.push_str(ext);
+    name
 }
 
 /// A plain file name: non-empty, no `/`, `\`, `:`, NUL, not `.` or `..`, no leading
 /// dot, at most [`MAX_FILE_NAME_CHARS`] characters. Used to validate
 /// `DownloadedFile::file_name` read back from disk before joining it to a path.
 pub fn is_plain_file_name(name: &str) -> bool {
-    let _ = name;
-    todo!("SP-R9")
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.starts_with('.')
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains(':')
+        && !name.contains('\0')
+        && name.chars().count() <= MAX_FILE_NAME_CHARS
 }
 
 #[cfg(test)]
