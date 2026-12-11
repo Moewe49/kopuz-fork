@@ -10,7 +10,7 @@ Schnittstellen + Abnahmetests: 10efb6c5. NIE `cargo fmt` crate-weit (master ist 
 |----|------|---------|-----|--------|---------|
 | K1 | Q2: `hooks::shortcuts::action_for` implementieren (Tabelle in Moduldoku) | hooks/src/shortcuts.rs | Qwen-pc | fertig (1. Versuch Guard-STOP: zu breit; enger neu) | cargo test -p hooks --lib shortcuts → 11 gruen |
 | K2 | Q2: Shortcuts im Root-onkeydown verdrahten (main.rs ~4052) | kopuz/src/main.rs | Claude | fertig 546b08eb; K3 Eingabefelder stoppen keydown (Qwen-pc) fertig 4893e634 | cargo check -p kopuz; manuell |
-| S1 | Q2: `reader::smart_playlist::evaluate` implementieren | reader/src/smart_playlist.rs | Qwen-fw (Worktree) | in Arbeit | cargo test -p reader --lib smart_playlist → 15 gruen |
+| S1 | Q2: `reader::smart_playlist::evaluate` implementieren | reader/src/smart_playlist.rs | Qwen-fw abgebrochen (45 min ohne Edit, FW zu langsam bei ~32k Prompt) → Qwen-pc nach AB1 | cargo test -p reader --lib smart_playlist → 15 gruen |
 | S2 | Smart-Playlist-UI: Editor (Regeln, Match, Sortierung, Limit), Liste in Playlists-Seite/Seitenleiste, Detailansicht ueber TrackListView, Abspielen/Shuffle | components/pages (neu: components/src/smart_playlist_editor.rs) | Sonnet (Worktree t3/smart-playlists-ui) | fertig, wartet auf S1 zum Mergen | cargo check -p kopuz; Testpfad |
 | G1 | Gapless (Desktop): Player::queue_next + Decoder-Uebergang im selben Ring-Buffer, Sample-genauer Wechsel im Callback, enable_gapless (Encoder-Delay/Padding) | player/src/player.rs | Sonnet (Worktree, G1+G2 zusammen) | gemergt (98141049, cab2128e): nur lokal/offline; Streams noch mit Luecke | cargo test -p player; manuell Live-Album |
 | G2 | Gapless: Controller laedt naechsten Titel ~10 s vor Ende vor und uebernimmt "advanced"-Ereignis ohne play() | hooks/src/use_player_task.rs, use_player_controller.rs | s. G1 | gemergt | cargo check -p kopuz; manuell |
@@ -18,7 +18,11 @@ Schnittstellen + Abnahmetests: 10efb6c5. NIE `cargo fmt` crate-weit (master ist 
 | EQ0 | 10 ISO-Baender + Migration 5→10 (config) | config/src/lib.rs | Claude | fertig | cargo test -p config --lib eq_band (6) |
 | EQ1 | Q1: eq.rs, wasm-Player, Settings-UI auf 10 Baender | player/src/eq.rs, player.rs (85/87/1392/1551), components/src/settings_items.rs | Qwen-pc | fertig (zusammen mit EQ0 committet) | cargo check -p kopuz; cargo test -p player |
 | T1 | Schliessen-in-Tray + Mini-Player (Option) | kopuz/src/main.rs (nicht onkeydown), config, settings | Sonnet (Worktree) | gemergt (c4525b67, 731b6d7b); manuell offen; Linux/GNOME ohne AppIndicator: Fenster evtl. unerreichbar | cargo check -p kopuz |
-| (Welle 2) | Podcasts/Hoerbuecher (erst Design), Ausgabegeraet/Exclusive (nach G1), Stop-nach/A-B (nach G2: hooks), Visualizer/Waveform | – | Planung | offen | – |
+| AB0 | A-B-Repeat Schnittstelle + 6 Tests | hooks/src/ab_repeat.rs | Claude | fertig (uncommitted bis AB1) | cargo test -p hooks --lib ab_repeat |
+| AB1 | Q2: A-B implementieren + Context in main.rs:3839 + Tick in use_player_task.rs:~829 + Button fullscreen.rs + en/de | s. links | Qwen-pc | in Arbeit | Tests + cargo check -p kopuz |
+| P0 | Podcasts/Hoerbuecher: Design-Doku + Schnittstellen + Abnahmetests (inkl. Wiedergabegeschwindigkeit) | docs/podcasts-audiobooks-plan.md + neue Module | Sonnet (Worktree) | in Arbeit | Bericht |
+| – | "Stop nach aktuellem Titel" existiert schon (Sleep-Timer EndOfTrack) | – | – | entfaellt | – |
+| (Welle 2) | Podcasts/Hoerbuecher (erst Design), Ausgabegeraet/Exclusive (nach G1), Visualizer/Waveform | – | Planung | offen | – |
 
 ---
 
