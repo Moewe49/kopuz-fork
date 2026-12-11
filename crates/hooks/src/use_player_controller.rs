@@ -20,6 +20,7 @@ mod gapless;
 mod playback;
 #[cfg(not(target_os = "android"))]
 mod scrobbling;
+mod spoken;
 #[cfg(not(target_os = "android"))]
 mod stream;
 
@@ -105,6 +106,11 @@ pub struct PlayerController {
     /// Rendered as a banner by whoever subscribes — currently the
     /// settings popup error sink mirrors it on next open.
     pub playback_error: Signal<Option<String>>,
+    /// Podcast / audiobook store (subscriptions, progress, books), provided by the app root.
+    pub spoken: crate::use_spoken::SpokenStore,
+    /// Unix seconds when the current spoken item was paused (smart rewind on resume).
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    spoken_paused_at: Signal<Option<u64>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -241,6 +247,9 @@ impl PlayerController {
     }
 
     fn cover_url_for_track(&self, track: &Track) -> String {
+        if let Some(cover) = self.spoken_cover_url(track) {
+            return cover;
+        }
         let path_str = Self::track_key(track);
         let scheme = path_str
             .split(':')
@@ -353,13 +362,23 @@ impl PlayerController {
         let pending = self.pending_resume.read().clone();
         let restore_seek_secs = pending.as_ref().and_then(|pending| {
             if pending.track_path == Self::track_key(track) {
-                Some(pending.progress_secs.min(track.duration))
+                Some(Self::clamp_resume_secs(track, pending.progress_secs))
             } else {
                 None
             }
         });
 
         (restore_seek_secs, pending.is_some())
+    }
+
+    /// A resume position never lies beyond the track. Spoken items with an unknown length
+    /// (feeds without `itunes:duration`) keep theirs.
+    fn clamp_resume_secs(track: &Track, secs: u64) -> u64 {
+        if track.duration == 0 && reader::spoken::is_spoken(track) {
+            secs
+        } else {
+            secs.min(track.duration)
+        }
     }
 
     fn clear_pending_resume(&mut self) {
@@ -419,7 +438,7 @@ impl PlayerController {
     fn set_pending_resume_for_track(&mut self, track: &Track, progress_secs: u64) {
         self.pending_resume.set(Some(PendingResumeState {
             track_path: Self::track_key(track),
-            progress_secs: progress_secs.min(track.duration),
+            progress_secs: Self::clamp_resume_secs(track, progress_secs),
         }));
     }
 
@@ -727,6 +746,9 @@ impl PlayerController {
     }
 
     fn play_track_no_history_with_transition(&mut self, idx: usize, allow_crossfade: bool) {
+        // The outgoing podcast / audiobook position is saved for sure before the queue moves on.
+        self.record_spoken_progress(true);
+        self.spoken_paused_at.set(None);
         self.play_generation.with_mut(|g| *g += 1);
         // Starting a new track clears the previous track's error banner —
         // otherwise a 403 from a skipped YT track lingers on screen.
@@ -792,8 +814,10 @@ impl PlayerController {
                 if idx + 1 >= queue_len && loop_mode == LoopMode::None {
                     // End of the queue. With autoradio on, seed a YT Music radio
                     // from the last song and keep playing in the same vein
-                    // (genre/taste) instead of just stopping.
-                    if self.try_start_autoradio(idx) {
+                    // (genre/taste) instead of just stopping. Not after a podcast or
+                    // audiobook: a music radio seeded from spoken content makes no sense.
+                    self.record_spoken_progress(true);
+                    if self.current_spoken_ref().is_none() && self.try_start_autoradio(idx) {
                         self.skip_in_progress.set(false);
                         return;
                     }
@@ -1275,6 +1299,7 @@ impl PlayerController {
     }
 
     pub fn pause(&mut self) {
+        self.spoken_on_pause();
         #[cfg(target_os = "android")]
         crate::android_exo::pause();
         #[cfg(not(target_os = "android"))]
@@ -1321,7 +1346,8 @@ impl PlayerController {
         if is_radio || !self.player.peek().can_resume() {
             if let Some(track) = self.get_track_at(idx) {
                 if !is_radio {
-                    let progress_secs = (*self.current_song_progress.peek()).min(track.duration);
+                    let progress_secs =
+                        Self::clamp_resume_secs(&track, *self.current_song_progress.peek());
                     self.set_pending_resume_for_track(&track, progress_secs);
                 }
                 self.play_track_no_history(idx);
@@ -1329,6 +1355,7 @@ impl PlayerController {
             return;
         }
 
+        self.spoken_rewind_on_resume();
         self.player.write().play_resume();
         self.is_playing.set(true);
     }
@@ -1484,7 +1511,7 @@ impl PlayerController {
             );
             return;
         };
-        let progress_secs = progress_secs.min(track.duration);
+        let progress_secs = Self::clamp_resume_secs(&track, progress_secs);
 
         self.hydrate_current_track_metadata(idx, progress_secs);
         self.set_pending_resume_for_track(&track, progress_secs);
@@ -1522,6 +1549,8 @@ pub fn use_player_controller(
     let radio_task = use_signal(|| None::<dioxus_core::Task>);
     let station_registry = use_context::<Signal<radio::registry::StationRegistry>>();
     let playback_error = use_signal(|| None::<String>);
+    let spoken = use_context::<crate::use_spoken::SpokenStore>();
+    let spoken_paused_at = use_signal(|| None::<u64>);
 
     PlayerController {
         player,
@@ -1553,6 +1582,8 @@ pub fn use_player_controller(
         radio_task,
         station_registry,
         playback_error,
+        spoken,
+        spoken_paused_at,
     }
 }
 

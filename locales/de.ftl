@@ -597,6 +597,7 @@ replay_gain_preamp = Vorverstärkung
 replay_gain_fallback = Standardverstärkung
 # --- port/player ---
 sleep_timer_end_of_track = Ende des Titels
+sleep_timer_end_of_chapter = Ende des Kapitels
 sleep_timer_left = Stoppt in { $minutes } Min.
 listening_week = 7 Tage
 listening_month = 30 Tage

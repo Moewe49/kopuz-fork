@@ -13,7 +13,34 @@ pub enum SleepAfter {
     /// Pause when the current track changes. `armed` is the id of the track
     /// that was playing when armed; `None` until a track starts.
     EndOfTrack { armed: Option<String> },
+    /// Pause when the current chapter of a podcast episode / audiobook file ends
+    /// (chapters: `reader::audiobook::chapters` and the episode's `podcast:chapters`).
+    /// Without chapters, and in the last chapter of a track, this is the end of the track.
+    /// `armed` as for `EndOfTrack`.
+    EndOfChapter { armed: Option<String> },
 }
+
+impl SleepAfter {
+    /// The player task must stop (instead of advancing) when the current track ends.
+    pub fn stops_at_track_end(&self) -> bool {
+        matches!(
+            self,
+            SleepAfter::EndOfTrack { .. } | SleepAfter::EndOfChapter { .. }
+        )
+    }
+
+    /// The same timer, armed on track `id` (only meaningful for the end-of-* variants).
+    pub fn with_armed(&self, id: String) -> SleepAfter {
+        match self {
+            SleepAfter::EndOfChapter { .. } => SleepAfter::EndOfChapter { armed: Some(id) },
+            SleepAfter::EndOfTrack { .. } => SleepAfter::EndOfTrack { armed: Some(id) },
+            SleepAfter::Deadline(d) => SleepAfter::Deadline(*d),
+        }
+    }
+}
+
+/// How often the end-of-chapter timer looks at the position.
+const CHAPTER_TICK_MS: u64 = 250;
 
 /// `None` = timer off. Provided once in main.
 #[derive(Clone, Copy)]
@@ -127,11 +154,13 @@ pub fn next_action(state: &SleepAfter, current_track: Option<&str>, now: u64) ->
     match state {
         SleepAfter::Deadline(d) if now >= *d => SleepAction::Fire,
         SleepAfter::Deadline(_) => SleepAction::None,
-        SleepAfter::EndOfTrack { armed: None } => match current_track {
-            Some(id) => SleepAction::Arm(id.to_string()),
-            None => SleepAction::None,
-        },
-        SleepAfter::EndOfTrack { armed: Some(a) } => match current_track {
+        SleepAfter::EndOfTrack { armed: None } | SleepAfter::EndOfChapter { armed: None } => {
+            match current_track {
+                Some(id) => SleepAction::Arm(id.to_string()),
+                None => SleepAction::None,
+            }
+        }
+        SleepAfter::EndOfTrack { armed: Some(a) } | SleepAfter::EndOfChapter { armed: Some(a) } => match current_track {
             Some(id) if id != a => SleepAction::Fire,
             _ => SleepAction::None,
         },
@@ -152,6 +181,7 @@ fn sync_android(state: &Option<SleepAfter>) {
     let (deadline, eot) = match state {
         Some(SleepAfter::Deadline(d)) => (*d, false),
         Some(SleepAfter::EndOfTrack { armed: Some(_) }) => (0, true),
+        // The engine only knows "end of track"; the chapter boundary is enforced here.
         _ => (0, false),
     };
     crate::android_exo::set_sleep(deadline, eot);
@@ -202,16 +232,16 @@ pub fn use_sleep_timer_driver(ctrl: PlayerController) {
         };
         match next_action(&s, track_id(&ctrl).as_deref(), now_secs()) {
             SleepAction::None => {}
-            SleepAction::Arm(id) => state.set(Some(SleepAfter::EndOfTrack { armed: Some(id) })),
+            SleepAction::Arm(id) => state.set(Some(s.with_armed(id))),
             SleepAction::Fire => {
                 // The track changed under an armed end-of-track timer. On
                 // Android the engine enforces it (pause-at-end), so a change
                 // it did not consume is a manual skip: follow the new track.
                 #[cfg(target_os = "android")]
-                if matches!(s, SleepAfter::EndOfTrack { .. }) {
+                if s.stops_at_track_end() {
                     if crate::android_exo::sleep_armed() {
                         if let Some(id) = track_id(&ctrl) {
-                            state.set(Some(SleepAfter::EndOfTrack { armed: Some(id) }));
+                            state.set(Some(s.with_armed(id)));
                         }
                     } else {
                         state.set(None); // engine already fired and paused
@@ -227,8 +257,11 @@ pub fn use_sleep_timer_driver(ctrl: PlayerController) {
         sync_android(&state.peek());
     });
 
-    // Deadline watchdog.
+    // Deadline watchdog (and, at a finer tick, the end-of-chapter check).
     use_future(move || async move {
+        // Chapter starts of the armed track, looked up once (the book lookup is not free).
+        let mut chapter_cache: Option<(String, Vec<u64>)> = None;
+        let mut tick_ms: u64 = 1000;
         // The state the engine was last seen holding armed. "Not armed" only
         // means "fired" for a state it had actually been armed with: a fresh
         // timer is pushed to the engine by the effect above, which may not
@@ -236,8 +269,14 @@ pub fn use_sleep_timer_driver(ctrl: PlayerController) {
         #[cfg(target_os = "android")]
         let mut engine_armed_for: Option<SleepAfter> = None;
         loop {
-            utils::sleep(std::time::Duration::from_secs(1)).await;
+            utils::sleep(std::time::Duration::from_millis(tick_ms)).await;
             let current = state.peek().clone();
+            tick_ms = if matches!(current, Some(SleepAfter::EndOfChapter { armed: Some(_) })) {
+                CHAPTER_TICK_MS
+            } else {
+                chapter_cache = None;
+                1000
+            };
             let Some(s) = current else {
                 #[cfg(target_os = "android")]
                 {
@@ -259,6 +298,26 @@ pub fn use_sleep_timer_driver(ctrl: PlayerController) {
             if matches!(s, SleepAfter::Deadline(d) if now_secs() >= d) {
                 state.set(None);
                 fire(ctrl, true).await;
+            } else if let SleepAfter::EndOfChapter { armed: Some(id) } = &s
+                && track_id(&ctrl).as_deref() == Some(id.as_str())
+                && *ctrl.is_playing.peek()
+            {
+                if chapter_cache.as_ref().map(|(c, _)| c) != Some(id) {
+                    chapter_cache = Some((id.clone(), ctrl.current_chapter_starts()));
+                }
+                let starts = chapter_cache.as_ref().map_or(&[][..], |(_, s)| s.as_slice());
+                let position_ms = (ctrl.displayed_progress_secs_f64().max(0.0) * 1000.0) as u64;
+                if crate::spoken_playback::pause_at_chapter_end(
+                    starts,
+                    position_ms,
+                    *ctrl.current_song_duration.peek(),
+                    ctrl.effective_playback_speed(),
+                    CHAPTER_TICK_MS,
+                ) {
+                    state.set(None);
+                    chapter_cache = None;
+                    fire(ctrl, false).await;
+                }
             }
         }
     });
@@ -342,6 +401,33 @@ mod tests {
     fn fade_scales_current_volume() {
         assert_eq!(fade_volume(0.8, 0, 8), 0.0);
         assert!((fade_volume(0.8, 4, 8) - 0.4).abs() < 1e-6);
+    }
+
+    #[test]
+    fn end_of_chapter_arms_then_fires_on_track_change() {
+        let s = SleepAfter::EndOfChapter { armed: None };
+        assert_eq!(next_action(&s, None, 0), SleepAction::None);
+        assert_eq!(next_action(&s, Some("a"), 0), SleepAction::Arm("a".into()));
+        let s = s.with_armed("a".into());
+        assert_eq!(
+            s,
+            SleepAfter::EndOfChapter {
+                armed: Some("a".into())
+            }
+        );
+        assert_eq!(next_action(&s, Some("a"), 0), SleepAction::None);
+        assert_eq!(next_action(&s, Some("b"), 0), SleepAction::Fire);
+    }
+
+    #[test]
+    fn only_the_end_of_variants_stop_at_a_track_end() {
+        assert!(SleepAfter::EndOfTrack { armed: None }.stops_at_track_end());
+        assert!(SleepAfter::EndOfChapter { armed: None }.stops_at_track_end());
+        assert!(!SleepAfter::Deadline(5).stops_at_track_end());
+        assert_eq!(
+            SleepAfter::Deadline(5).with_armed("x".into()),
+            SleepAfter::Deadline(5)
+        );
     }
 
     #[test]

@@ -92,6 +92,11 @@ impl PlayerController {
             "jellyfin" | "subsonic" | "custom" | "ytmusic" | "soundcloud"
         );
 
+        if scheme == reader::spoken::PODCAST_PATH_SCHEME {
+            self.play_podcast(req);
+            return;
+        }
+
         if !(is_server_item || is_radio_item) {
             self.play_local_file(req);
             return;
@@ -103,6 +108,7 @@ impl PlayerController {
             stream_id: parts.next().unwrap_or("").to_string(),
             is_radio_item,
             is_soundcloud_item,
+            podcast: None,
         };
 
         // Check offline cache first
@@ -122,8 +128,18 @@ impl PlayerController {
         allow_crossfade: bool,
         current_gen: usize,
     ) -> PlayRequest {
-        let (restore_seek_secs, clear_pending_resume_on_success) = self.pending_resume_seek(&track);
+        let (pending_seek_secs, clear_pending_resume_on_success) = self.pending_resume_seek(&track);
+        // Podcasts / audiobooks resume from the store (queue-restore positions are kept and
+        // get the smart rewind too); music keeps the controller's own resume position.
+        let restore_seek_secs = if reader::spoken::is_spoken(&track) {
+            self.spoken_start_secs(&track, pending_seek_secs)
+        } else {
+            pending_seek_secs
+        };
+        // Crossfade configured seconds, or 0 when the outgoing or the incoming entry is spoken.
+        let crossfade_secs = self.crossfade_seconds_to(&track);
         let use_crossfade = allow_crossfade
+            && crossfade_secs > 0
             && self.should_crossfade()
             && restore_seek_secs.is_none_or(|secs| secs == 0);
         let outgoing_duration_secs = *self.current_song_duration.peek();
@@ -132,7 +148,7 @@ impl PlayerController {
         if !use_crossfade {
             self.clear_pending_crossfade_ui();
         }
-        let crossfade_duration = Duration::from_secs(self.config.peek().crossfade_seconds as u64);
+        let crossfade_duration = Duration::from_secs(u64::from(crossfade_secs));
         #[cfg(not(target_arch = "wasm32"))]
         let replay_gain = self.replay_gain_for(&track);
         #[cfg(not(target_arch = "wasm32"))]
@@ -194,6 +210,8 @@ impl PlayerController {
         (source, hint): OpenedSource,
         meta: NowPlayingMeta,
     ) -> Result<(), String> {
+        // Before the session starts, so the speed is part of it (music: back to 1.0).
+        self.apply_speed_for(&req.track);
         if req.use_crossfade {
             self.player
                 .write()
@@ -318,7 +336,10 @@ impl PlayerController {
             return;
         };
 
-        let meta = req.now_playing_meta(req.track.duration, self.album_cover_path(&req.track));
+        let artwork = self
+            .spoken_cover_url(&req.track)
+            .or_else(|| self.album_cover_path(&req.track));
+        let meta = req.now_playing_meta(req.track.duration, artwork);
         if let Err(e) = self.engine_play(&req, opened, meta) {
             eprintln!("Playback error: {e}");
             self.report_local_failure(format!("Could not play \"{}\"", req.track.title));
@@ -348,12 +369,73 @@ impl PlayerController {
         if req.clear_pending_resume_on_success {
             self.clear_pending_resume();
         }
-        spawn(scrobbling::scrobble_local_track(
-            self.config,
-            self.play_generation,
-            req.track,
-            req.current_gen,
-        ));
+        // Audiobook files are real files but never music listens.
+        if reader::spoken::counts_as_music_listen(&req.track) {
+            spawn(scrobbling::scrobble_local_track(
+                self.config,
+                self.play_generation,
+                req.track,
+                req.current_gen,
+            ));
+        }
+    }
+
+    // ── podcast episodes ────────────────────────────────────────────────────
+
+    /// `podcast:<feed>:<episode>`: the downloaded file when there is one, else the enclosure
+    /// URL as a seekable stream. Anything unresolvable ends in a visible error.
+    #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+    fn play_podcast(&mut self, mut req: PlayRequest) {
+        let Some((feed_id, episode_id)) =
+            reader::spoken::parse_podcast_path(&req.track.path.to_string_lossy())
+        else {
+            self.report_podcast_failure(&req, "This episode reference is invalid.");
+            return;
+        };
+
+        // Chapters come from a separate JSON file, fetched once per episode.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.fetch_podcast_chapters(&feed_id, &episode_id);
+
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(file) = self.spoken.downloaded_file(&feed_id, &episode_id) {
+            // The queue keeps the `podcast:` path; only this start plays the file.
+            req.track.path = file;
+            self.play_local_file(req);
+            return;
+        }
+
+        let Some(episode) = self.spoken.episode(&feed_id, &episode_id) else {
+            self.report_podcast_failure(&req, "This episode is no longer in the subscription.");
+            return;
+        };
+        let Some(url) = crate::spoken_playback::podcast_media_url(&episode) else {
+            self.report_podcast_failure(&req, "This episode has no playable address.");
+            return;
+        };
+        let cover_url = self.spoken_cover_url(&req.track).unwrap_or_default();
+        let item = StreamItem {
+            id: episode_id,
+            stream_id: String::new(),
+            is_radio_item: false,
+            is_soundcloud_item: false,
+            podcast: Some(super::stream::PodcastStream {
+                url,
+                cover_url,
+                extension: crate::spoken_playback::audio_extension_hint(
+                    &episode.enclosure_type,
+                    &episode.enclosure_url,
+                ),
+            }),
+        };
+        self.play_stream(req, item);
+    }
+
+    fn report_podcast_failure(&mut self, req: &PlayRequest, message: &str) {
+        self.playback_error
+            .set(Some(format!("Could not play \"{}\": {message}", req.track.title)));
+        self.is_playing.set(false);
+        self.fail_loading();
     }
 
     /// Cover file of `track`'s album in the library, for local-file artwork.

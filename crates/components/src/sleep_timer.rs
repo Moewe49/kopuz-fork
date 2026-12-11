@@ -2,6 +2,7 @@
 //! (app-level context), so the countdown survives switching bottombar styles.
 
 use dioxus::prelude::*;
+use hooks::PlayerController;
 use hooks::sleep_timer::{SleepAfter, SleepTimerState, now_secs, remaining_minutes};
 
 const CHOICES_MIN: [u64; 5] = [15, 30, 45, 60, 90];
@@ -10,6 +11,7 @@ const CHOICES_MIN: [u64; 5] = [15, 30, 45, 60, 90];
 #[component]
 pub fn SleepTimerButton(#[props(default = false)] large: bool) -> Element {
     let mut state = use_context::<SleepTimerState>().0;
+    let ctrl = use_context::<PlayerController>();
     let mut open = use_signal(|| false);
     // Only a clock tick to refresh the countdown while the menu/badge shows.
     let mut tick = use_signal(|| 0u32);
@@ -25,6 +27,13 @@ pub fn SleepTimerButton(#[props(default = false)] large: bool) -> Element {
 
     let current = state.read().clone();
     let is_eot = matches!(current, Some(SleepAfter::EndOfTrack { .. }));
+    let is_eoc = matches!(current, Some(SleepAfter::EndOfChapter { .. }));
+    // "End of chapter" is only offered while a podcast episode / audiobook plays.
+    let spoken_playing = ctrl
+        .current_track_snapshot
+        .read()
+        .as_ref()
+        .is_some_and(|t| hooks::spoken_policy::kind_of(t).is_some());
     let remaining_min = match &current {
         Some(SleepAfter::Deadline(d)) => Some(remaining_minutes(*d, now_secs())).filter(|m| *m > 0),
         _ => None,
@@ -59,6 +68,7 @@ pub fn SleepTimerButton(#[props(default = false)] large: bool) -> Element {
     let title = match remaining_min {
         Some(m) => i18n::t_with("sleep_timer_left", &[("minutes", m.to_string())]),
         None if is_eot => i18n::t("sleep_timer_end_of_track"),
+        None if is_eoc => i18n::t("sleep_timer_end_of_chapter"),
         None => i18n::t("sleep_timer"),
     };
 
@@ -80,7 +90,7 @@ pub fn SleepTimerButton(#[props(default = false)] large: bool) -> Element {
                     span { class: "absolute -top-1 -right-1 text-[8px] font-bold text-indigo-300",
                         "{min}"
                     }
-                } else if is_eot {
+                } else if is_eot || is_eoc {
                     i { class: "fa-solid fa-flag-checkered absolute -top-0.5 -right-0.5 text-[8px] text-indigo-300" }
                 }
             }
@@ -109,6 +119,16 @@ pub fn SleepTimerButton(#[props(default = false)] large: bool) -> Element {
                             open.set(false);
                         },
                         {i18n::t("sleep_timer_end_of_track")}
+                    }
+                    if spoken_playing {
+                        button {
+                            class: "{row} text-white/80 hover:bg-white/10 transition-colors",
+                            onclick: move |_| {
+                                state.set(Some(SleepAfter::EndOfChapter { armed: None }));
+                                open.set(false);
+                            },
+                            {i18n::t("sleep_timer_end_of_chapter")}
+                        }
                     }
                     if active {
                         button {

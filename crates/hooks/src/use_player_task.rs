@@ -418,6 +418,8 @@ pub fn use_player_task(ctrl: PlayerController) {
             #[cfg(not(target_os = "android"))]
             let mut last_progress_secs: u64 = u64::MAX;
             let mut prev_playing = false;
+            // Last whole-second position handed to the spoken-progress store.
+            let mut last_spoken_progress_secs: u64 = u64::MAX;
             #[cfg(not(target_os = "android"))]
             let mut crossfade_triggered_for_gen: Option<usize> = None;
             // How many tracks in a row have "finished" almost the instant they
@@ -566,10 +568,9 @@ pub fn use_player_task(ctrl: PlayerController) {
                     // right at the boundary, like the normal end-of-track path does.
                     let eot_timer = try_consume_context::<crate::sleep_timer::SleepTimerState>()
                         .filter(|s| {
-                            matches!(
-                                *s.0.peek(),
-                                Some(crate::sleep_timer::SleepAfter::EndOfTrack { .. })
-                            )
+                            s.0.peek()
+                                .as_ref()
+                                .is_some_and(crate::sleep_timer::SleepAfter::stops_at_track_end)
                         });
                     if let Some(mut s) = eot_timer {
                         s.0.set(None);
@@ -822,6 +823,16 @@ pub fn use_player_task(ctrl: PlayerController) {
                     last_now_playing_refresh = web_time::Instant::now();
                 }
 
+                // Podcast / audiobook: write the position into the store (it throttles the
+                // disk writes). Once per displayed second; music returns immediately.
+                if is_playing {
+                    let shown = *ctrl.current_song_progress.peek();
+                    if shown != last_spoken_progress_secs {
+                        last_spoken_progress_secs = shown;
+                        ctrl.record_spoken_progress(false);
+                    }
+                }
+
                 if is_playing {
                     #[cfg(not(target_os = "android"))]
                     let duration = *ctrl.current_song_duration.read();
@@ -862,6 +873,7 @@ pub fn use_player_task(ctrl: PlayerController) {
                         let near_end = duration == 0
                             || (duration > 0 && remaining <= AUTORADIO_PREFETCH_LEAD_SECS);
                         if config.read().autoradio
+                            && ctrl.current_spoken_ref().is_none()
                             && loop_none
                             && is_last
                             && !is_endless
@@ -1030,9 +1042,8 @@ pub fn use_player_task(ctrl: PlayerController) {
                         let sleep_eot =
                             try_consume_context::<crate::sleep_timer::SleepTimerState>()
                                 .is_some_and(|s| {
-                                    matches!(
-                                        *s.0.peek(),
-                                        Some(crate::sleep_timer::SleepAfter::EndOfTrack { .. })
+                                    s.0.peek().as_ref().is_some_and(
+                                        crate::sleep_timer::SleepAfter::stops_at_track_end,
                                     )
                                 });
                         // Keep the next local track queued in the engine for a gapless
@@ -1044,6 +1055,7 @@ pub fn use_player_task(ctrl: PlayerController) {
                             && duration > 0
                             && pos_secs < duration
                             && ctrl.should_crossfade()
+                            && ctrl.crossfade_allowed_for_next()
                             && ctrl.has_next_track()
                             && remaining_secs <= config.read().crossfade_seconds as u64
                             && crossfade_triggered_for_gen != Some(current_gen);
@@ -1152,9 +1164,8 @@ pub fn use_player_task(ctrl: PlayerController) {
                                     crate::sleep_timer::SleepTimerState,
                                 >()
                                 .filter(|s| {
-                                    matches!(
-                                        *s.0.peek(),
-                                        Some(crate::sleep_timer::SleepAfter::EndOfTrack { .. })
+                                    s.0.peek().as_ref().is_some_and(
+                                        crate::sleep_timer::SleepAfter::stops_at_track_end,
                                     )
                                 });
                                 if let Some(mut s) = eot_timer {
