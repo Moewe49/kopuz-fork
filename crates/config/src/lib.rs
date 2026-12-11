@@ -575,7 +575,7 @@ pub struct PlayRecord {
     pub last_played: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     #[serde(default)]
     pub server: Option<MusicServer>,
@@ -784,7 +784,7 @@ pub struct AppConfig {
     pub romanize_lyrics: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub struct MusicServer {
     pub name: String,
     pub url: String,
@@ -813,6 +813,136 @@ pub struct MusicServer {
     /// path on Windows.
     #[serde(default)]
     pub yt_manual: bool,
+}
+
+/// Debug output for a credential: never the value, only whether one is set.
+struct Redacted(bool);
+
+impl std::fmt::Debug for Redacted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0 { "<redacted>" } else { "<empty>" })
+    }
+}
+
+// Manual Debug impls: these types carry tokens, passwords and API secrets that must not end
+// up in logs. Serde output is unaffected.
+impl std::fmt::Debug for MusicServer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MusicServer")
+            .field("name", &self.name)
+            .field("url", &self.url)
+            .field("service", &self.service)
+            .field("access_token", &Redacted(self.access_token.is_some()))
+            .field("user_id", &self.user_id)
+            .field("id", &self.id)
+            .field("yt_browser", &self.yt_browser)
+            .field("yt_anonymous", &self.yt_anonymous)
+            .field("yt_manual", &self.yt_manual)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for SavedServer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SavedServer")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("url", &self.url)
+            .field("service", &self.service)
+            .field("yt_browser", &self.yt_browser)
+            .field("yt_anonymous", &self.yt_anonymous)
+            .field("yt_manual", &self.yt_manual)
+            .field("yt_saved_cookies", &Redacted(self.yt_saved_cookies.is_some()))
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for AppConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let secret = |s: &str| Redacted(!s.is_empty());
+        f.debug_struct("AppConfig")
+            .field("server", &self.server)
+            .field("servers", &self.servers)
+            .field("active_source", &self.active_source)
+            .field("source_explicitly_set", &self.source_explicitly_set)
+            .field("music_directory", &self.music_directory)
+            .field("theme", &self.theme)
+            .field("device_id", &self.device_id)
+            .field("discord_presence", &self.discord_presence)
+            .field("discord_presence_paused", &self.discord_presence_paused)
+            .field("sort_order", &self.sort_order)
+            .field("artist_view_order", &self.artist_view_order)
+            .field("listen_counts_len", &self.listen_counts.len())
+            .field("play_history_len", &self.play_history.len())
+            .field("audio_analysis", &self.audio_analysis)
+            .field("relay_url", &self.relay_url)
+            .field("relay_token", &secret(&self.relay_token))
+            .field("musicbrainz_token", &secret(&self.musicbrainz_token))
+            .field("lastfm_api_key", &secret(&self.lastfm_api_key))
+            .field("lastfm_api_secret", &secret(&self.lastfm_api_secret))
+            .field("lastfm_session_key", &secret(&self.lastfm_session_key))
+            .field("search_source", &self.search_source)
+            .field("yt_auto_refresh", &self.yt_auto_refresh)
+            .field(
+                "yt_oauth_refresh_token",
+                &secret(&self.yt_oauth_refresh_token),
+            )
+            .field("yt_oauth_client_id", &self.yt_oauth_client_id)
+            .field(
+                "yt_oauth_client_secret",
+                &secret(&self.yt_oauth_client_secret),
+            )
+            .field("language", &self.language)
+            .field("reduce_animations", &self.reduce_animations)
+            .field("auto_check_updates", &self.auto_check_updates)
+            .field("autoradio", &self.autoradio)
+            .field("show_source_toggle", &self.show_source_toggle)
+            .field("sidebar_order", &self.sidebar_order)
+            .field("volume", &self.volume)
+            .field("volume_scroll_step", &self.volume_scroll_step)
+            .field("crossfade_seconds", &self.crossfade_seconds)
+            .field("custom_themes", &self.custom_themes)
+            .field("back_behavior", &self.back_behavior)
+            .field("channel_mode", &self.channel_mode)
+            .field("equalizer", &self.equalizer)
+            .field("ytdlp_output_dir", &self.ytdlp_output_dir)
+            .field("ytdlp_options", &self.ytdlp_options)
+            .field("ytdlp_history_len", &self.ytdlp_history.len())
+            .field("titlebar_mode", &self.titlebar_mode)
+            .field("window_width", &self.window_width)
+            .field("window_height", &self.window_height)
+            .field("window_maximized", &self.window_maximized)
+            .field("offline_quality", &self.offline_quality)
+            .field("offline_tracks_len", &self.offline_tracks.len())
+            .field("download_directory", &self.download_directory)
+            .field("player_bar_position", &self.player_bar_position)
+            .field("ui_style", &self.ui_style)
+            .field("hero_height", &self.hero_height)
+            .field("home_sections", &self.home_sections)
+            .field("home_sections_version", &self.home_sections_version)
+            .field("recently_played_len", &self.recently_played.len())
+            .field(
+                "recently_played_server_len",
+                &self.recently_played_server.len(),
+            )
+            .field("listen_now_style", &self.listen_now_style)
+            .field("artist_photo_source", &self.artist_photo_source)
+            .field("auto_fetch_covers", &self.auto_fetch_covers)
+            .field("cover_fetch_strategy", &self.cover_fetch_strategy)
+            .field("radio_registries", &self.radio_registries)
+            .field("prefer_local_lyrics", &self.prefer_local_lyrics)
+            .field("onboarded", &self.onboarded)
+            .field("show_quality_column", &self.show_quality_column)
+            .field("show_audio_quality", &self.show_audio_quality)
+            .field("replay_gain", &self.replay_gain)
+            .field("show_sidebar_playlists", &self.show_sidebar_playlists)
+            .field("sidebar_playlist_covers", &self.sidebar_playlist_covers)
+            .field("lyrics_offset_ms", &self.lyrics_offset_ms)
+            .field("lyrics_track_offsets_len", &self.lyrics_track_offsets.len())
+            .field("prefer_word_synced_lyrics", &self.prefer_word_synced_lyrics)
+            .field("romanize_lyrics", &self.romanize_lyrics)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -894,7 +1024,7 @@ impl MusicServer {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub struct SavedServer {
     pub id: String,
     pub name: String,
@@ -1320,6 +1450,7 @@ impl AppConfig {
                     config.migrate_registry_paths();
                     config.migrate_servers();
                     config.sanitize_lyrics_offsets();
+                    config.sanitize_ranges();
                     config
                 }
                 Err(e) => {
@@ -1361,6 +1492,10 @@ impl AppConfig {
     }
 }
 
+/// Bounds of the draggable home hero (matches the resize handle in the pages crate).
+const MIN_HERO_HEIGHT: u32 = 140;
+const MAX_HERO_HEIGHT: u32 = 800;
+
 /// Largest lyrics timing offset (global or per track) in either direction, in ms.
 pub const LYRICS_OFFSET_LIMIT_MS: i32 = 5000;
 /// Cap on stored per-track offsets so a hand-edited config cannot grow without bound.
@@ -1398,6 +1533,22 @@ impl AppConfig {
         {
             self.lyrics_track_offsets.insert(track_key.to_string(), ms);
         }
+    }
+
+    /// config.json is user-editable: keep numeric settings inside the ranges the UI allows
+    /// (non-finite values fall back to the default).
+    fn sanitize_ranges(&mut self) {
+        self.volume = if self.volume.is_finite() {
+            self.volume.clamp(0.0, 1.0)
+        } else {
+            default_volume()
+        };
+        self.volume_scroll_step = if self.volume_scroll_step.is_finite() {
+            self.volume_scroll_step.clamp(0.01, 0.5)
+        } else {
+            default_volume_scroll_step()
+        };
+        self.hero_height = self.hero_height.clamp(MIN_HERO_HEIGHT, MAX_HERO_HEIGHT);
     }
 
     /// config.json is user-editable: clamp offsets, drop zero entries, bound the map size.
@@ -1459,6 +1610,38 @@ mod lyrics_offset_tests {
         if let Some(v) = c.lyrics_track_offsets.get("big") {
             assert_eq!(*v, -LYRICS_OFFSET_LIMIT_MS);
         }
+    }
+
+    #[test]
+    fn sanitize_ranges_clamps_volume_and_hero() {
+        let mut c = AppConfig::default();
+        c.volume = 7.5;
+        c.volume_scroll_step = f32::NAN;
+        c.hero_height = 5;
+        c.sanitize_ranges();
+        assert_eq!(c.volume, 1.0);
+        assert_eq!(c.volume_scroll_step, 0.05);
+        assert_eq!(c.hero_height, MIN_HERO_HEIGHT);
+        c.volume = -1.0;
+        c.hero_height = 100_000;
+        c.sanitize_ranges();
+        assert_eq!(c.volume, 0.0);
+        assert_eq!(c.hero_height, MAX_HERO_HEIGHT);
+    }
+
+    #[test]
+    fn debug_redacts_credentials() {
+        let mut c = AppConfig::default();
+        c.relay_token = "super-secret-relay".into();
+        c.lastfm_session_key = "sk-123".into();
+        let mut s = MusicServer::new("n".into(), "http://x".into());
+        s.access_token = Some("tok-abc".into());
+        c.server = Some(s);
+        let dbg = format!("{c:?}");
+        assert!(!dbg.contains("super-secret-relay"));
+        assert!(!dbg.contains("sk-123"));
+        assert!(!dbg.contains("tok-abc"));
+        assert!(dbg.contains("<redacted>"));
     }
 
     #[test]

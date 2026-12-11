@@ -94,11 +94,13 @@ pub fn BottombarModern(
                     }
                     button {
                         class: "w-11 h-11 flex items-center justify-center text-white text-xl active:scale-90 transition-transform",
+                        "aria-label": if *is_playing.read() { i18n::t("player_pause") } else { i18n::t("play") },
                         onclick: move |evt| { evt.stop_propagation(); ctrl.toggle(); },
                         i { class: if *is_playing.read() { "fa-solid fa-pause" } else { "fa-solid fa-play ml-1" } }
                     }
                     button {
                         class: "w-11 h-11 flex items-center justify-center text-white text-lg active:scale-90 transition-transform",
+                        "aria-label": i18n::t("player_next"),
                         onclick: move |evt| { evt.stop_propagation(); ctrl.play_next(); },
                         i { class: "fa-solid fa-forward-step" }
                     }
@@ -145,16 +147,19 @@ pub fn BottombarModern(
                 }
                 button {
                     class: "w-7 h-7 flex items-center justify-center text-slate-400 hover:text-white transition-all active:scale-90",
+                    "aria-label": i18n::t("player_previous"),
                     onclick: move |_| ctrl.play_prev(),
                     i { class: "fa-solid fa-backward-step text-sm" }
                 }
                 button {
                     class: "w-8 h-8 flex items-center justify-center rounded-full bg-white/10 hover:bg-white/20 text-white transition-all active:scale-95",
+                    "aria-label": if *is_playing.read() { i18n::t("player_pause") } else { i18n::t("play") },
                     onclick: move |_| ctrl.toggle(),
                     i { class: if *is_playing.read() { "fa-solid fa-pause text-xs" } else { "fa-solid fa-play text-xs ml-0.5" } }
                 }
                 button {
                     class: "w-7 h-7 flex items-center justify-center text-slate-400 hover:text-white transition-all active:scale-90",
+                    "aria-label": i18n::t("player_next"),
                     onclick: move |_| ctrl.play_next(),
                     i { class: "fa-solid fa-forward-step text-sm" }
                 }
@@ -393,6 +398,7 @@ pub fn BottombarModern(
                 }
                 button {
                     class: "w-7 h-7 flex items-center justify-center text-slate-500 hover:text-white transition-colors",
+                    "aria-label": i18n::t("player_fullscreen"),
                     onclick: move |_| is_fullscreen.set(true),
                     i { class: "fa-solid fa-up-right-and-down-left-from-center text-[10px]" }
                 }

@@ -72,7 +72,10 @@ object YtRefresh {
     @SuppressLint("SetJavaScriptEnabled")
     private fun setup(context: Context) {
         if (webView != null) return
-        val web = WebView(context)
+        // applicationContext: this WebView lives in a static field for background
+        // work, so it must not pin the Activity. Attaching to the Activity content
+        // view below still uses the original `context`.
+        val web = WebView(context.applicationContext)
         web.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true

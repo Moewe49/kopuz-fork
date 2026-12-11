@@ -102,7 +102,10 @@ object YtLogin {
         dialog.setCancelable(true)
         dialog.setOnDismissListener {
             active = false
-            web.destroy()
+            // Defer: dismiss() can run from inside the WebViewClient callbacks below
+            // (onPageFinished / onRenderProcessGone); destroying the WebView from its
+            // own callback is unsafe, so let the callback return first.
+            Handler(Looper.getMainLooper()).post { web.destroy() }
             // If the user backed out before we captured a session, report a cancel
             // so the Rust side stops waiting.
             if (!finished) {

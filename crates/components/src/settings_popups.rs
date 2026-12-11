@@ -536,10 +536,10 @@ fn ServerServiceFields(
                                         },
                                         if *inapp_busy.read() {
                                             i { class: "fa-solid fa-arrows-rotate fa-spin" }
-                                            "Waiting for sign-in…"
+                                            "{i18n::t(\"profile_add_waiting\")}"
                                         } else {
                                             i { class: "fa-brands fa-google" }
-                                            "Sign in with Google"
+                                            "{i18n::t(\"profile_add_signin\")}"
                                         }
                                     }
                                     p { class: "text-[10px] text-white/40 mb-2",

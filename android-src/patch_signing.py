@@ -12,7 +12,7 @@ explicitly to a keystore committed in the repo and copied next to build.gradle.
 
 Appending a second `android { signingConfigs { ... } }` block is safe: Gradle
 merges repeated extension blocks, and reconfiguring the always-present `debug`
-config just points it at our keystore (mirrors patch_gradle.py's approach).
+config just points it at our keystore (mirrors patch_gradle_deps() in crates/kopuz/build.rs).
 """
 import os
 import sys

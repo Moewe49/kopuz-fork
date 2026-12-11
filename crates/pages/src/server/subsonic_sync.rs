@@ -68,6 +68,14 @@ pub struct SubsonicLibraryData {
     pub artist_images: std::collections::HashMap<String, String>,
 }
 
+struct SyncInProgressGuard(Signal<Library>);
+
+impl Drop for SyncInProgressGuard {
+    fn drop(&mut self) {
+        let _ = self.0.try_write().map(|mut lib| lib.sync_in_progress = false);
+    }
+}
+
 pub async fn sync_server_library(
     mut library: Signal<Library>,
     config: Signal<AppConfig>,
@@ -98,6 +106,10 @@ pub async fn sync_server_library(
     info!("Starting server library sync for service: {:?}", service);
 
     library.write().sync_in_progress = true;
+    // Callers run this in a scoped task; if the page unmounts mid-sync the
+    // future is dropped and the code below never runs. The guard resets the
+    // flag on drop in that case (`try_write` so a dropped signal can't panic).
+    let _guard = SyncInProgressGuard(library);
     let result = sync_inner(
         service,
         &server_url,
@@ -418,6 +430,11 @@ async fn sync_inner(
                 Ok(t) => t,
                 Err(e) => {
                     info!("YT liked-songs fetch failed: {e}");
+                    // A full resync would clear the library below; on a failed
+                    // fetch keep the existing data and surface the error instead.
+                    if clear_first {
+                        return Err(e);
+                    }
                     Vec::new()
                 }
             };

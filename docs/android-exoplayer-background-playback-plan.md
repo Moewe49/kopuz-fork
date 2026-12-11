@@ -48,7 +48,7 @@ The ExoPlayer callbacks arrive on Kotlin threads. JNI handlers must **never** to
 
 ## Implementation checklist
 
-1. **Gradle:** add Media3 deps (`androidx.media3:media3-exoplayer`, `media3-session`, `media3-exoplayer-hls`/`-dash` if needed) via `patch_gradle.py`.
+1. **Gradle:** add Media3 deps (`androidx.media3:media3-exoplayer`, `media3-session`, `media3-exoplayer-hls`/`-dash` if needed) via `patch_gradle_deps()` in `crates/kopuz/build.rs`.
 2. **Kotlin `PlaybackService`** extends `androidx.media3.session.MediaSessionService`; build `ExoPlayer` + `MediaSession` in `onCreate`; `onGetSession` returns it. Media3 auto-manages the foreground notification (can replace the hand-rolled `MediaSessionHelper` notification). Add a `Player.Listener` that forwards transition/state/error to Rust JNI (`Java_com_temidaradev_kopuz_PlaybackService_native*`).
 3. **Kotlin command surface** (`@JvmStatic` on a companion / a bound `MediaController`) for play/setUpcoming/pause/resume/seek/stop, called from Rust JNI.
 4. **Rust `player::systemint::android` (new `exoplayer.rs`):** JNI wrappers for the commands + `extern "system"` callbacks that push breadcrumbs into a thread-safe queue the hooks crate drains.

@@ -38,6 +38,9 @@ use crate::toast::show_toast;
 /// too, but an idle tick only peeks a signal and sleeps again.
 const TICK_MS: u64 = 600;
 
+/// Set once the polling loop has been spawned; see [`use_jam_sync`].
+static LOOP_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn now_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -96,7 +99,12 @@ pub fn use_jam_sync(ctrl: PlayerController) -> JamState {
 
     use_effect(move || {
         // One long-lived loop for the app's life. It idles cheaply when no jam
-        // is joined, so there is no start/stop plumbing to get wrong.
+        // is joined, so there is no start/stop plumbing to get wrong. The flag
+        // is process-wide, so mounting this hook twice (or re-running the
+        // effect) can never start a second loop.
+        if LOOP_STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
         dioxus::core::spawn_forever(async move {
             loop {
                 utils::sleep(std::time::Duration::from_millis(TICK_MS)).await;

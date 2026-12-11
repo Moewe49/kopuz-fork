@@ -169,6 +169,7 @@ fn PlaybackControl(mut is_playing: Signal<bool>) -> Element {
                 class: "flex items-center gap-8",
                 button {
                     class: "text-white hover:text-white/80 transition-colors flex-shrink-0",
+                    "aria-label": i18n::t("player_previous"),
                     onclick: move |_| {
                         ctrl.play_prev();
                     },
@@ -176,6 +177,7 @@ fn PlaybackControl(mut is_playing: Signal<bool>) -> Element {
                 }
                 button {
                     class: "w-20 h-20 bg-white text-black hover:bg-white/90 rounded-full flex items-center justify-center transition-all flex-shrink-0 shadow-lg hover:scale-105 active:scale-95",
+                    "aria-label": if *is_playing.read() { i18n::t("player_pause") } else { i18n::t("play") },
                     onclick: move |_| {
                         ctrl.toggle();
                     },
@@ -183,6 +185,7 @@ fn PlaybackControl(mut is_playing: Signal<bool>) -> Element {
                 }
                 button {
                     class: "text-white hover:text-white/80 transition-colors flex-shrink-0",
+                    "aria-label": i18n::t("player_next"),
                     onclick: move |_| {
                         ctrl.play_next();
                     },
@@ -446,10 +449,6 @@ pub fn Fullscreen(
     mut persisted_volume: Signal<f32>,
     palette: Signal<Option<Vec<utils::color::Color>>>,
 ) -> Element {
-    if !*is_fullscreen.read() {
-        return rsx! { div {} };
-    }
-
     let ctrl = use_context::<PlayerController>();
     let config = use_context::<Signal<AppConfig>>();
     let favorites_store = use_context::<Signal<reader::FavoritesStore>>();
@@ -457,8 +456,15 @@ pub fn Fullscreen(
     let mut lyrics: Signal<Option<Option<utils::lyrics::Lyrics>>> = use_signal(|| None);
     let mut fetch_gen: Signal<u32> = use_signal(|| 0);
     let mut last_key: Signal<String> = use_signal(String::new);
+    let mut active_tab = use_signal(|| 0usize);
 
     use_effect(move || {
+        // Lyrics are only needed while the fullscreen view is showing; skip the
+        // work (and the network fetch) otherwise. Reading the flag re-runs this
+        // when fullscreen opens.
+        if !*is_fullscreen.read() {
+            return;
+        }
         let current_track = ctrl.current_track_snapshot.read().clone();
 
         let (title, artist, album, duration, track_path) = if let Some(track) = current_track {
@@ -527,6 +533,11 @@ pub fn Fullscreen(
         }
     });
 
+    // All hooks are above; bail out only now so the hook order never varies.
+    if !*is_fullscreen.read() {
+        return rsx! { div {} };
+    }
+
     let items = {
         let q = queue.read();
         let is_shuffle = *ctrl.shuffle.read();
@@ -558,7 +569,6 @@ pub fn Fullscreen(
         );
     });
 
-    let mut active_tab = use_signal(|| 0usize);
     if cfg!(target_os = "android") {
         let tab = *active_tab.read();
 
@@ -690,6 +700,7 @@ pub fn Fullscreen(
 
                     button {
                         class: "absolute top-8 left-8 text-white/30 hover:text-white transition-colors",
+                        "aria-label": i18n::t("close"),
                         onclick: move |_| is_fullscreen.set(false),
                         i { class: "fa-solid fa-chevron-down text-2xl" }
                     }

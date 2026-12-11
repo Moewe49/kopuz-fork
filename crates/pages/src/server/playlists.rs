@@ -570,7 +570,7 @@ pub fn JellyfinPlaylists(
                                     }
                                 }
                                 h3 { class: "text-xl font-bold text-white mb-1 truncate", title: "{playlist.name}", "{playlist.name}" }
-                                p { class: "text-sm text-slate-400", "Server • {total_tracks} tracks" }
+                                p { class: "text-sm text-slate-400", "{i18n::t(\"server\")} • {i18n::t_with(\"playlist_track_count\", &[(\"count\", total_tracks.to_string())])}" }
 
                                 button {
                                     class: "absolute top-4 right-4 w-8 h-8 rounded-full bg-black/40 border border-white/10 flex items-center justify-center text-white/60 hover:text-white hover:border-white/30 transition-colors opacity-0 group-hover:opacity-100",

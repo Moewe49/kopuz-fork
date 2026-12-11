@@ -76,10 +76,18 @@ pub fn extract_artwork(json: &Value, mapping: &FieldMapping) -> Option<String> {
         return None;
     }
 
-    if let Some(template) = &mapping.artwork_url_template {
-        Some(template.replace("{value}", &extracted))
+    let url = if let Some(template) = &mapping.artwork_url_template {
+        template.replace("{value}", &extracted)
     } else {
-        Some(extracted)
+        extracted
+    };
+
+    // Only http(s) artwork is accepted; file:, data:, javascript: etc. are dropped.
+    let lower = url.trim_start().to_ascii_lowercase();
+    if lower.starts_with("https://") || lower.starts_with("http://") {
+        Some(url)
+    } else {
+        None
     }
 }
 
@@ -221,6 +229,27 @@ mod tests {
         assert_eq!(
             extract_artwork(&json, &mapping),
             Some("https://cdn.example.com/image123.jpg".to_string())
+        );
+    }
+
+    #[test]
+    fn test_extract_artwork_rejects_non_http_schemes() {
+        let mapping = FieldMapping {
+            title: "title".into(),
+            artist: "artist".into(),
+            artwork_url: Some("cover".into()),
+            artwork_url_template: None,
+            artist_separator: None,
+            artist_array_field: None,
+        };
+        for bad in ["file:///etc/passwd", "data:image/png;base64,AAAA", "javascript:alert(1)", "image.jpg"] {
+            let json = serde_json::json!({ "cover": bad });
+            assert_eq!(extract_artwork(&json, &mapping), None, "{bad}");
+        }
+        let json = serde_json::json!({ "cover": "http://example.com/a.jpg" });
+        assert_eq!(
+            extract_artwork(&json, &mapping),
+            Some("http://example.com/a.jpg".to_string())
         );
     }
 

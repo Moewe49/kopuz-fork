@@ -336,7 +336,10 @@ pub fn JellyfinHome(
             if offline && !downloaded_album_ids.contains(&album.id) {
                 continue;
             }
-            if seen_titles.insert(album.title.trim().to_lowercase()) {
+            if seen_titles.insert((
+                album.title.trim().to_lowercase(),
+                album.artist.trim().to_lowercase(),
+            )) {
                 unique_albums.push(album);
             }
         }

@@ -187,6 +187,9 @@ pub fn pump() {
         let Some(state) = guard.as_mut() else {
             return;
         };
+        // Callers that timed out dropped their receiver; a reply that never
+        // arrives would otherwise leave its sender in the map forever.
+        state.pending.borrow_mut().retain(|_, reply| !reply.is_closed());
         while let Ok(req) = state.rx.try_recv() {
             let id = REQ_ID.fetch_add(1, Ordering::Relaxed);
             state.pending.borrow_mut().insert(id, req.reply);

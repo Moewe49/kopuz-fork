@@ -582,6 +582,9 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
             let service = server.service;
             let server_url = server.url.clone();
             let device_id = config.read().device_id.clone();
+            // The user may switch servers while the login request is in flight;
+            // remember which server this attempt belongs to.
+            let target_server_id = server.id.clone();
             let user = username();
             let pass = password();
 
@@ -596,14 +599,25 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
 
                 match result {
                     Ok(session) => {
-                        if let Some(server) = config.write().server.as_mut() {
-                            server.access_token = Some(session.access_token);
-                            server.user_id = Some(session.user_id);
-                        }
+                        let stored = {
+                            let mut cfg = config.write();
+                            match cfg.server.as_mut() {
+                                Some(server) if server.id == target_server_id => {
+                                    server.access_token = Some(session.access_token);
+                                    server.user_id = Some(session.user_id);
+                                    true
+                                }
+                                // Active server changed mid-login: drop the token
+                                // rather than attach it to the wrong server.
+                                _ => false,
+                            }
+                        };
                         username.set(String::new());
                         password.set(String::new());
-                        login_error.set(None);
-                        show_login.set(false);
+                        if stored {
+                            login_error.set(None);
+                            show_login.set(false);
+                        }
                     }
                     Err(e) => {
                         login_error.set(Some(i18n::t_with(

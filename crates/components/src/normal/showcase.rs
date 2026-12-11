@@ -169,7 +169,7 @@ pub fn ShowcaseNormal(props: ShowcaseProps) -> Element {
                          if props.on_download_all.is_some() || props.on_delete_all.is_some() {
                              button {
                                  class: "w-12 h-12 rounded-full border border-white/20 hover:border-white/40 text-white/70 hover:text-white flex items-center justify-center transition-colors",
-                                 title: if all_downloaded { "Remove downloads" } else { "Download all for offline playback" },
+                                 title: if all_downloaded { i18n::t("remove_downloads") } else { i18n::t("download_all_offline") },
                                  disabled: props.is_downloading_all,
                                  onclick: move |_| {
                                      if all_downloaded {

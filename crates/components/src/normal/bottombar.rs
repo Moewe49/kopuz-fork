@@ -95,11 +95,13 @@ pub fn BottombarNormal(
                     }
                     button {
                         class: "w-12 h-12 flex items-center justify-center text-white text-xl active:scale-90 transition-transform",
+                        "aria-label": if *is_playing.read() { i18n::t("player_pause") } else { i18n::t("play") },
                         onclick: move |evt| { evt.stop_propagation(); ctrl.toggle(); },
                         i { class: if *is_playing.read() { "fa-solid fa-pause" } else { "fa-solid fa-play ml-1" } }
                     }
                     button {
                         class: "w-12 h-12 flex items-center justify-center text-white text-lg active:scale-90 transition-transform",
+                        "aria-label": i18n::t("player_next"),
                         onclick: move |evt| { evt.stop_propagation(); ctrl.play_next(); },
                         i { class: "fa-solid fa-forward-step" }
                     }
@@ -200,16 +202,19 @@ pub fn BottombarNormal(
                     }
                     button {
                         class: "text-slate-400 hover:text-white transition-all active:scale-90",
+                        "aria-label": i18n::t("player_previous"),
                         onclick: move |_| ctrl.play_prev(),
                         i { class: "fa-solid fa-backward-step text-xl" }
                     }
                     button {
                         class: "w-10 h-10 bg-white rounded-full flex items-center justify-center text-black hover:scale-105 active:scale-95 transition-all",
+                        "aria-label": if *is_playing.read() { i18n::t("player_pause") } else { i18n::t("play") },
                         onclick: move |_| ctrl.toggle(),
                         i { class: if *is_playing.read() { "fa-solid fa-pause text-lg" } else { "fa-solid fa-play text-lg ml-0.5" } }
                     }
                     button {
                         class: "text-slate-400 hover:text-white transition-all active:scale-90",
+                        "aria-label": i18n::t("player_next"),
                         onclick: move |_| ctrl.play_next(),
                         i { class: "fa-solid fa-forward-step text-xl" }
                     }
@@ -378,6 +383,7 @@ pub fn BottombarNormal(
                 }
                 button {
                     class: "text-slate-400 hover:text-white",
+                    "aria-label": i18n::t("player_fullscreen"),
                     onclick: move |_| is_fullscreen.set(true),
                     i { class: "fa-solid fa-up-right-and-down-left-from-center text-xs" }
                 }

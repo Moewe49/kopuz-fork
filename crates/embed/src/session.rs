@@ -85,7 +85,12 @@ impl Embedder {
             .map_err(|e| Error::Inference(e.to_string()))?;
 
         let extract = |name: &str, width: usize| -> Result<Vec<f32>, Error> {
-            let (_, data) = outputs[name]
+            // `outputs[name]` panics when the model has no such output, and a
+            // model file is external input.
+            let value = outputs
+                .get(name)
+                .ok_or_else(|| Error::Inference(format!("model has no output named {name}")))?;
+            let (_, data) = value
                 .try_extract_tensor::<f32>()
                 .map_err(|e| Error::Inference(format!("{name}: {e}")))?;
             Ok(pool(data, width))

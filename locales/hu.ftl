@@ -689,3 +689,12 @@ profile_switch_to = Switch to
 profile_name_empty = The name cannot be empty.
 profile_action_failed = Could not change the profile: { $error }
 profile_busy = Please wait until the profile switch has finished.
+
+# Player controls (accessible labels)
+player_previous = Előző
+player_pause = Szünet
+player_next = Következő
+player_fullscreen = Teljes képernyő
+deselect_all_tracks = Összes szám kijelölésének törlése
+select_track = Szám kijelölése
+deselect_track = Szám kijelölésének törlése

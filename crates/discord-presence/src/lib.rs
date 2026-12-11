@@ -38,6 +38,10 @@ pub struct Presence {
     /// The last connect failure that was logged. A failure that repeats on
     /// every retry is logged once, not every five seconds for hours.
     last_failure: Mutex<Option<String>>,
+    /// Cached "a client is held", kept in step with `client`. Lets
+    /// [`Presence::is_connected`] answer without waiting on the client lock,
+    /// which a connect attempt holds for up to [`HANDSHAKE_TIMEOUT`].
+    connected: AtomicBool,
 }
 
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
@@ -81,6 +85,7 @@ impl Presence {
             last_used: Mutex::new(None),
             connecting: Arc::new(AtomicBool::new(false)),
             last_failure: Mutex::new(None),
+            connected: AtomicBool::new(false),
         })
     }
 
@@ -111,6 +116,7 @@ impl Presence {
             let _ = client.close();
         }
         *guard = None;
+        self.connected.store(false, Ordering::Release);
         // Reconnect now rather than sitting out the throttle: this is a
         // deliberate refresh, not a failed attempt.
         *self.last_attempt.lock().unwrap() = None;
@@ -144,6 +150,7 @@ impl Presence {
                 // handshakes that come too fast for the same app.
                 *self.last_used.lock().unwrap() = Some(Instant::now());
                 *guard = Some(client);
+                self.connected.store(true, Ordering::Release);
                 Ok(())
             }
             Err(reason) => {
@@ -233,13 +240,16 @@ impl Presence {
                 tracing::warn!("[discord] set_activity failed (pipe likely closed): {e}");
                 let _ = client.close();
                 *guard = None;
+                self.connected.store(false, Ordering::Release);
                 Err(e)
             }
         }
     }
 
     pub fn disconnect(&self) -> Result<(), Box<dyn std::error::Error>> {
-        if let Some(mut client) = self.client.lock().unwrap().take() {
+        let taken = self.client.lock().unwrap().take();
+        self.connected.store(false, Ordering::Release);
+        if let Some(mut client) = taken {
             client.close()?;
         }
         Ok(())
@@ -400,8 +410,14 @@ impl Presence {
     }
 
     /// True if we currently hold a live connection (does not attempt to connect).
+    /// Never waits: while a connect attempt or send holds the client lock this
+    /// reports the cached state instead of blocking the caller (the UI thread).
     pub fn is_connected(&self) -> bool {
-        self.client.lock().map(|g| g.is_some()).unwrap_or(false)
+        match self.client.try_lock() {
+            Ok(guard) => guard.is_some(),
+            Err(std::sync::TryLockError::WouldBlock) => self.connected.load(Ordering::Acquire),
+            Err(std::sync::TryLockError::Poisoned(_)) => false,
+        }
     }
 
     pub fn clear_activity(&self) -> Result<(), Box<dyn std::error::Error>> {
@@ -414,6 +430,7 @@ impl Presence {
         if let Err(e) = client.clear_activity() {
             let _ = client.close();
             *guard = None;
+            self.connected.store(false, Ordering::Release);
             return Err(Box::new(e));
         }
         Ok(())

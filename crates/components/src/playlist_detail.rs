@@ -79,6 +79,9 @@ pub fn PlaylistDetail(
         });
     });
 
+    // A missing playlist renders a placeholder, but only after every hook below
+    // has run, so the hook order is the same on every render.
+    let mut not_found = false;
     let (playlist_name, local_tracks_paths, is_jellyfin, playlist_custom_cover, playlist_image_tag) =
         if let Some(p) = store.playlists.iter().find(|p| p.id == playlist_id) {
             (
@@ -101,7 +104,8 @@ pub fn PlaylistDetail(
                 p.image_tag.clone(),
             )
         } else {
-            return rsx! { div { "{i18n::t(\"playlist_not_found\")}" } };
+            not_found = true;
+            (String::new(), vec![], false, None, None::<String>)
         };
 
     let lib = library.read();
@@ -370,6 +374,9 @@ pub fn PlaylistDetail(
     let mut confirm_delete = use_signal(|| false);
     let mut delete_busy = use_signal(|| false);
     let mut delete_error = use_signal(|| None::<String>);
+    if not_found {
+        return rsx! { div { "{i18n::t(\"playlist_not_found\")}" } };
+    }
     let pid_for_delete = playlist_id;
     let is_local_playlist = !is_jellyfin;
 

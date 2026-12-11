@@ -140,7 +140,10 @@ fn resolve_blocking(
         ua.to_string()
     };
 
-    eprintln!("[yt-dlp] resolved {url} (format_id={format_id} ext={ext} abr={abr:?})");
+    // The signed googlevideo URL carries credentials-equivalent query params
+    // (signature, ip, pot, ...) — log only scheme/host/path.
+    let url_for_log = url.split(['?', '#']).next().unwrap_or("");
+    eprintln!("[yt-dlp] resolved {url_for_log} (format_id={format_id} ext={ext} abr={abr:?})");
 
     Ok(YtStreamInfo {
         url,
