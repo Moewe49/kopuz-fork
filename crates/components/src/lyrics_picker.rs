@@ -157,6 +157,8 @@ pub fn LyricsPicker(
             },
             div {
                 class: "popup",
+                role: "dialog",
+                "aria-modal": "true",
                 style: "max-width: 640px; width: 100%; max-height: 90vh;",
                 onclick: |e| e.stop_propagation(),
 

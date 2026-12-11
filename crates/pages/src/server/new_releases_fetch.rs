@@ -140,10 +140,17 @@ pub async fn refresh_detached(
     if REFRESHING.swap(true, Ordering::AcqRel) {
         return load_cache().items;
     }
+    // Released on drop so a panic inside the refresh cannot leave the flag set
+    // and silently disable every later refresh.
+    struct RefreshGuard;
+    impl Drop for RefreshGuard {
+        fn drop(&mut self) {
+            REFRESHING.store(false, Ordering::Release);
+        }
+    }
     let handle = tokio::spawn(async move {
-        let items = load_or_refresh(cookies, source, affinity).await;
-        REFRESHING.store(false, Ordering::Release);
-        items
+        let _guard = RefreshGuard;
+        load_or_refresh(cookies, source, affinity).await
     });
     handle.await.unwrap_or_default()
 }

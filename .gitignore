@@ -27,3 +27,7 @@ devenv.local.yaml
 
 # PR comments log
 pr_comments.txt
+
+# Python bytecode (android-src patch scripts)
+__pycache__/
+*.pyc

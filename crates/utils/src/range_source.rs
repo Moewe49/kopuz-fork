@@ -248,7 +248,7 @@ impl RangeStreamSource {
                 .header("Range", format!("bytes={start}-{end}"))
                 .send();
             match result {
-                Ok(resp) if resp.status().is_success() => {
+                Ok(resp) if resp.status().is_success() && body_starts_at(&resp, start) => {
                     let bytes = resp.bytes().map_err(IoError::other)?;
                     self.cache.insert(start, bytes.to_vec());
                     return Ok(());
@@ -338,6 +338,17 @@ impl Seek for RangeStreamSource {
         }
         self.pos = new_pos as u64;
         Ok(self.pos)
+    }
+}
+
+/// Whether a successful response body really begins at byte `start`. A server that ignores
+/// `Range` answers 200 with the whole file, which is only valid as the window at offset 0;
+/// caching it under any other offset would feed the decoder the wrong bytes.
+fn body_starts_at(resp: &reqwest::blocking::Response, start: u64) -> bool {
+    if resp.status().as_u16() == 206 {
+        header_content_range(resp).is_none_or(|r| r.start == start)
+    } else {
+        start == 0
     }
 }
 

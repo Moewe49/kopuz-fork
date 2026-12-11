@@ -1453,13 +1453,17 @@ pub fn RelaySetting(config: Signal<config::AppConfig>) -> Element {
         // leave the result unreported.
         dioxus::core::spawn_forever(async move {
             let result = relay::client::check(&conf).await;
-            busy.set(false);
             // The error types spell out what to check; none of them carries
             // the token, which must not reach a status line or a log.
-            status.set(match result {
+            let text = match result {
                 Ok(()) => "Connected.".to_string(),
                 Err(e) => e.to_string(),
-            });
+            };
+            // `busy`/`status` belong to this component: if the settings screen
+            // was left mid-check they are already freed, and a plain `set`
+            // would panic. `try_write` just skips them in that case.
+            let _ = busy.try_write().map(|mut b| *b = false);
+            let _ = status.try_write().map(|mut s| *s = text);
         });
     };
 
@@ -1585,24 +1589,34 @@ pub fn AudioAnalysisSetting(config: Signal<config::AppConfig>) -> Element {
                                 embed::setup::Step::Runtime => "runtime",
                                 embed::setup::Step::Model => "model",
                             };
-                            status.set(match p.fraction() {
+                            let text = match p.fraction() {
                                 Some(f) => format!("Downloading {what} — {:.0}%", f * 100.0),
                                 None => format!("Downloading {what}…"),
-                            });
+                            };
+                            // The settings page was left: `status` is freed, so
+                            // stop reporting (the download itself carries on).
+                            if status.try_write().map(|mut s| *s = text).is_err() {
+                                return;
+                            }
                         }
                     }
                 })
             };
             let result = embed::setup::ensure(shared).await;
             ticker.cancel();
-            busy.set(false);
+            // `busy`/`status` are freed if the settings page was left during the
+            // download; `try_write` skips them instead of panicking. `config` is
+            // app-level, so the outcome is still recorded.
+            let _ = busy.try_write().map(|mut b| *b = false);
             match result {
                 Ok(()) => {
-                    status.set("Ready — your library will be analysed in the background".into());
+                    let _ = status.try_write().map(|mut s| {
+                        *s = "Ready — your library will be analysed in the background".into()
+                    });
                     config.write().audio_analysis = true;
                 }
                 Err(e) => {
-                    status.set(format!("Setup failed: {e}"));
+                    let _ = status.try_write().map(|mut s| *s = format!("Setup failed: {e}"));
                     config.write().audio_analysis = false;
                 }
             }

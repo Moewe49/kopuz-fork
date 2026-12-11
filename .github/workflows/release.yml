@@ -198,6 +198,9 @@ jobs:
           echo "NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@stable
         with:
+          # Keep in step with rust-toolchain.toml: rustup honours that file, so the
+          # android target must be installed on the same toolchain, not on "stable".
+          toolchain: 1.95.0
           targets: aarch64-linux-android
       - uses: Swatinem/rust-cache@v2
       - name: Install cargo-binstall

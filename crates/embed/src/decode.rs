@@ -27,6 +27,9 @@ use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::Time;
 
+/// Highest source sample rate accepted (Hz). Real audio tops out at 384 kHz.
+const MAX_SAMPLE_RATE: u32 = 768_000;
+
 /// Decode `len_secs` starting at `start_secs`, returned as 16 kHz mono f32.
 ///
 /// The window starts inside the track on purpose: the opening seconds are an
@@ -78,6 +81,11 @@ pub fn window(
         }
     }
     let src_rate = audio_params.sample_rate.ok_or("track has no sample rate")?;
+    // The rate comes from the (untrusted) file. A bogus one would size the
+    // buffers below in the terabytes and make the resampler's kernel enormous.
+    if src_rate == 0 || src_rate > MAX_SAMPLE_RATE {
+        return Err(format!("unsupported sample rate {src_rate}"));
+    }
 
     // Opus is not among symphonia's bundled codecs — measured on a real
     // YouTube stream, which failed with "unsupported audio codec" before this
@@ -114,7 +122,7 @@ pub fn window(
 
     let want = (len_secs * src_rate as f64) as usize;
     let mut channels = 0usize;
-    let mut interleaved: Vec<f32> = Vec::with_capacity(want * 2);
+    let mut interleaved: Vec<f32> = Vec::with_capacity((want * 2).min(4_000_000));
     // `copy_to_vec_interleaved` REPLACES the vector it is given, it does not
     // append — the playback path hands it a fresh one per packet, which hides
     // this. Passing the accumulator directly kept only the last packet: thirty
@@ -168,7 +176,10 @@ pub fn window(
 
 /// Channel count out of an `OpusHead` block, if that is what this is.
 fn opushead_channels(extra: &[u8]) -> Option<u8> {
-    (extra.len() >= 10 && &extra[..8] == b"OpusHead").then(|| extra[9])
+    (extra.len() >= 10 && &extra[..8] == b"OpusHead")
+        .then(|| extra[9])
+        // A zero channel count is invalid; let the caller fall back to stereo.
+        .filter(|&c| c > 0)
 }
 
 /// Decode a window from a file on disk.

@@ -163,6 +163,9 @@ impl VectorStore {
                 let s = v.iter().zip(query).map(|(a, b)| a * b).sum::<f32>();
                 (id.clone(), s)
             })
+            // A NaN/inf score (from a corrupt file or a bad embedding) would
+            // break the total order `sort_by` requires, which can panic.
+            .filter(|(_, s)| s.is_finite())
             .collect();
         // Ties broken by id, because a HashMap has no order and a suggestion
         // list that reshuffles between launches looks broken.
@@ -188,11 +191,17 @@ impl VectorStore {
         out.extend_from_slice(MAGIC);
         out.push(VERSION);
         out.extend_from_slice(&(self.dim as u16).to_le_bytes());
-        out.extend_from_slice(&(self.entries.len() as u32).to_le_bytes());
         // Sorted, so the same store always produces the same bytes and a sync
-        // or a backup does not see spurious changes.
-        let mut ids: Vec<&String> = self.entries.keys().collect();
+        // or a backup does not see spurious changes. Ids whose length does not
+        // fit the u16 prefix are skipped: truncating the prefix would corrupt
+        // every record after them.
+        let mut ids: Vec<&String> = self
+            .entries
+            .keys()
+            .filter(|id| id.len() <= u16::MAX as usize)
+            .collect();
         ids.sort();
+        out.extend_from_slice(&(ids.len() as u32).to_le_bytes());
         for id in ids {
             out.extend_from_slice(&(id.len() as u16).to_le_bytes());
             out.extend_from_slice(id.as_bytes());
@@ -233,8 +242,13 @@ impl VectorStore {
             let vector = data[at..at + dim * 4]
                 .chunks_exact(4)
                 .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-                .collect();
+                .collect::<Vec<f32>>();
             at += dim * 4;
+            // A NaN/inf component would poison every similarity score and
+            // clustering pass; drop that record instead of loading it.
+            if vector.iter().any(|x| !x.is_finite()) {
+                continue;
+            }
             store.entries.insert(id, vector);
         }
         Ok(store)

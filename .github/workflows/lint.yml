@@ -12,6 +12,9 @@ on:
       - 'README.md'
       - '.github/workflows/lint.yml'
 
+permissions:
+  contents: read
+
 jobs:
   deno-fmt:
     runs-on: ubuntu-latest

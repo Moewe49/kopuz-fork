@@ -1,3 +1,7 @@
 # The shared debug keystore is binary — never let git apply text/EOL filtering to
 # it, or its bytes change and the APK signature (hence in-place updatability) breaks.
 *.keystore binary
+
+# Shell scripts and the PKGBUILD run on Linux; CRLF from a Windows checkout breaks them.
+*.sh text eol=lf
+PKGBUILD text eol=lf

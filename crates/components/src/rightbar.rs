@@ -186,6 +186,7 @@ pub fn Rightbar(
                 }
                 button {
                     class: "text-white/40 hover:text-white",
+                    aria_label: i18n::t("close"),
                     onclick: move |_| is_rightbar_open.set(false),
                     i { class: "fa-solid fa-xmark text-sm" }
                 }

@@ -509,13 +509,18 @@ impl SubsonicClient {
             .query(&params)
             .send()
             .await
-            .map_err(|e| e.to_string())?;
+            // The request URL carries the auth token + salt (`t`/`s`); keep it
+            // out of error strings, which end up in logs and the UI.
+            .map_err(|e| e.without_url().to_string())?;
 
         if !resp.status().is_success() {
             return Err(format!("Subsonic request failed: {}", resp.status()));
         }
 
-        let parsed: SubsonicEnvelope<T> = resp.json().await.map_err(|e| e.to_string())?;
+        let parsed: SubsonicEnvelope<T> = resp
+            .json()
+            .await
+            .map_err(|e| e.without_url().to_string())?;
 
         if parsed.response.status.eq_ignore_ascii_case("ok") {
             return Ok(parsed.response.data);

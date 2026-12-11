@@ -53,6 +53,7 @@ pub fn SelectionBar(
 
             button {
                 class: "hover:opacity-80 transition-opacity flex items-center justify-center pr-2",
+                aria_label: i18n::t("cancel"),
                 onclick: move |_| on_cancel.call(()),
                 i { class: "fa-solid fa-xmark text-lg" }
             }

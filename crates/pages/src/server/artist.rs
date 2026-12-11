@@ -46,11 +46,22 @@ pub fn JellyfinArtist(
 
     let mut fetched_artist_images =
         use_context::<Signal<std::collections::HashMap<String, String>>>();
-    let mut is_fetching_images = use_context::<Signal<bool>>();
+    // Component-local on purpose. This used to be `use_context::<Signal<bool>>()`,
+    // but the app also provides the offline flag as a `Signal<bool>`, and a
+    // lookup by type returns that one - so starting the fetch switched the app
+    // into offline mode (and finishing it switched it back).
+    let mut is_fetching_images = use_signal(|| false);
+    // One automatic attempt per mount. Without it an empty/failed result left
+    // `fetched_artist_images` empty, and flipping `is_fetching_images` back to
+    // false re-ran this effect into an endless fetch loop.
+    let mut fetch_attempted = use_signal(|| false);
 
     use_effect(move || {
         let use_artist_photo = config.read().artist_photo_source == ArtistPhotoSource::ArtistPhoto;
         if !use_artist_photo {
+            return;
+        }
+        if *fetch_attempted.peek() {
             return;
         }
         if *is_fetching_images.read() {
@@ -79,6 +90,7 @@ pub fn JellyfinArtist(
             (service, url, tok, uid, device_id)
         };
 
+        fetch_attempted.set(true);
         is_fetching_images.set(true);
 
         spawn(async move {

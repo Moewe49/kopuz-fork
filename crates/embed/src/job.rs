@@ -195,10 +195,18 @@ pub async fn analyse(ids: &[String], paths: &Paths, budget: usize) -> Result<Pro
         let result = tokio::task::block_in_place(|| analyse_url(&mut embedder, &url));
         match result {
             Ok(style) => {
-                if store.insert(id_owned.clone(), style).is_ok() {
-                    labels.insert(id_owned, (artist, title, cover));
-                    progress.embedded += 1;
-                    progress.remaining = progress.remaining.saturating_sub(1);
+                match store.insert(id_owned.clone(), style) {
+                    Ok(()) => {
+                        labels.insert(id_owned, (artist, title, cover));
+                        progress.embedded += 1;
+                        progress.remaining = progress.remaining.saturating_sub(1);
+                    }
+                    Err(e) => {
+                        // e.g. a store written with another vector width: report
+                        // it instead of silently analysing forever.
+                        progress.failed += 1;
+                        tracing::debug!("embed {id_owned}: {e}");
+                    }
                 }
             }
             Err(e) => {
@@ -287,7 +295,12 @@ async fn resolve(video_id: &str) -> Option<(String, String, String, String)> {
 
 fn write_labels(path: &std::path::Path, labels: &server::mixes::Labels) {
     if let Ok(json) = serde_json::to_string(labels) {
-        let _ = std::fs::write(path, json);
+        // Temp file + rename, so a crash mid-write cannot leave a truncated
+        // (unparseable) labels file behind.
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, json).is_ok() && std::fs::rename(&tmp, path).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
     }
 }
 

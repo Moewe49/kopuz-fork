@@ -247,6 +247,7 @@ pub fn BottombarNormal(
                             min: "0",
                             max: "{*current_song_duration.read()}",
                             value: "{display_progress}",
+                            "aria-label": i18n::t("progress"),
                             class: format!("absolute top-0 left-0 w-full h-full opacity-0 z-10 {}", if is_radio { "pointer-events-none" } else { "cursor-pointer" }),
                             disabled: is_radio,
                             onchange: move |evt| {
@@ -275,6 +276,8 @@ pub fn BottombarNormal(
                     class: "flex items-center gap-2 group",
                     button {
                         class: "text-slate-400 hover:text-white transition-colors",
+                        "aria-label": i18n::t("volume"),
+                        "aria-pressed": "{*is_muted.read()}",
                         onclick: move |_| {
                             let muted = *is_muted.read();
                             if muted {
@@ -324,6 +327,7 @@ pub fn BottombarNormal(
                             max: "1",
                             step: "0.01",
                             value: "{*volume.read()}",
+                            "aria-label": i18n::t("volume"),
                             class: "absolute top-0 left-0 w-full h-full opacity-0 cursor-pointer z-10",
                             onchange: move |evt| {
                                 if let Ok(val) = evt.value().parse::<f32>() {

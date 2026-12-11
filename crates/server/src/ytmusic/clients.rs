@@ -65,7 +65,7 @@ pub const VISIONOS: YouTubeClient = YouTubeClient {
     client_name: "VISIONOS",
     client_version: "1.02",
     client_id: "101",
-    user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15                  (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+    user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
     os_name: "visionOS",
     os_version: "26.5.23O471",
     device_make: "Apple",

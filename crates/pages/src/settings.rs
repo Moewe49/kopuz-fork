@@ -352,10 +352,10 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
     // "Done — I've signed in" handler: close the login window, then read the
     // now-signed-in cookies headlessly via CDP and adopt the session.
     let on_login_done = move |_| {
-        let pid = yt_login_pid.write().take();
         let Some((browser, server_id)) = yt_login_ctx.peek().clone() else {
             return;
         };
+        let pid = yt_login_pid.write().take();
         yt_login_busy.set(true);
         error.set(None);
         spawn(async move {

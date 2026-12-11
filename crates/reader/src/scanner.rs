@@ -102,8 +102,16 @@ async fn collect_audio_files(
     let mut audio_files = Vec::new();
     let mut artist_image_dirs = Vec::new();
     let mut dirs = vec![root.to_path_buf()];
+    // Canonical paths already walked: guards against symlink / junction cycles
+    // (and directories reachable through several links) looping forever.
+    let mut visited: HashSet<PathBuf> = HashSet::new();
 
     while let Some(dir) = dirs.pop() {
+        if let Ok(canonical) = tokio::fs::canonicalize(&dir).await
+            && !visited.insert(canonical)
+        {
+            continue;
+        }
         let mut entries = match tokio::fs::read_dir(&dir).await {
             Ok(e) => e,
             Err(_) => continue,

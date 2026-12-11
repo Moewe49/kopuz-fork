@@ -6,6 +6,9 @@ name: AppImage
 on:
   workflow_dispatch:
 
+permissions:
+  contents: write # upload to the release on tag runs
+
 jobs:
   appimage:
     runs-on: ubuntu-22.04
@@ -45,7 +48,7 @@ jobs:
         run: npm install
 
       - name: Build CSS
-        run: npx @tailwindcss/cli -i ./tailwind.css -o ./crates/kopuz/assets/tailwind.css --content './crates/kopuz/**/*.rs,./crates/components/**/*.rs,./crates/pages/**/*.rs,./crates/hooks/**/*.rs,./crates/player/**/*.rs,./crates/reader/**/*.rs'
+        run: npx @tailwindcss/cli -i ./tailwind.css -o ./crates/kopuz/assets/tailwind.css
 
       - name: Build binary
         run: dx build --package kopuz --release

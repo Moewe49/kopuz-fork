@@ -19,6 +19,8 @@ pub fn OnboardingModal(
             onclick: move |_| on_close.call(()),
             div {
                 class: "bg-neutral-900 rounded-2xl border border-white/10 w-full max-w-md p-7 shadow-2xl",
+                role: "dialog",
+                "aria-modal": "true",
                 onclick: move |e| e.stop_propagation(),
 
                 h2 { class: "text-2xl font-black text-white mb-1", "{i18n::t(\"onboarding_title\")}" }

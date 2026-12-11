@@ -1343,9 +1343,23 @@ fn sanitize_queue_state(state: PersistedQueueState) -> Option<PersistedQueueStat
         return None;
     }
 
+    // With shuffle on, `current_queue_index` is a position in the play order
+    // (`shuffle_order`), not an index into `queue`; resolve it to the physical slot
+    // first, or dropping missing files would pick the wrong track as current.
+    let shuffle_valid = state.shuffle_enabled && state.shuffle_order.len() == state.queue.len();
     let original_index = state
         .current_queue_index
         .min(state.queue.len().saturating_sub(1));
+    let original_index = if shuffle_valid {
+        state
+            .shuffle_order
+            .get(original_index)
+            .copied()
+            .filter(|&p| p < state.queue.len())
+            .unwrap_or(original_index)
+    } else {
+        original_index
+    };
     let mut selected_track_survived = false;
     let survivors: Vec<(usize, reader::Track)> = state
         .queue
@@ -1396,6 +1410,15 @@ fn sanitize_queue_state(state: PersistedQueueState) -> Option<PersistedQueueStat
         .collect();
 
     let queue: Vec<_> = survivors.into_iter().map(|(_, track)| track).collect();
+    // Back from the physical slot to a play-order position when shuffled.
+    let restored_play_index = if shuffle_valid && shuffle_order.len() == queue.len() {
+        shuffle_order
+            .iter()
+            .position(|&p| p == restored_index)
+            .unwrap_or(0)
+    } else {
+        restored_index
+    };
     let progress_secs = if selected_track_survived {
         queue
             .get(restored_index)
@@ -1408,7 +1431,7 @@ fn sanitize_queue_state(state: PersistedQueueState) -> Option<PersistedQueueStat
     Some(PersistedQueueState {
         version: state.version,
         queue,
-        current_queue_index: restored_index,
+        current_queue_index: restored_play_index,
         progress_secs,
         shuffle_order,
         shuffle_enabled: state.shuffle_enabled,
@@ -1472,6 +1495,31 @@ fn read_titlebar_mode_from_disk() -> config::TitlebarMode {
         .and_then(|s| serde_json::from_str::<config::AppConfig>(&s).ok())
         .map(|c| c.titlebar_mode)
         .unwrap_or_default()
+}
+
+/// True when `bytes` start like a common image container. The `artwork://` handler
+/// takes a file path from the page and answers with `Access-Control-Allow-Origin: *`,
+/// so without this it would serve any readable file (config, tokens) to a script.
+#[cfg(not(target_arch = "wasm32"))]
+fn looks_like_image(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0xFF, 0xD8, 0xFF])
+        || bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        || bytes.starts_with(b"GIF8")
+        || bytes.starts_with(b"BM")
+        || (bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP")
+        || (bytes.len() >= 12 && &bytes[4..8] == b"ftyp")
+}
+
+/// Reads a cover file for the `artwork://` handler; anything that is not an image
+/// reads as `NotFound`.
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+async fn read_artwork_file(path: &str) -> std::io::Result<Vec<u8>> {
+    let bytes = tokio::fs::read(path).await?;
+    if looks_like_image(&bytes) {
+        Ok(bytes)
+    } else {
+        Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+    }
 }
 
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
@@ -1741,7 +1789,7 @@ fn main() {
                                 );
                                 return;
                             }
-                            match tokio::fs::read(&file_path).await {
+                            match read_artwork_file(&file_path).await {
                                 Ok(raw) => {
                                     let file_path_clone = file_path.clone();
                                     let result = tokio::task::spawn_blocking(move || {
@@ -1791,7 +1839,7 @@ fn main() {
                                 Ok(b) => (b, "image/jpeg"),
                                 Err(_) => {
                                     let _ = std::fs::remove_file(&thumb_path);
-                                    match tokio::fs::read(&file_path).await {
+                                    match read_artwork_file(&file_path).await {
                                         Ok(b) => (
                                             b,
                                             if file_path.ends_with(".png") {
@@ -1813,7 +1861,7 @@ fn main() {
                                 }
                             }
                         } else {
-                            match tokio::fs::read(&file_path).await {
+                            match read_artwork_file(&file_path).await {
                                 Ok(raw) => {
                                     let thumb_path_clone = thumb_path.clone();
                                     match tokio::task::spawn_blocking(move || match make_thumbnail(
@@ -1929,10 +1977,16 @@ fn main() {
                     });
 
                 match read_result {
-                    Ok(bytes) => http::Response::builder()
+                    Ok(bytes) if looks_like_image(&bytes) => http::Response::builder()
                         .header("Content-Type", mime)
                         .header("Access-Control-Allow-Origin", "*")
                         .body(std::borrow::Cow::from(bytes))
+                        .unwrap(),
+                    // Not an image: never serve arbitrary files to the page.
+                    Ok(_) => http::Response::builder()
+                        .status(404)
+                        .header("Access-Control-Allow-Origin", "*")
+                        .body(std::borrow::Cow::from(Vec::new()))
                         .unwrap(),
                     Err(e) => {
                         let status = if e.kind() == std::io::ErrorKind::NotFound {
@@ -2550,7 +2604,15 @@ fn App() -> Element {
         // session that stays open all day.
         spawn(async move {
             loop {
+                // Switching the option off and on again starts a second loop; this
+                // one retires instead of resurrecting the banner after it was off.
+                if !config.peek().auto_check_updates {
+                    break;
+                }
                 if let Some(update) = fetch_available_update().await {
+                    if !config.peek().auto_check_updates {
+                        break;
+                    }
                     update_banner.set(Some(update));
                 }
                 tokio::time::sleep(UPDATE_RECHECK_INTERVAL).await;

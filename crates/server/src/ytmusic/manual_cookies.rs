@@ -38,14 +38,21 @@ pub fn sanitize_header(input: &str) -> Result<String, String> {
         parse_header_blob(trimmed)
     };
 
-    let header = pairs
+    let safe_pairs: Vec<&(String, String)> = pairs
         .iter()
         .filter(|(k, v)| header_safe(k) && header_safe(v))
+        .collect();
+    let header = safe_pairs
+        .iter()
         .map(|(k, v)| format!("{k}={v}"))
         .collect::<Vec<_>>()
         .join("; ");
 
-    let has = |names: &[&str]| pairs.iter().any(|(k, _)| names.iter().any(|n| k == n));
+    let has = |names: &[&str]| {
+        safe_pairs
+            .iter()
+            .any(|(k, _)| names.iter().any(|n| k == n))
+    };
     if !has(&REQUIRED_ANY_APISID) || !has(&REQUIRED_ANY_SID) {
         return Err(
             "Missing auth cookies (SAPISID/SID). Copy the FULL Cookie header from a signed-in \
@@ -151,6 +158,9 @@ fn parse_netscape(s: &str) -> Vec<(String, String)> {
     s.lines()
         .filter_map(|line| {
             let line = line.trim();
+            // curl/yt-dlp mark HttpOnly cookies (SID, SAPISID, ...) with a
+            // `#HttpOnly_` prefix on the domain field; that is not a comment.
+            let line = line.strip_prefix("#HttpOnly_").unwrap_or(line);
             if line.is_empty() || line.starts_with('#') {
                 return None;
             }

@@ -53,6 +53,15 @@ impl PersistedQueueState {
         }
         let data = serde_json::to_string(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
-        fs::write(path, data)
+        // Write beside the target and rename over it, so a crash or a full disk
+        // mid-write leaves the previous state instead of a truncated file.
+        let mut tmp = path.as_os_str().to_owned();
+        tmp.push(".tmp");
+        let tmp = std::path::PathBuf::from(tmp);
+        if let Err(e) = fs::write(&tmp, data).and_then(|()| fs::rename(&tmp, path)) {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
+        }
+        Ok(())
     }
 }

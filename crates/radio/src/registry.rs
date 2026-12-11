@@ -110,6 +110,8 @@ async fn fetch_content(
                 .send()
                 .await
                 .map_err(|e| RegistryError::Network(e.to_string()))?
+                .error_for_status()
+                .map_err(|e| RegistryError::Network(e.to_string()))?
                 .text()
                 .await
                 .map_err(|e| RegistryError::Network(e.to_string()))?;

@@ -861,7 +861,13 @@ fn parse_mm_ss(s: &str) -> Option<u64> {
     let secs: u64 = parts.next()?.parse().ok()?;
     let mins: u64 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
     let hours: u64 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
-    Some(hours * 3600 + mins * 60 + secs)
+    // Saturating: a hostile/garbled digit string must not overflow-panic.
+    Some(
+        hours
+            .saturating_mul(3600)
+            .saturating_add(mins.saturating_mul(60))
+            .saturating_add(secs),
+    )
 }
 
 /// Non-track entity sections for a search query: playlists, albums and

@@ -104,7 +104,9 @@ pub fn ThemeEditorPage(config: Signal<AppConfig>, #[props(default)] embedded: bo
         let id = selected_id.read().clone();
         match id {
             Some(ref id) => {
-                let cfg = config.read();
+                // peek: only `selected_id` should re-run this. Subscribing to
+                // `config` would wipe unsaved edits on any unrelated config write.
+                let cfg = config.peek();
                 if let Some(ct) = cfg.custom_themes.get(id) {
                     editing_name.set(ct.name.clone());
                     editing_vars.set(ct.vars.clone());
@@ -352,7 +354,7 @@ pub fn ThemeEditorPage(config: Signal<AppConfig>, #[props(default)] embedded: bo
                         },
                         "{i18n::t(\"save_theme\")}"
                     }
-                    if selected_id.peek().is_some() {
+                    if selected_id.read().is_some() {
                         button {
                             class: "px-4 py-2 bg-red-500/20 hover:bg-red-500/30 rounded text-sm text-red-400 transition-colors",
                             onclick: move |_| {

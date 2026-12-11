@@ -70,6 +70,8 @@ pub fn AddServerPopup(
 
             div {
                 class: "popup",
+                role: "dialog",
+                "aria-modal": "true",
                 onclick: |e| e.stop_propagation(),
 
                 h2 { "{i18n::t(\"add_media_server\")}" }
@@ -165,6 +167,8 @@ pub fn LoginPopup(
 
             div {
                 class: "popup",
+                role: "dialog",
+                "aria-modal": "true",
                 onclick: |e| e.stop_propagation(),
 
                 h2 { "{login_to_service_text}" }
@@ -260,6 +264,8 @@ pub fn AddAccountPopup(on_result: EventHandler<Option<String>>) -> Element {
             onclick: move |_| on_result.call(None),
             div {
                 class: "popup",
+                role: "dialog",
+                "aria-modal": "true",
                 onclick: |e| e.stop_propagation(),
 
                 h2 { "{i18n::t(\"profile_add_account\")}" }
@@ -334,6 +340,8 @@ pub fn AddRegistryPopup(
 
             div {
                 class: "popup",
+                role: "dialog",
+                "aria-modal": "true",
                 onclick: |e| e.stop_propagation(),
 
                 h2 { "{i18n::t(\"add_radio_registry\")}" }

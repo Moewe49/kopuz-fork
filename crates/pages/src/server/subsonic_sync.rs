@@ -21,6 +21,22 @@ fn normalize_album_id(id: &str) -> String {
     }
 }
 
+/// Append the tracks whose path is not in the library yet. Uses a set so a big
+/// sync stays linear instead of rescanning the track list for every new track
+/// (that quadratic scan froze the UI while holding the library write lock).
+fn append_new_tracks(library: &mut Library, tracks: Vec<Track>) {
+    let mut seen: HashSet<PathBuf> = library
+        .jellyfin_tracks
+        .iter()
+        .map(|t| t.path.clone())
+        .collect();
+    for track in tracks {
+        if seen.insert(track.path.clone()) {
+            library.jellyfin_tracks.push(track);
+        }
+    }
+}
+
 /// Stamp first-seen times for the albums now in the library. `recent` is the
 /// source's own newest-first list (see `home_rows::stamp_albums`).
 fn record_album_added(library: &mut Library, recent: &[String]) {
@@ -310,15 +326,7 @@ async fn sync_inner(
                     }
                 }
             }
-            for track in out_tracks {
-                if !lib_write
-                    .jellyfin_tracks
-                    .iter()
-                    .any(|t| t.path == track.path)
-                {
-                    lib_write.jellyfin_tracks.push(track);
-                }
-            }
+            append_new_tracks(&mut lib_write, out_tracks);
             if !out_genres.is_empty() {
                 lib_write.jellyfin_genres = out_genres;
             }
@@ -390,15 +398,7 @@ async fn sync_inner(
                 lib_write.server_artist_images.extend(artist_images);
             }
 
-            for track in tracks {
-                if !lib_write
-                    .jellyfin_tracks
-                    .iter()
-                    .any(|t| t.path == track.path)
-                {
-                    lib_write.jellyfin_tracks.push(track);
-                }
-            }
+            append_new_tracks(&mut lib_write, tracks);
             if !genres.is_empty() {
                 lib_write.jellyfin_genres = genres;
             }
@@ -481,15 +481,7 @@ async fn sync_inner(
                     lib_write.jellyfin_albums.push(album);
                 }
             }
-            for track in tracks {
-                if !lib_write
-                    .jellyfin_tracks
-                    .iter()
-                    .any(|t| t.path == track.path)
-                {
-                    lib_write.jellyfin_tracks.push(track);
-                }
-            }
+            append_new_tracks(&mut lib_write, tracks);
             record_album_added(&mut lib_write, &recent_ids);
             info!(
                 "YouTube Music library sync completed: {} tracks, {} albums.",
