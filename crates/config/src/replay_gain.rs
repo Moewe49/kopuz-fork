@@ -156,8 +156,11 @@ impl ReplayGainSettings {
             }
         };
 
-        let total_db = (gain_db.unwrap_or(self.fallback_gain_db) + self.preamp_db)
-            .clamp(-GAIN_LIMIT_DB, GAIN_LIMIT_DB);
+        // Non-finite settings (NaN/inf) count as 0 dB so the result can never be NaN.
+        let finite_or_zero = |v: f32| if v.is_finite() { v } else { 0.0 };
+        let total_db = (gain_db.unwrap_or_else(|| finite_or_zero(self.fallback_gain_db))
+            + finite_or_zero(self.preamp_db))
+        .clamp(-GAIN_LIMIT_DB, GAIN_LIMIT_DB);
         let mut linear = 10f32.powf(total_db / 20.0);
         if self.prevent_clipping
             && let Some(peak) = peak
@@ -264,6 +267,17 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(s.linear_gain(nan_only, false), 1.0);
+    }
+
+    #[test]
+    fn non_finite_settings_never_yield_nan() {
+        let s = ReplayGainSettings {
+            mode: ReplayGainMode::Track,
+            preamp_db: f32::NAN,
+            fallback_gain_db: f32::INFINITY,
+            ..Default::default()
+        };
+        assert_eq!(s.linear_gain(ReplayGainInfo::default(), false), 1.0);
     }
 
     #[test]
