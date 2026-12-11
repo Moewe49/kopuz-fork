@@ -1313,6 +1313,19 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                 }
                             }
                         }
+                        // The native engine chains local tracks itself; Android plays
+                        // through ExoPlayer, which is gapless already.
+                        if !cfg!(target_os = "android") {
+                            SettingItem {
+                                title: i18n::t("gapless"),
+                                control: rsx! {
+                                    ToggleSetting {
+                                        enabled: config.read().gapless,
+                                        on_change: move |val| config.write().gapless = val,
+                                    }
+                                }
+                            }
+                        }
                         SettingItem {
                             title: i18n::t("volume_scroll_step"),
                             control: rsx! {

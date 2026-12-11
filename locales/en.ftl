@@ -45,6 +45,7 @@ password = Password
 player_settings = Player Settings
 crossfade = Crossfade
 crossfade_off = Off
+gapless = Gapless playback
 volume_scroll_step = Volume Scroll Step
 channel_mode = Channel Mode
 channel_mode_stereo = Stereo

@@ -351,6 +351,7 @@ channel_mode_swap_left_right = L/R tauschen
 
 crossfade = Überblendung
 crossfade_off = Aus
+gapless = Lückenlose Wiedergabe
 
 continue_listening = Weiterhören
 music = Musik
