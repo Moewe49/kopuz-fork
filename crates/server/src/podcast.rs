@@ -23,9 +23,13 @@ use std::time::Duration;
 
 use config::podcast::{Chapter, Episode, Subscription};
 use config::spoken::SpokenSettings;
-use reader::podcast::feed::FeedError;
-use reader::podcast::merge::Validators;
-use reader::podcast::url_policy::UrlError;
+use reader::podcast::chapters::parse_chapters_json;
+use reader::podcast::feed::{FeedError, FeedLimits, parse_feed};
+use reader::podcast::merge::{
+    Validators, apply_failure, apply_not_modified, apply_refresh, merge_episodes,
+    subscription_from_feed,
+};
+use reader::podcast::url_policy::{UrlError, check_media_url, normalize_feed_url};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FetchLimits {
@@ -81,13 +85,67 @@ pub enum FetchOutcome {
     },
 }
 
+/// Redirects the client itself follows (hard cap; `FetchLimits::max_redirects` is
+/// informational because reqwest fixes the policy per client).
+const CLIENT_MAX_REDIRECTS: usize = 5;
+/// Connect timeout of the client; downloads also use it between chunks.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+/// Longest `ETag` / `Last-Modified` value we keep.
+const MAX_VALIDATOR_LEN: usize = 512;
+
 /// The shared podcast HTTP client: `User-Agent: Kopuz/<CARGO_PKG_VERSION>`, no cookie
 /// store, no default auth headers, redirect policy that follows at most 5 redirects and
 /// only to `http`/`https` URLs that pass `check_media_url` (anything else ends the
 /// request with `FetchError::Network`). Per-request limits are applied in the fetch
 /// functions, not here.
 pub fn build_client() -> Result<reqwest::Client, FetchError> {
-    todo!("SP-S1")
+    let policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= CLIENT_MAX_REDIRECTS {
+            return attempt.error("too many redirects");
+        }
+        match check_media_url(attempt.url().as_str()) {
+            Ok(_) => attempt.follow(),
+            Err(_) => attempt.error("redirect target rejected"),
+        }
+    });
+    reqwest::Client::builder()
+        .user_agent(concat!("Kopuz/", env!("CARGO_PKG_VERSION")))
+        .redirect(policy)
+        // Do not tell the next host where we came from.
+        .referer(false)
+        .connect_timeout(CONNECT_TIMEOUT)
+        .build()
+        .map_err(|e| FetchError::Network(e.without_url().to_string()))
+}
+
+impl std::fmt::Display for FetchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidUrl(e) => write!(f, "invalid URL ({e:?})"),
+            Self::Status(code) => write!(f, "server answered HTTP {code}"),
+            Self::TooLarge => f.write_str("response too large"),
+            Self::Timeout => f.write_str("request timed out"),
+            Self::Network(msg) => write!(f, "network error: {msg}"),
+        }
+    }
+}
+
+fn map_reqwest_error(e: reqwest::Error) -> FetchError {
+    if e.is_timeout() {
+        FetchError::Timeout
+    } else {
+        // `without_url`: the URL may carry a private token in its query string.
+        FetchError::Network(e.without_url().to_string())
+    }
+}
+
+/// An ASCII header value we are willing to store and send back.
+fn header_validator(
+    headers: &reqwest::header::HeaderMap,
+    name: reqwest::header::HeaderName,
+) -> Option<String> {
+    let v = headers.get(name)?.to_str().ok()?.trim();
+    (!v.is_empty() && v.len() <= MAX_VALIDATOR_LEN).then(|| v.to_string())
 }
 
 /// GETs `url` (checked with `check_media_url` first -> `InvalidUrl`). Sends
@@ -102,8 +160,73 @@ pub async fn fetch_limited(
     validators: &Validators,
     limits: &FetchLimits,
 ) -> Result<FetchOutcome, FetchError> {
-    let _ = (client, url, validators, limits);
-    todo!("SP-S1")
+    let url = check_media_url(url).map_err(FetchError::InvalidUrl)?;
+    tokio::time::timeout(
+        limits.timeout,
+        fetch_inner(client, &url, validators, limits.max_bytes),
+    )
+    .await
+    .map_err(|_| FetchError::Timeout)?
+}
+
+async fn fetch_inner(
+    client: &reqwest::Client,
+    url: &str,
+    validators: &Validators,
+    max_bytes: usize,
+) -> Result<FetchOutcome, FetchError> {
+    use reqwest::header::{HeaderValue, IF_MODIFIED_SINCE, IF_NONE_MATCH};
+
+    let mut request = client.get(url);
+    // A stored validator that is not a valid header value is simply not sent.
+    if let Some(v) = validators
+        .etag
+        .as_deref()
+        .and_then(|v| HeaderValue::from_str(v).ok())
+    {
+        request = request.header(IF_NONE_MATCH, v);
+    }
+    if let Some(v) = validators
+        .last_modified
+        .as_deref()
+        .and_then(|v| HeaderValue::from_str(v).ok())
+    {
+        request = request.header(IF_MODIFIED_SINCE, v);
+    }
+    let mut response = request.send().await.map_err(map_reqwest_error)?;
+
+    let status = response.status();
+    if status == reqwest::StatusCode::NOT_MODIFIED {
+        return Ok(FetchOutcome::NotModified);
+    }
+    if !status.is_success() {
+        return Err(FetchError::Status(status.as_u16()));
+    }
+    let announced = response.content_length();
+    if announced.is_some_and(|n| n > max_bytes as u64) {
+        return Err(FetchError::TooLarge);
+    }
+
+    let validators = Validators {
+        etag: header_validator(response.headers(), reqwest::header::ETAG),
+        last_modified: header_validator(response.headers(), reqwest::header::LAST_MODIFIED),
+    };
+    let final_url = response.url().to_string();
+
+    // Capacity follows the (already limit-checked) announcement, never more than the limit.
+    let capacity = announced.map_or(0, |n| n as usize).min(max_bytes);
+    let mut body: Vec<u8> = Vec::with_capacity(capacity);
+    while let Some(chunk) = response.chunk().await.map_err(map_reqwest_error)? {
+        if body.len() + chunk.len() > max_bytes {
+            return Err(FetchError::TooLarge);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(FetchOutcome::Fetched {
+        body,
+        validators,
+        final_url,
+    })
 }
 
 /// Downloads `url` to `dest` (parent directories are created). Streams into
@@ -119,8 +242,92 @@ pub async fn download_enclosure(
     max_bytes: u64,
     on_progress: &(dyn Fn(u64, Option<u64>) + Send + Sync),
 ) -> Result<u64, FetchError> {
-    let _ = (client, url, dest, max_bytes, on_progress);
-    todo!("SP-S2")
+    use tokio::io::AsyncWriteExt;
+
+    let url = check_media_url(url).map_err(FetchError::InvalidUrl)?;
+    let part = part_path(dest)?;
+
+    let mut response = tokio::time::timeout(IDLE_TIMEOUT, client.get(&url).send())
+        .await
+        .map_err(|_| FetchError::Timeout)?
+        .map_err(map_reqwest_error)?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(FetchError::Status(status.as_u16()));
+    }
+    let total = response.content_length();
+    if total.is_some_and(|n| n > max_bytes) {
+        return Err(FetchError::TooLarge);
+    }
+
+    if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {
+        tokio::fs::create_dir_all(parent).await.map_err(io_error)?;
+    }
+    // Declared before the file so the file is closed before the guard removes it.
+    let mut guard = PartGuard {
+        path: part.clone(),
+        armed: true,
+    };
+    let mut file = tokio::fs::File::create(&part).await.map_err(io_error)?;
+
+    let mut done: u64 = 0;
+    let mut last_reported: u64 = 0;
+    loop {
+        let chunk = tokio::time::timeout(IDLE_TIMEOUT, response.chunk())
+            .await
+            .map_err(|_| FetchError::Timeout)?
+            .map_err(map_reqwest_error)?;
+        let Some(chunk) = chunk else { break };
+        done += chunk.len() as u64;
+        if done > max_bytes {
+            return Err(FetchError::TooLarge);
+        }
+        file.write_all(&chunk).await.map_err(io_error)?;
+        if done - last_reported >= PROGRESS_STEP {
+            last_reported = done;
+            on_progress(done, total);
+        }
+    }
+    file.flush().await.map_err(io_error)?;
+    drop(file);
+    tokio::fs::rename(&part, dest).await.map_err(io_error)?;
+    guard.armed = false;
+    on_progress(done, total);
+    Ok(done)
+}
+
+/// Silence tolerated while connecting and between two chunks of a download.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+/// Progress is reported at most this often (bytes).
+const PROGRESS_STEP: u64 = 256 * 1024;
+
+fn io_error(e: std::io::Error) -> FetchError {
+    FetchError::Network(format!("file error: {e}"))
+}
+
+/// `<dest>.part`, derived only from the caller's destination name (which must be a
+/// plain file name from `reader::podcast::paths`) — never from the server or the URL.
+fn part_path(dest: &Path) -> Result<std::path::PathBuf, FetchError> {
+    let name = dest
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| reader::podcast::paths::is_plain_file_name(n))
+        .ok_or_else(|| FetchError::Network("destination is not a plain file name".into()))?;
+    Ok(dest.with_file_name(format!("{name}.part")))
+}
+
+/// Removes the `.part` file when the download ends early (error or cancelled future).
+struct PartGuard {
+    path: std::path::PathBuf,
+    armed: bool,
+}
+
+impl Drop for PartGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -134,6 +341,22 @@ pub enum SubscribeError {
     UnexpectedNotModified,
 }
 
+fn feed_limits(max_episodes: usize) -> FeedLimits {
+    FeedLimits {
+        max_episodes,
+        ..FeedLimits::default()
+    }
+}
+
+fn describe_feed_error(e: &FeedError) -> String {
+    match e {
+        FeedError::TooLarge => "feed too large".into(),
+        FeedError::Empty => "feed is empty".into(),
+        FeedError::NotAFeed => "not an RSS/Atom feed".into(),
+        FeedError::Malformed(msg) => format!("malformed feed: {msg}"),
+    }
+}
+
 /// First subscription to `url`: `normalize_feed_url`, `fetch_limited` (no validators,
 /// `FetchLimits::feed()`), `parse_feed` (default limits, `max_episodes` from
 /// `settings.max_episodes_per_feed`), `subscription_from_feed` (+ the response's
@@ -145,8 +368,31 @@ pub async fn subscribe(
     settings: &SpokenSettings,
     now: u64,
 ) -> Result<(Subscription, Vec<Episode>), SubscribeError> {
-    let _ = (client, url, settings, now);
-    todo!("SP-S3")
+    let feed_url = normalize_feed_url(url).map_err(SubscribeError::InvalidUrl)?;
+    let outcome = fetch_limited(
+        client,
+        &feed_url,
+        &Validators::default(),
+        &FetchLimits::feed(),
+    )
+    .await
+    .map_err(SubscribeError::Fetch)?;
+    let FetchOutcome::Fetched {
+        body, validators, ..
+    } = outcome
+    else {
+        return Err(SubscribeError::UnexpectedNotModified);
+    };
+    let max = settings.max_episodes_per_feed;
+    let feed = parse_feed(&body, &feed_limits(max)).map_err(SubscribeError::Feed)?;
+    let sub = apply_refresh(
+        &subscription_from_feed(&feed_url, &feed, now),
+        &feed,
+        validators,
+        now,
+    );
+    let merged = merge_episodes(&[], &feed.episodes, &HashSet::new(), max);
+    Ok((sub, merged.episodes))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -179,14 +425,55 @@ pub async fn refresh_feed(
     settings: &SpokenSettings,
     now: u64,
 ) -> RefreshOutcome {
-    let _ = (client, sub, existing, protected, settings, now);
-    todo!("SP-S3")
+    let validators = Validators {
+        etag: sub.etag.clone(),
+        last_modified: sub.last_modified.clone(),
+    };
+    let failed = |error: String| RefreshOutcome::Failed {
+        subscription: apply_failure(sub, now),
+        error,
+    };
+    let outcome =
+        match fetch_limited(client, &sub.feed_url, &validators, &FetchLimits::feed()).await {
+            Ok(outcome) => outcome,
+            Err(e) => return failed(e.to_string()),
+        };
+    let FetchOutcome::Fetched {
+        body,
+        validators: fresh_validators,
+        ..
+    } = outcome
+    else {
+        return RefreshOutcome::NotModified {
+            subscription: apply_not_modified(sub, now),
+        };
+    };
+    let max = settings.max_episodes_per_feed;
+    let feed = match parse_feed(&body, &feed_limits(max)) {
+        Ok(feed) => feed,
+        Err(e) => return failed(describe_feed_error(&e)),
+    };
+    let merged = merge_episodes(existing, &feed.episodes, protected, max);
+    RefreshOutcome::Updated {
+        subscription: apply_refresh(sub, &feed, fresh_validators, now),
+        episodes: merged.episodes,
+        new_ids: merged.new_ids,
+    }
 }
 
 /// Fetches and parses a chapters file (`FetchLimits::chapters()`); empty on any error.
 pub async fn fetch_chapters(client: &reqwest::Client, url: &str) -> Vec<Chapter> {
-    let _ = (client, url);
-    todo!("SP-S3")
+    match fetch_limited(
+        client,
+        url,
+        &Validators::default(),
+        &FetchLimits::chapters(),
+    )
+    .await
+    {
+        Ok(FetchOutcome::Fetched { body, .. }) => parse_chapters_json(&body),
+        _ => Vec::new(),
+    }
 }
 
 #[cfg(test)]
