@@ -924,6 +924,9 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                     }
                                 }
                             }
+                            if cfg!(target_os = "linux") {
+                                p { class: "text-white/50 text-xs -mt-1 mb-2", "{i18n::t(\"close_to_tray_linux_hint\")}" }
+                            }
                             SettingItem {
                                 title: i18n::t("mini_player_on_top"),
                                 control: rsx! {

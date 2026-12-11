@@ -74,6 +74,7 @@ titlebar_custom = Custom (app-drawn)
 titlebar_system = System decorations
 titlebar_off = No titlebar
 close_to_tray = Close to tray
+close_to_tray_linux_hint = Needs a system tray (AppIndicator). On GNOME install the "AppIndicator" extension, otherwise a hidden window cannot be brought back.
 mini_player_on_top = Mini player always on top
 mini_player = Mini player
 mini_player_expand = Open main window

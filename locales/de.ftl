@@ -63,6 +63,7 @@ titlebar_custom = Benutzerdefiniert (App-gezeichnet)
 titlebar_system = Systemdekorationen
 titlebar_off = Keine Titelleiste
 close_to_tray = In den Infobereich schließen
+close_to_tray_linux_hint = Braucht einen Infobereich (AppIndicator). Unter GNOME die Erweiterung „AppIndicator“ installieren, sonst lässt sich ein verstecktes Fenster nicht zurückholen.
 mini_player_on_top = Mini-Player immer im Vordergrund
 mini_player = Mini-Player
 mini_player_expand = Hauptfenster öffnen
