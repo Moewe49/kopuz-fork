@@ -6,6 +6,8 @@ use std::collections::HashSet;
 use config::podcast::{Episode, Subscription};
 
 use super::feed::ParsedFeed;
+use super::ids::feed_id;
+use super::url_policy::host_of;
 
 /// Longest refresh interval after back-off (7 days).
 pub const MAX_BACKOFF_SECS: u64 = 7 * 24 * 3600;
@@ -36,8 +38,68 @@ pub fn merge_episodes(
     protected: &HashSet<String>,
     max_episodes: usize,
 ) -> MergeResult {
-    let _ = (existing, fresh, protected, max_episodes);
-    todo!("SP-R8")
+    // First occurrence of an id wins inside each list.
+    let mut seen_existing: HashSet<&str> = HashSet::new();
+    let existing_unique: Vec<&Episode> = existing
+        .iter()
+        .filter(|e| seen_existing.insert(e.id.as_str()))
+        .collect();
+    let mut seen_fresh: HashSet<&str> = HashSet::new();
+    let fresh_unique: Vec<&Episode> = fresh
+        .iter()
+        .filter(|e| seen_fresh.insert(e.id.as_str()))
+        .collect();
+
+    // Input order: the fresh feed first (document order), then history that the
+    // feed no longer shows. Fresh metadata wins; stored chapters survive.
+    let mut merged: Vec<Episode> = Vec::with_capacity(fresh_unique.len() + existing_unique.len());
+    for f in &fresh_unique {
+        let mut ep = (*f).clone();
+        if ep.chapters.is_empty()
+            && let Some(old) = existing_unique.iter().find(|o| o.id == ep.id)
+        {
+            ep.chapters = old.chapters.clone();
+        }
+        merged.push(ep);
+    }
+    for old in &existing_unique {
+        if !seen_fresh.contains(old.id.as_str()) {
+            merged.push((*old).clone());
+        }
+    }
+
+    // Stable sort: `published` descending, `None` last.
+    merged.sort_by(|a, b| match (a.published, b.published) {
+        (Some(x), Some(y)) => y.cmp(&x),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    });
+
+    let episodes: Vec<Episode> = merged
+        .into_iter()
+        .enumerate()
+        .filter(|(i, e)| *i < max_episodes || protected.contains(&e.id))
+        .map(|(_, e)| e)
+        .collect();
+
+    let kept: HashSet<&str> = episodes.iter().map(|e| e.id.as_str()).collect();
+    let new_ids: Vec<String> = episodes
+        .iter()
+        .filter(|e| seen_fresh.contains(e.id.as_str()) && !seen_existing.contains(e.id.as_str()))
+        .map(|e| e.id.clone())
+        .collect();
+    let dropped_ids: Vec<String> = existing_unique
+        .iter()
+        .filter(|e| !kept.contains(e.id.as_str()))
+        .map(|e| e.id.clone())
+        .collect();
+
+    MergeResult {
+        episodes,
+        new_ids,
+        dropped_ids,
+    }
 }
 
 /// A new subscription from a parsed feed. `feed_url` is the normalised URL;
@@ -45,8 +107,30 @@ pub fn merge_episodes(
 /// `title` falls back to `url_policy::host_of(feed_url)` when the feed has none;
 /// everything else comes from the feed, `fail_count` 0, no overrides.
 pub fn subscription_from_feed(feed_url: &str, feed: &ParsedFeed, now: u64) -> Subscription {
-    let _ = (feed_url, feed, now);
-    todo!("SP-R8")
+    let title = if feed.title.is_empty() {
+        host_of(feed_url).unwrap_or_default()
+    } else {
+        feed.title.clone()
+    };
+    Subscription {
+        id: feed_id(feed_url),
+        feed_url: feed_url.to_string(),
+        title,
+        author: feed.author.clone(),
+        description: feed.description.clone(),
+        image_url: feed.image_url.clone(),
+        link: feed.link.clone(),
+        language: feed.language.clone(),
+        added_at: now,
+        last_checked: now,
+        last_success: now,
+        etag: None,
+        last_modified: None,
+        fail_count: 0,
+        auto_download: false,
+        auto_delete_played: None,
+        speed: None,
+    }
 }
 
 /// HTTP validators to remember from a successful fetch.
@@ -67,22 +151,50 @@ pub fn apply_refresh(
     validators: Validators,
     now: u64,
 ) -> Subscription {
-    let _ = (sub, feed, validators, now);
-    todo!("SP-R8")
+    let mut out = sub.clone();
+    if !feed.title.is_empty() {
+        out.title = feed.title.clone();
+    }
+    if !feed.author.is_empty() {
+        out.author = feed.author.clone();
+    }
+    if !feed.description.is_empty() {
+        out.description = feed.description.clone();
+    }
+    if !feed.language.is_empty() {
+        out.language = feed.language.clone();
+    }
+    if feed.image_url.is_some() {
+        out.image_url = feed.image_url.clone();
+    }
+    if feed.link.is_some() {
+        out.link = feed.link.clone();
+    }
+    out.last_checked = now;
+    out.last_success = now;
+    out.fail_count = 0;
+    out.etag = validators.etag;
+    out.last_modified = validators.last_modified;
+    out
 }
 
 /// `sub` after HTTP 304: `last_checked = last_success = now`, `fail_count = 0`,
 /// everything else untouched.
 pub fn apply_not_modified(sub: &Subscription, now: u64) -> Subscription {
-    let _ = (sub, now);
-    todo!("SP-R8")
+    let mut out = sub.clone();
+    out.last_checked = now;
+    out.last_success = now;
+    out.fail_count = 0;
+    out
 }
 
 /// `sub` after a failed refresh: `last_checked = now`, `fail_count + 1`
 /// (saturating), everything else (incl. `last_success`) untouched.
 pub fn apply_failure(sub: &Subscription, now: u64) -> Subscription {
-    let _ = (sub, now);
-    todo!("SP-R8")
+    let mut out = sub.clone();
+    out.last_checked = now;
+    out.fail_count = sub.fail_count.saturating_add(1);
+    out
 }
 
 /// Is the feed due? `interval_hours == 0` -> never (manual only). Never checked
@@ -90,8 +202,18 @@ pub fn apply_failure(sub: &Subscription, now: u64) -> Subscription {
 /// `wait = interval_hours * 3600 * 2^min(fail_count, 4)` capped at
 /// [`MAX_BACKOFF_SECS`]. A `last_checked` in the future counts as due.
 pub fn due_for_refresh(sub: &Subscription, interval_hours: u32, now: u64) -> bool {
-    let _ = (sub, interval_hours, now);
-    todo!("SP-R8")
+    if interval_hours == 0 {
+        return false;
+    }
+    if sub.last_checked == 0 || sub.last_checked > now {
+        return true;
+    }
+    let factor = 1u64 << sub.fail_count.min(4);
+    let wait = u64::from(interval_hours)
+        .saturating_mul(3600)
+        .saturating_mul(factor)
+        .min(MAX_BACKOFF_SECS);
+    now - sub.last_checked >= wait
 }
 
 #[cfg(test)]
