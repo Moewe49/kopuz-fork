@@ -4,27 +4,28 @@
 
 /// 64-bit FNV-1a of `bytes` (offset basis 0xcbf29ce484222325, prime 0x100000001b3).
 pub fn fnv1a64(bytes: &[u8]) -> u64 {
-    let _ = bytes;
-    todo!("SP-R1")
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
 }
 
 /// 16 lower-case hex digits of `fnv1a64(url)`. `url` must already be normalised
 /// (`url_policy::normalize_feed_url`).
 pub fn feed_id(normalized_feed_url: &str) -> String {
-    let _ = normalized_feed_url;
-    todo!("SP-R1")
+    format!("{:016x}", fnv1a64(normalized_feed_url.as_bytes()))
 }
 
 /// 16 lower-case hex digits of `fnv1a64(guid.trim())`.
 pub fn episode_id(guid: &str) -> String {
-    let _ = guid;
-    todo!("SP-R1")
+    format!("{:016x}", fnv1a64(guid.trim().as_bytes()))
 }
 
 /// Id of an audiobook from its grouping key (see `audiobook::group_books`).
 pub fn book_id(key: &str) -> String {
-    let _ = key;
-    todo!("SP-R1")
+    format!("{:016x}", fnv1a64(key.as_bytes()))
 }
 
 #[cfg(test)]
