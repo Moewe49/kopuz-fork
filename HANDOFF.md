@@ -18,7 +18,8 @@ Schnittstellen + Abnahmetests: 10efb6c5. NIE `cargo fmt` crate-weit (master ist 
 | EQ0 | 10 ISO-Baender + Migration 5→10 (config) | config/src/lib.rs | Claude | fertig | cargo test -p config --lib eq_band (6) |
 | EQ1 | Q1: eq.rs, wasm-Player, Settings-UI auf 10 Baender | player/src/eq.rs, player.rs (85/87/1392/1551), components/src/settings_items.rs | Qwen-pc | fertig (zusammen mit EQ0 committet) | cargo check -p kopuz; cargo test -p player |
 | T1 | Schliessen-in-Tray + Mini-Player (Option) | kopuz/src/main.rs (nicht onkeydown), config, settings | Sonnet (Worktree) | gemergt (c4525b67, 731b6d7b); manuell offen; Linux/GNOME ohne AppIndicator: Fenster evtl. unerreichbar | cargo check -p kopuz |
-| (Welle 2) | Podcasts/Hoerbuecher (erst Design), Ausgabegeraet/Exclusive (nach G1), Stop-nach/A-B (nach G2: hooks), Visualizer/Waveform | – | Planung | offen | – |
+| (Welle 2) | Ausgabegeraet/Exclusive (nach G1), Stop-nach/A-B (nach G2: hooks), Visualizer/Waveform | – | Planung | offen | – |
+| SP | Podcasts + Hoerbuecher: Design + Schnittstellen + 285 Abnahmetests committet (279 rot, 6 gruen). Plan: docs/podcasts-audiobooks-plan.md, Pakete s. u. | config, reader, player, server, hooks (neue Module) | Claude (Design) | Schnittstellen fertig; Pakete offen | siehe Plan |
 
 ---
 
@@ -323,3 +324,29 @@ signed-in nicht nachgestellt. Dabei behoben: require-Shim fuer deno/node (ejs 0.
 Offen: Absturz 17:35 "FORTIFY:
 pthread_mutex_lock called on a destroyed mutex" beim Schliessen ununtersucht. Anzeige bei echtem Autoradio-Start ungeprueft.
 Gemergt als PR #16, Release 0.7.134 (2026-12-09). Lyrics-Sync Android (ExoPlayer-Position) im selben PR, Geraet geprueft.
+
+---
+
+# HANDOFF – Podcasts + Hoerbuecher (Runde 14, Welle 2, Zweig t3/podcasts-audiobooks-design-interfaces)
+
+Design: `docs/podcasts-audiobooks-plan.md` (Architektur, Datenmodell, UI-Skizze, Risiken, Reihenfolge, Auftragsvorlage, Testpfade).
+Schnittstellen + Abnahmetests (Rumpfe `todo!()`): config/src/{spoken,podcast,audiobook}.rs, reader/src/podcast/*, reader/src/audiobook/*,
+reader/src/spoken.rs, player/src/speed.rs, server/src/podcast.rs, hooks/src/spoken_policy.rs. Abnahmebefehle je Paket: Plan Abschnitt 9.
+Qwen-Pakete aendern nie die Tests; widerspricht ein Test der Moduldoku -> `escalate` mit beiden Zitaten.
+
+| ID | Ziel | Wer | Status |
+|----|------|-----|--------|
+| SP-C1..C4 | config/spoken.rs: Speed-Helfer, SpokenRef, SpokenPaths, Store-I/O (23 Tests, 20 rot) | Qwen-pc (ein Lauf) | offen |
+| SP-R1..R4 | ids, date, text, url_policy (44 Tests) | Qwen-pc | offen |
+| SP-R5 | parse_feed RSS+Atom (31) | Qwen-pc, nach 2 Fehlversuchen Sonnet | offen (nach R1-R4) |
+| SP-R6..R10 | opml, chapters-json, merge, paths, state (65) | Qwen-pc | offen |
+| SP-R11..R14 | audiobook group, chapters, mp4, scan (59) | Qwen-fw (Worktree) | offen |
+| SP-R15/R16 | spoken.rs: Track-Bau, Gate, Weiterhoeren-Regal (15) | Qwen-fw | offen (nach C2) |
+| SP-P1 | player/speed.rs WSOLA-Stretcher (16) | Qwen-pc, nach 2 Fehlversuchen Sonnet | offen (nach C1) |
+| SP-S1..S3 | server/podcast.rs fetch, download, subscribe/refresh (25, 2 gruen) | Qwen-pc | offen (nach R4/R5/R8) |
+| SP-H1 | hooks/spoken_policy.rs (7) | Qwen-fw | offen (nach C1, R15) |
+| SP-H3, SP-T1 | Statistik-Gate, Scan-Ausschluss (Q1, exakte Fundstellen vorher per grep) | Qwen | offen |
+| SP-P2, P4, H2, H4, H5, H6, U1-U6, X1 | Player-Integration, Android, Controller, Store-Hook, Hintergrund, UI, Review | Sonnet | offen |
+| SP-P3, SP-U7 | Web-Speed (Q1), Texte (Q8) | Qwen | offen |
+
+Naechste Schritte fuer Qwen (Reihenfolge): PC: C1-C4, R1, R2, R3, R4, R6, R7, R9, R8, R10, R5, S1, S2, S3, P1. Framework: R11, R12, R13, R14, dann R15, R16, H1.
