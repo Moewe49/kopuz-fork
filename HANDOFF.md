@@ -3,7 +3,7 @@
 Branch feat/podcasts-r15, Worktree C:/Users/nikla/kopuz-r15 (nur Qwen-pc; FW-Server war instabil: APIError/flappend).
 Fertig: SP-C1..C4 (899c8af9), SP-R1 (0ad03e01), SP-R2 (4ff1781d). Laeuft: SP-R3 (Qwen-pc, Thread "SP-R3 Qwen-PC: plain_text").
 Reihenfolge danach (je ein Thread, Vorlage §9 in docs/podcasts-audiobooks-plan.md, Ergebnis per Diff + Testbefehl pruefen):
-(R4, R6, R7 fertig) 4. SP-R9 paths → 5. SP-R8 merge → 6. SP-R10 state
+(R4, R6, R7, R9 fertig) 5. SP-R8 merge → 6. SP-R10 state
 7. SP-R12 audiobook chapters (Worktree C:/Users/nikla/kopuz-r15-fw, Branch r15/fw-audiobook-chapters, noch unberuehrt; danach in feat/podcasts-r15 mergen)
 8. SP-R11 group → 9. SP-R13 mp4 → 10. SP-R14 scan → 11. SP-R15/R16 spoken → 12. SP-H1 policy → 13. SP-P1 stretcher (2 Fehlversuche → Sonnet)
 14. SP-R5 feed parser (2 Fehlversuche → Sonnet) → 15. SP-S1..S3 server
@@ -356,7 +356,7 @@ Qwen-Pakete aendern nie die Tests; widerspricht ein Test der Moduldoku -> `escal
 | SP-C1..C4 | config/spoken.rs: Speed-Helfer, SpokenRef, SpokenPaths, Store-I/O (23 Tests, 20 rot) | Qwen-pc (ein Lauf) | offen |
 | SP-R1..R4 | ids, date, text, url_policy (44 Tests) | Qwen-pc | offen |
 | SP-R5 | parse_feed RSS+Atom (31) | Qwen-pc, nach 2 Fehlversuchen Sonnet | offen (nach R1-R4) |
-| SP-R6..R10 | opml, chapters-json, merge, paths, state (65) | Qwen-pc | R6 fertig (75a1dfdf, 11 Tests), R7 fertig (62eecf16, 7 Tests), R9 in Arbeit (Qwen-pc), R8+R10 offen |
+| SP-R6..R10 | opml, chapters-json, merge, paths, state (65) | Qwen-pc | R6 fertig (75a1dfdf, 11 Tests), R7 fertig (62eecf16, 7 Tests), R9 fertig (5e616098 + Bidi-Fix 5b3d964d, 12 Tests), R8 in Arbeit (Qwen-pc), R10 offen |
 | SP-R11..R14 | audiobook group, chapters, mp4, scan (59) | Qwen-fw (Worktree) | offen |
 | SP-R15/R16 | spoken.rs: Track-Bau, Gate, Weiterhoeren-Regal (15) | Qwen-fw | offen (nach C2) |
 | SP-P1 | player/speed.rs WSOLA-Stretcher (16) | Qwen-pc, nach 2 Fehlversuchen Sonnet | offen (nach C1) |
