@@ -184,7 +184,7 @@ object PotMinter {
             // instead of stalling on the 15s mint timeout. When it IS ready the
             // real pot/err arrives later via the bridge.
             web.evaluateJavascript(
-                "(window.__kopuzMint ? (window.__kopuzMint('$videoId', $reqId), 'ok') : 'notready')",
+                "(window.__kopuzMint ? (window.__kopuzMint(${JSONObject.quote(videoId)}, $reqId), 'ok') : 'notready')",
             ) { result ->
                 if (result != null && result.contains("notready")) {
                     nativeOnPot(reqId, "", "", "minter not ready")

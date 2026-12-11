@@ -23,7 +23,7 @@ Grab the latest build for your platform from the
 
 | Platform | File | Notes |
 |----------|------|-------|
-| **Windows** | `*.msi` / `*setup*.exe` | Just run it. Kopuz fetches yt-dlp + ffmpeg itself on first launch — no extra steps. |
+| **Windows** | `Kopuz-windows-portable.zip` | Unzip and run `kopuz.exe`. Kopuz fetches yt-dlp + ffmpeg itself on first launch — no extra steps. |
 | **Linux** | `Kopuz-x86_64.AppImage` | `chmod +x` then run. `install-linux.sh` pulls ffmpeg/WebKitGTK (yt-dlp is self-managed). |
 | **Android / GrapheneOS** | `Kopuz-android.apk` | Sideload it. No Google Play Services needed — works on GrapheneOS. |
 | **iOS** | — | Not yet available: the codebase has no iOS port (its mobile paths are Android-specific). The `just ios-ipa-*` recipes exist for anyone who wants to take it on. |
@@ -124,7 +124,7 @@ utilizing the power of Rust.
 - **Scrobbling**: Scrobble to ListenBrainz. For Jellyfin users,
   [jellyfin-plugin-listenbrainz] is recommended if you use multiple clients.
 - **Language Support**: UI available in English, Russian, German, French,
-  Spanish, Turkish, Ukrainian, Polish, Arabic, Greek, Hebrew, Hungarian,
+  Spanish, Italian, Turkish, Ukrainian, Polish, Arabic, Greek, Hebrew, Hungarian,
   Indonesian, Japanese, Korean, Romanian, Brazilian Portuguese, Toki Pona, and
   Simplified Chinese with a streamlined experience for adding new languages.
 - **High Performance**: Heavy background processing and an optimized library
@@ -288,12 +288,11 @@ session as desktop.
 
 ### iOS
 
-CI produces an unsigned `Kopuz-sideloadly.ipa` (GitHub Actions →
-**mobile** workflow) for sideloading with
-[Sideloadly](https://sideloadly.io) or AltStore, which re-sign it with
-your Apple ID on install. For a properly signed build see the
-`ios-ipa-signed` recipe in the `Justfile` (requires an Apple developer
-identity + provisioning profile):
+There is no iOS port and CI does not build an IPA. The `Justfile` still has
+recipes for anyone who wants to take it on: `ios-ipa-sideloadly` produces an
+unsigned IPA for [Sideloadly](https://sideloadly.io) or AltStore (which re-sign
+it with your Apple ID on install), and `ios-ipa-signed` a properly signed one
+(requires an Apple developer identity + provisioning profile):
 
 ```bash
 just ios-ipa-sideloadly                 # unsigned, for Sideloadly/AltStore

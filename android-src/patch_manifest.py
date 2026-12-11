@@ -59,7 +59,7 @@ def patch_manifest(path):
     if not os.path.exists(path):
         print(f"  skip (not found): {path}")
         return
-    with open(path) as f:
+    with open(path, encoding='utf-8') as f:
         content = f.read()
     changed = False
     for perm in PERMISSIONS:
@@ -108,7 +108,7 @@ def patch_manifest(path):
         content = content.replace('    </application>', RESTART_ACTIVITY + '\n    </application>', 1)
         changed = True
     if changed:
-        with open(path, 'w') as f:
+        with open(path, 'w', encoding='utf-8') as f:
             f.write(content)
         print(f"  patched: {path}")
     else:
@@ -159,7 +159,7 @@ def write_backup_rules(xml_dir):
         ('kopuz_backup_rules.xml', BACKUP_RULES),
         ('kopuz_data_extraction.xml', DATA_EXTRACTION_RULES),
     ):
-        with open(os.path.join(xml_dir, name), 'w') as f:
+        with open(os.path.join(xml_dir, name), 'w', encoding='utf-8') as f:
             f.write(body)
     print(f"  backup rules written to {xml_dir}")
 
@@ -199,6 +199,7 @@ def generate_icons(logo_path, res_dir):
     logo_safe = logo.resize((safe, safe), Image.LANCZOS)
     fg.paste(logo_safe, (pad, pad))
     fg_dir = os.path.join(res_dir, 'mipmap-xxxhdpi')
+    os.makedirs(fg_dir, exist_ok=True)
     # Remove stale PNG foreground if present, then save as webp to match dx's format
     stale_fg_png = os.path.join(fg_dir, 'ic_launcher_foreground.png')
     if os.path.exists(stale_fg_png):
@@ -214,7 +215,7 @@ def generate_icons(logo_path, res_dir):
            '    <background android:drawable="@drawable/ic_launcher_background" />\n'
            '    <foreground android:drawable="@mipmap/ic_launcher_foreground" />\n'
            '</adaptive-icon>\n')
-    with open(xml_path, 'w') as f:
+    with open(xml_path, 'w', encoding='utf-8') as f:
         f.write(xml)
 
     # Remove old vector foreground
