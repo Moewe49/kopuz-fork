@@ -25,7 +25,7 @@ use config::podcast::{Chapter, Episode, Subscription};
 use config::spoken::SpokenSettings;
 use reader::podcast::feed::FeedError;
 use reader::podcast::merge::Validators;
-use reader::podcast::url_policy::UrlError;
+use reader::podcast::url_policy::{UrlError, check_media_url};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FetchLimits {
@@ -81,13 +81,67 @@ pub enum FetchOutcome {
     },
 }
 
+/// Redirects the client itself follows (hard cap; `FetchLimits::max_redirects` is
+/// informational because reqwest fixes the policy per client).
+const CLIENT_MAX_REDIRECTS: usize = 5;
+/// Connect timeout of the client; downloads also use it between chunks.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+/// Longest `ETag` / `Last-Modified` value we keep.
+const MAX_VALIDATOR_LEN: usize = 512;
+
 /// The shared podcast HTTP client: `User-Agent: Kopuz/<CARGO_PKG_VERSION>`, no cookie
 /// store, no default auth headers, redirect policy that follows at most 5 redirects and
 /// only to `http`/`https` URLs that pass `check_media_url` (anything else ends the
 /// request with `FetchError::Network`). Per-request limits are applied in the fetch
 /// functions, not here.
 pub fn build_client() -> Result<reqwest::Client, FetchError> {
-    todo!("SP-S1")
+    let policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= CLIENT_MAX_REDIRECTS {
+            return attempt.error("too many redirects");
+        }
+        match check_media_url(attempt.url().as_str()) {
+            Ok(_) => attempt.follow(),
+            Err(_) => attempt.error("redirect target rejected"),
+        }
+    });
+    reqwest::Client::builder()
+        .user_agent(concat!("Kopuz/", env!("CARGO_PKG_VERSION")))
+        .redirect(policy)
+        // Do not tell the next host where we came from.
+        .referer(false)
+        .connect_timeout(CONNECT_TIMEOUT)
+        .build()
+        .map_err(|e| FetchError::Network(e.without_url().to_string()))
+}
+
+impl std::fmt::Display for FetchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidUrl(e) => write!(f, "invalid URL ({e:?})"),
+            Self::Status(code) => write!(f, "server answered HTTP {code}"),
+            Self::TooLarge => f.write_str("response too large"),
+            Self::Timeout => f.write_str("request timed out"),
+            Self::Network(msg) => write!(f, "network error: {msg}"),
+        }
+    }
+}
+
+fn map_reqwest_error(e: reqwest::Error) -> FetchError {
+    if e.is_timeout() {
+        FetchError::Timeout
+    } else {
+        // `without_url`: the URL may carry a private token in its query string.
+        FetchError::Network(e.without_url().to_string())
+    }
+}
+
+/// An ASCII header value we are willing to store and send back.
+fn header_validator(
+    headers: &reqwest::header::HeaderMap,
+    name: reqwest::header::HeaderName,
+) -> Option<String> {
+    let v = headers.get(name)?.to_str().ok()?.trim();
+    (!v.is_empty() && v.len() <= MAX_VALIDATOR_LEN).then(|| v.to_string())
 }
 
 /// GETs `url` (checked with `check_media_url` first -> `InvalidUrl`). Sends
@@ -102,8 +156,73 @@ pub async fn fetch_limited(
     validators: &Validators,
     limits: &FetchLimits,
 ) -> Result<FetchOutcome, FetchError> {
-    let _ = (client, url, validators, limits);
-    todo!("SP-S1")
+    let url = check_media_url(url).map_err(FetchError::InvalidUrl)?;
+    tokio::time::timeout(
+        limits.timeout,
+        fetch_inner(client, &url, validators, limits.max_bytes),
+    )
+    .await
+    .map_err(|_| FetchError::Timeout)?
+}
+
+async fn fetch_inner(
+    client: &reqwest::Client,
+    url: &str,
+    validators: &Validators,
+    max_bytes: usize,
+) -> Result<FetchOutcome, FetchError> {
+    use reqwest::header::{HeaderValue, IF_MODIFIED_SINCE, IF_NONE_MATCH};
+
+    let mut request = client.get(url);
+    // A stored validator that is not a valid header value is simply not sent.
+    if let Some(v) = validators
+        .etag
+        .as_deref()
+        .and_then(|v| HeaderValue::from_str(v).ok())
+    {
+        request = request.header(IF_NONE_MATCH, v);
+    }
+    if let Some(v) = validators
+        .last_modified
+        .as_deref()
+        .and_then(|v| HeaderValue::from_str(v).ok())
+    {
+        request = request.header(IF_MODIFIED_SINCE, v);
+    }
+    let mut response = request.send().await.map_err(map_reqwest_error)?;
+
+    let status = response.status();
+    if status == reqwest::StatusCode::NOT_MODIFIED {
+        return Ok(FetchOutcome::NotModified);
+    }
+    if !status.is_success() {
+        return Err(FetchError::Status(status.as_u16()));
+    }
+    let announced = response.content_length();
+    if announced.is_some_and(|n| n > max_bytes as u64) {
+        return Err(FetchError::TooLarge);
+    }
+
+    let validators = Validators {
+        etag: header_validator(response.headers(), reqwest::header::ETAG),
+        last_modified: header_validator(response.headers(), reqwest::header::LAST_MODIFIED),
+    };
+    let final_url = response.url().to_string();
+
+    // Capacity follows the (already limit-checked) announcement, never more than the limit.
+    let capacity = announced.map_or(0, |n| n as usize).min(max_bytes);
+    let mut body: Vec<u8> = Vec::with_capacity(capacity);
+    while let Some(chunk) = response.chunk().await.map_err(map_reqwest_error)? {
+        if body.len() + chunk.len() > max_bytes {
+            return Err(FetchError::TooLarge);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(FetchOutcome::Fetched {
+        body,
+        validators,
+        final_url,
+    })
 }
 
 /// Downloads `url` to `dest` (parent directories are created). Streams into
