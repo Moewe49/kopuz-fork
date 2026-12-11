@@ -18,16 +18,28 @@ const MIN_BUFFER_AHEAD: usize = 128 * 1024; // 128KB
 
 const MAX_BUFFER_SIZE: usize = 1024 * 1024 * 1024; // 1GB
 
+/// For live streams (radio with no Content-Length) only this much already
+/// consumed data is kept behind the read position; older bytes can never be
+/// read again by a forward-only decoder and are dropped so the buffer does not
+/// grow towards `MAX_BUFFER_SIZE`.
+const LIVE_BACK_WINDOW: usize = 1024 * 1024; // 1MB
+
 /// Shared state between the async downloader and sync readers.
 ///
 /// Fields:
-/// - `buffer`: accumulated audio bytes
+/// - `buffer`: accumulated audio bytes, starting at absolute offset `base`
+/// - `base`: absolute stream offset of `buffer[0]` (non-zero only after live
+///   streams have dropped consumed data)
+/// - `read_pos`: absolute position of the reader, used to decide what may be
+///   discarded
 /// - `done`: HTTP stream finished (success or error)
 /// - `error`: reason for failure, if any
 /// - `total_size`: Content-Length header value (may be unknown for radio/streams)
 /// - `prebuffer_ready`: enough data buffered to start playback safely
 struct SharedState {
     buffer: Vec<u8>,
+    base: u64,
+    read_pos: u64,
     done: bool,
     error: Option<String>,
     total_size: Option<u64>,
@@ -54,6 +66,8 @@ impl StreamBuffer {
         let state = Arc::new((
             Mutex::new(SharedState {
                 buffer: Vec::with_capacity(prebuffer_size * 4),
+                base: 0,
+                read_pos: 0,
                 done: false,
                 error: None,
                 total_size: None,
@@ -117,6 +131,9 @@ impl StreamBuffer {
                         notify.notify_waiters();
                     }
 
+                    // Live stream: no Content-Length, so it never ends on its
+                    // own and consumed data behind the reader is trimmed.
+                    let live = is_radio && total_size.is_none();
                     let mut total_buffered = 0usize;
 
                     // A mid-stream failure must not look like a finished track.
@@ -150,19 +167,30 @@ impl StreamBuffer {
                         }
                         let chunk_len = chunk.len();
 
-                        if total_buffered + chunk_len > MAX_BUFFER_SIZE {
-                            let (lock, notify) = &*state_clone;
-                            let mut state = lock.lock().await;
-                            state.error = Some("Buffer limit exceeded (1GB)".to_string());
-                            state.done = true;
-                            state.prebuffer_ready = true;
-                            notify.notify_waiters();
-                            break;
-                        }
-
                         {
                             let (lock, notify) = &*state_clone;
                             let mut state = lock.lock().await;
+
+                            if live {
+                                // Only discard bytes strictly behind the
+                                // reader, keeping a back window. Trimming in
+                                // large steps amortises the memmove.
+                                let behind = state.read_pos.saturating_sub(state.base) as usize;
+                                if behind > LIVE_BACK_WINDOW * 2 {
+                                    let drop_n = min(behind - LIVE_BACK_WINDOW, state.buffer.len());
+                                    state.buffer.drain(..drop_n);
+                                    state.base += drop_n as u64;
+                                }
+                            }
+
+                            if state.buffer.len() + chunk_len > MAX_BUFFER_SIZE {
+                                state.error = Some("Buffer limit exceeded (1GB)".to_string());
+                                state.done = true;
+                                state.prebuffer_ready = true;
+                                notify.notify_waiters();
+                                break;
+                            }
+
                             state.buffer.extend_from_slice(&chunk);
                             total_buffered += chunk_len;
 
@@ -235,14 +263,16 @@ impl StreamBuffer {
     pub fn known_total_size(&self) -> Option<u64> {
         let (lock, _) = &*self.state;
         let state = lock.blocking_lock();
-        state.total_size.or(Some(state.buffer.len() as u64))
+        state
+            .total_size
+            .or(Some(state.base + state.buffer.len() as u64))
     }
 
     fn wait_for_buffer_ahead(&self, min_ahead: usize) {
         let (lock, _notify) = &*self.state;
         loop {
             let state = lock.blocking_lock();
-            let buffer_len = state.buffer.len() as u64;
+            let buffer_len = state.base + state.buffer.len() as u64;
             let buffered_ahead = buffer_len.saturating_sub(self.pos) as usize;
 
             if buffered_ahead >= min_ahead || state.done || state.error.is_some() {
@@ -263,7 +293,7 @@ impl Read for StreamBuffer {
         {
             let (lock, _) = &*self.state;
             let state = lock.blocking_lock();
-            let buffer_len = state.buffer.len() as u64;
+            let buffer_len = state.base + state.buffer.len() as u64;
             let buffered_ahead = buffer_len.saturating_sub(self.pos) as usize;
 
             if buffered_ahead < MIN_BUFFER_AHEAD && !state.done && state.error.is_none() {
@@ -278,28 +308,33 @@ impl Read for StreamBuffer {
         // 3. Otherwise → wait for more data from the download task and retry
         let (lock, _notify) = &*self.state;
         loop {
-            let state = lock.blocking_lock();
+            let mut state = lock.blocking_lock();
+
+            if self.pos < state.base {
+                return Err(IoError::other(
+                    "stream position is behind the buffered window",
+                ));
+            }
+
+            let current_len = state.base + state.buffer.len() as u64;
+
+            // Serve data that was already buffered before surfacing a
+            // mid-stream error, so a broken connection does not discard it.
+            if self.pos < current_len {
+                let available = (current_len - self.pos) as usize;
+                let to_read = min(buf.len(), available);
+                let start = (self.pos - state.base) as usize;
+                buf[0..to_read].copy_from_slice(&state.buffer[start..start + to_read]);
+                self.pos += to_read as u64;
+                state.read_pos = self.pos;
+                return Ok(to_read);
+            }
 
             if let Some(err) = &state.error {
                 return Err(IoError::other(err.clone()));
             }
 
-            let current_len = state.buffer.len() as u64;
-
-            if self.pos < current_len {
-                let available = (current_len - self.pos) as usize;
-                let to_read = min(buf.len(), available);
-                buf[0..to_read].copy_from_slice(
-                    &state.buffer[self.pos as usize..(self.pos as usize + to_read)],
-                );
-                self.pos += to_read as u64;
-                return Ok(to_read);
-            }
-
             if state.done {
-                if let Some(err) = &state.error {
-                    return Err(IoError::other(err.clone()));
-                }
                 return Ok(0);
             }
 
@@ -312,9 +347,9 @@ impl Read for StreamBuffer {
 impl Seek for StreamBuffer {
     fn seek(&mut self, pos: SeekFrom) -> IoResult<u64> {
         let (lock, _notify) = &*self.state;
-        let state = lock.blocking_lock();
+        let mut state = lock.blocking_lock();
 
-        let len = state.buffer.len() as u64;
+        let len = state.base + state.buffer.len() as u64;
         let total = state.total_size.unwrap_or(len);
 
         let new_pos = match pos {
@@ -330,7 +365,15 @@ impl Seek for StreamBuffer {
             ));
         }
 
+        if (new_pos as u64) < state.base {
+            return Err(IoError::new(
+                ErrorKind::InvalidInput,
+                "Seek behind the buffered window",
+            ));
+        }
+
         self.pos = new_pos as u64;
+        state.read_pos = self.pos;
         Ok(self.pos)
     }
 }

@@ -58,6 +58,11 @@ pub(super) fn describe_error(status: reqwest::StatusCode, body: &str) -> String 
 }
 
 async fn get_json(url: &str, token: &str) -> Result<Value, String> {
+    // `next` page links come from the response body; never send the bearer token
+    // anywhere but the Spotify API itself.
+    if !url.starts_with("https://api.spotify.com/") {
+        return Err("Spotify API: refusing to follow a non-Spotify page link".to_string());
+    }
     let resp = http_client()
         .get(url)
         .bearer_auth(token)

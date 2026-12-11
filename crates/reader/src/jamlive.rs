@@ -234,6 +234,9 @@ pub fn reconcile(local: &LocalView, incoming: &JamDoc, prev_rev: u64) -> Action 
     if incoming.rev <= prev_rev {
         return Action::Nothing;
     }
+    // The document comes off the wire, so its index is untrusted: clamp it the
+    // same way `apply` does rather than hand the player an out-of-range slot.
+    let incoming_index = clamp_index(incoming.index, incoming.queue.len());
     let incoming_ids: Vec<&str> = incoming
         .queue
         .iter()
@@ -242,18 +245,18 @@ pub fn reconcile(local: &LocalView, incoming: &JamDoc, prev_rev: u64) -> Action 
     if incoming_ids != local.ids() {
         return Action::ReplaceQueue {
             tracks: incoming.queue.clone(),
-            index: incoming.index,
+            index: incoming_index,
             position_ms: incoming.position_ms,
             playing: incoming.playing,
         };
     }
 
-    let index_moved = incoming.index != local.index;
+    let index_moved = incoming_index != local.index;
     let seeked = local.position_ms.abs_diff(incoming.position_ms) > DRIFT_TOLERANCE_MS;
     let play_changed = incoming.playing != local.playing;
     if index_moved || seeked || play_changed {
         Action::Follow {
-            index: incoming.index,
+            index: incoming_index,
             position_ms: incoming.position_ms,
             playing: incoming.playing,
         }

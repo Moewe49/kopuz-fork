@@ -1095,7 +1095,10 @@ fn extract_from_lrclib_response(data: &LrcLibResponse) -> Option<Lyrics> {
     if let Some(synced) = &data.synced_lyrics
         && !synced.trim().is_empty()
     {
-        return Some(Lyrics::Synced(parse_lrc(synced)));
+        let lines = parse_lrc(synced);
+        if !lines.is_empty() {
+            return Some(Lyrics::Synced(lines));
+        }
     }
     if let Some(plain) = &data.plain_lyrics
         && !plain.trim().is_empty()
@@ -1238,7 +1241,8 @@ fn split_enhanced_words(line_start: f64, text: &str) -> (String, Vec<LyricChunk>
     let mut saw_tag = false;
     let mut rest = text;
     while !rest.is_empty() {
-        let tag = rest.find('<').and_then(|open| {
+        // Try every '<': a stray one ("a < b <00:01.00>") must not hide a later valid tag.
+        let tag = rest.match_indices('<').find_map(|(open, _)| {
             let close = open + rest[open..].find('>')?;
             let time = parse_lrc_time(&rest[open + 1..close])?;
             Some((open, close, time))
@@ -1316,6 +1320,11 @@ fn parse_lrc_time(time_str: &str) -> Option<f64> {
             let ms = ms_str.parse::<f64>().ok()?;
             let divisor = 10_f64.powi(ms_str.len() as i32);
             total += ms / divisor;
+        }
+        // f64 parsing accepts "nan", "inf" and negatives; a NaN start time would make the
+        // sorts over line times non-total (and they may panic on that).
+        if !total.is_finite() || total < 0.0 {
+            return None;
         }
         Some(total)
     } else {
@@ -1508,6 +1517,15 @@ mod enhanced_lrc_tests {
         let lines = parse_lrc("[00:01.00]<00:01.10>Hello");
         assert_eq!(lines[0].text, "Hello");
         assert!(lines[0].chunks.is_empty());
+    }
+
+    #[test]
+    fn a_stray_angle_bracket_does_not_hide_a_later_tag() {
+        let (text, chunks) = split_enhanced_words(1.0, "a < b <00:01.50>c <00:02.00>d");
+        assert_eq!(text, "a < b c d");
+        let texts: Vec<_> = chunks.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(texts, ["a < b ", "c ", "d"]);
+        assert!((chunks[1].start_time - 1.5).abs() < 1e-9);
     }
 
     #[test]

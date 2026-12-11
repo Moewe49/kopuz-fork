@@ -12,7 +12,7 @@
 //! The convention, in full:
 //!
 //!   16 kHz mono, frame 512, hop 256, periodic Hann (unnormalised),
-//!   magnitude spectrum, 96 mel bands (Slaney warping, unit-triangle
+//!   power spectrum (|X|^2, see `spectrogram`), 96 mel bands (Slaney warping, unit-triangle
 //!   normalisation, 0-8000 Hz), then log10(1 + 10000 * mel),
 //!   grouped into patches of 128 frames.
 

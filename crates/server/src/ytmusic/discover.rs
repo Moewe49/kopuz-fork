@@ -836,11 +836,17 @@ fn parse_mm_ss(s: &str) -> Option<u64> {
     let secs: u64 = parts.next()?.parse().ok()?;
     let mins: u64 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
     let hours: u64 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
-    Some(hours * 3600 + mins * 60 + secs)
+    Some(
+        hours
+            .saturating_mul(3600)
+            .saturating_add(mins.saturating_mul(60))
+            .saturating_add(secs),
+    )
 }
 
 pub async fn fetch_continuation(token: &str, cookies: &str) -> Result<DiscoverHome, String> {
     let body = build_browse_body(None);
+    let token = super::innertube::encode_continuation_token(token);
     let url = format!(
         "{ORIGIN_YOUTUBE_MUSIC}/youtubei/v1/browse?ctoken={token}&continuation={token}&prettyPrint=false"
     );

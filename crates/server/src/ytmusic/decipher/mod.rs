@@ -268,18 +268,29 @@ fn replace_query_value(url: &str, key: &str, old: &str, new: &str) -> String {
     url.replacen(&format!("{key}={old}"), &format!("{key}={new}"), 1)
 }
 
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
 fn pct_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
         match b[i] {
-            b'%' if i + 2 < b.len() => match u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                Ok(h) => {
-                    out.push(h);
+            // Decode the two hex digits from the BYTES: slicing `s` here could
+            // land inside a multi-byte char ("%aé") and panic on remote input.
+            b'%' if i + 2 < b.len() => match (hex_val(b[i + 1]), hex_val(b[i + 2])) {
+                (Some(hi), Some(lo)) => {
+                    out.push((hi << 4) | lo);
                     i += 3;
                 }
-                Err(_) => {
+                _ => {
                     out.push(b'%');
                     i += 1;
                 }
@@ -524,14 +535,51 @@ impl JsEngine for SubprocessEngine {
                     .await
                     .map_err(|e| format!("write solver temp: {e}"))?;
             }
-            let child = match tokio::process::Command::new(rt.bin)
-                .args(rt.args)
+            // SECURITY: the program embeds YouTube-supplied player JS, so treat
+            // it as untrusted code. Restrictions applied here:
+            //  - deno: sandboxed by default (no net/env/fs/run permissions are
+            //    granted; `--no-prompt` makes any attempt fail instead of ask).
+            //  - node/bun/qjs: no portable permission flags exist across the
+            //    versions we may find on PATH (node's `--permission` is
+            //    version-dependent), so we don't pass any rather than risk
+            //    breaking the solver. Instead the child gets a scrubbed
+            //    environment (no tokens, proxy credentials, or cookies from the
+            //    parent) and no stdin. This does NOT block network or file
+            //    access by node/bun; the WebView engine is the preferred path.
+            let mut cmd = tokio::process::Command::new(rt.bin);
+            cmd.args(rt.args)
                 .arg(&path)
+                .env_clear()
+                .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped())
-                .kill_on_drop(true)
-                .spawn()
-            {
+                .kill_on_drop(true);
+            // Only what a JS runtime needs to start (locate itself, temp/cache
+            // dirs); everything else is withheld.
+            for key in [
+                "PATH",
+                "SystemRoot",
+                "windir",
+                "TEMP",
+                "TMP",
+                "TMPDIR",
+                "HOME",
+                "USERPROFILE",
+                "APPDATA",
+                "LOCALAPPDATA",
+                "XDG_CACHE_HOME",
+                "XDG_CONFIG_HOME",
+                "XDG_DATA_HOME",
+                "DENO_DIR",
+                "BUN_INSTALL",
+                "LANG",
+                "LC_ALL",
+            ] {
+                if let Some(v) = std::env::var_os(key) {
+                    cmd.env(key, v);
+                }
+            }
+            let child = match cmd.spawn() {
                 Ok(c) => c,
                 Err(e) => {
                     let _ = tokio::fs::remove_file(&path).await;
@@ -919,6 +967,9 @@ mod tests {
     fn pct_roundtrip() {
         assert_eq!(pct_decode("a%3Db%2Fc"), "a=b/c");
         assert_eq!(pct_decode("hello%20world"), "hello world");
+        // Malformed escapes next to multi-byte chars must not panic.
+        assert_eq!(pct_decode("%a\u{e9}x"), "%a\u{e9}x");
+        assert_eq!(pct_decode("%zz%4"), "%zz%4");
         assert_eq!(pct_encode("a=b/c+d"), "a%3Db%2Fc%2Bd");
         // url-safe chars pass through untouched
         assert_eq!(pct_encode("Ab9-_.~"), "Ab9-_.~");

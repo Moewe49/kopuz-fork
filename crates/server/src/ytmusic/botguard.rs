@@ -9,7 +9,7 @@
 //! server becomes active and registers its sender via [`set_minter`]. Replaces
 //! the old `rustypipe-botguard` subprocess — no external binary, flatpak-safe.
 
-use std::sync::OnceLock;
+use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tokio::sync::{mpsc, oneshot};
@@ -36,7 +36,19 @@ pub struct MintRequest {
     pub reply: oneshot::Sender<Result<MintedPot, String>>,
 }
 
-static MINTER: OnceLock<mpsc::UnboundedSender<MintRequest>> = OnceLock::new();
+/// The current minter channel. Replaceable (not a `OnceLock`) so a recreated
+/// minter WebView — whose old channel is dead — can register a fresh sender.
+static MINTER: RwLock<Option<mpsc::UnboundedSender<MintRequest>>> = RwLock::new(None);
+
+/// Clone the current sender out of the lock (never hold the guard across an
+/// await). A poisoned lock still holds a valid `Option`, so recover it.
+fn current_minter() -> Option<mpsc::UnboundedSender<MintRequest>> {
+    MINTER
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .cloned()
+}
 
 /// Flipped the first time a mint actually succeeds. Before that a slow minter
 /// is almost certainly a *broken* one, so we give up quickly; after it, a slow
@@ -61,18 +73,20 @@ fn mint_timeout() -> std::time::Duration {
 }
 
 /// Register the minter channel. Called by the UI once the anon YT Music minter
-/// WebView is up. Idempotent-ish: a second call is ignored (returns the sender
-/// back) so re-selecting the server doesn't panic.
+/// WebView is up. A later call REPLACES the registered sender (the previous
+/// one's receiver is gone once its WebView is torn down), so a recreated minter
+/// is picked up. Always `Ok`; the `Result` is kept for existing call sites.
 pub fn set_minter(
     tx: mpsc::UnboundedSender<MintRequest>,
 ) -> Result<(), mpsc::UnboundedSender<MintRequest>> {
-    MINTER.set(tx)
+    *MINTER.write().unwrap_or_else(|e| e.into_inner()) = Some(tx);
+    Ok(())
 }
 
-/// True once a minter has registered (UI uses this to decide whether anon
-/// playback is wired up yet).
+/// True once a minter has registered and its channel is still open (UI uses
+/// this to decide whether anon playback is wired up yet).
 pub fn is_available() -> bool {
-    MINTER.get().is_some()
+    current_minter().is_some_and(|tx| !tx.is_closed())
 }
 
 /// Whether the minter has ever actually produced a token.
@@ -90,8 +104,7 @@ pub fn has_minted() -> bool {
 /// refreshed near its TTL) and mints each content pot from it locally. Errors if
 /// no minter is registered (anon YT Music not selected) or the WebView failed.
 pub async fn mint_content_pot(video_id: &str) -> Result<MintedPot, String> {
-    let tx = MINTER
-        .get()
+    let tx = current_minter()
         .ok_or_else(|| "PO token minter not running — select a YouTube Music server".to_string())?;
     let (reply, rx) = oneshot::channel();
     tx.send(MintRequest {

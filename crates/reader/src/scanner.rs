@@ -15,18 +15,33 @@ fn normalize_artist_key(value: &str) -> Option<String> {
     }
 }
 
+/// Key for comparing paths. Windows paths are case-insensitive, so two
+/// differently-cased spellings of one file must compare equal; elsewhere the
+/// path is used as-is. Only for comparison: stored paths are never altered.
+fn path_key(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        PathBuf::from(path.to_string_lossy().to_lowercase())
+    }
+    #[cfg(not(windows))]
+    {
+        path.to_path_buf()
+    }
+}
+
 pub async fn scan_directory(
     dir: PathBuf,
     cover_cache: PathBuf,
     library: &mut Library,
     on_progress: Arc<dyn Fn(String) + Send + Sync>,
 ) -> std::io::Result<()> {
+    let dir_key = path_key(&dir);
     library
         .local_artist_images
-        .retain(|_, image_path| !image_path.starts_with(&dir));
+        .retain(|_, image_path| !path_key(image_path).starts_with(&dir_key));
 
     let existing_paths: Arc<HashSet<PathBuf>> =
-        Arc::new(library.tracks.iter().map(|t| t.path.clone()).collect());
+        Arc::new(library.tracks.iter().map(|t| path_key(&t.path)).collect());
 
     let (all_audio, artist_image_dirs) = collect_audio_files(&dir, &existing_paths).await;
 
@@ -63,10 +78,11 @@ pub async fn scan_directory(
         .into_inner();
 
     for (img_dir, img_path) in artist_image_dirs {
+        let img_dir_key = path_key(&img_dir);
         let artists: HashSet<String> = library
             .tracks
             .iter()
-            .filter(|t| t.path.starts_with(&img_dir))
+            .filter(|t| path_key(&t.path).starts_with(&img_dir_key))
             .filter_map(|t| {
                 let mut set = HashSet::new();
                 if let Some(a) = normalize_artist_key(&t.artist) {
@@ -102,8 +118,16 @@ async fn collect_audio_files(
     let mut audio_files = Vec::new();
     let mut artist_image_dirs = Vec::new();
     let mut dirs = vec![root.to_path_buf()];
+    // Canonical paths already walked: guards against symlink / junction cycles
+    // (and directories reachable through several links) looping forever.
+    let mut visited: HashSet<PathBuf> = HashSet::new();
 
     while let Some(dir) = dirs.pop() {
+        if let Ok(canonical) = tokio::fs::canonicalize(&dir).await
+            && !visited.insert(canonical)
+        {
+            continue;
+        }
         let mut entries = match tokio::fs::read_dir(&dir).await {
             Ok(e) => e,
             Err(_) => continue,
@@ -119,7 +143,7 @@ async fn collect_audio_files(
                 dirs.push(path);
             } else if is_artist_image_file(&path) {
                 artist_image_dirs.push((dir.clone(), path));
-            } else if is_audio_file(&path) && !existing_paths.contains(&path) {
+            } else if is_audio_file(&path) && !existing_paths.contains(&path_key(&path)) {
                 audio_files.push(path);
             }
         }

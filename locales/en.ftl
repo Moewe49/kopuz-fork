@@ -267,7 +267,6 @@ syncing_with_server = Syncing with server...
 yt_syncing_progress = Syncing — { $count } tracks loaded so far
 yt_synced_total = { $count } liked tracks synced
 refresh = Refresh
-discover = Discover
 discover_more_loading = Loading more…
 discover_failed = Couldn't load Discover: { $error }
 discover_requires_ytmusic = Discover is only available when YouTube Music is the active server.
@@ -702,3 +701,12 @@ playlist_deleted = Deleted “{ $name }”.
 mixed_playlists = Mixed playlists
 mixed_playlist_hint = Contains SoundCloud songs
 added_as_youtube_match = Added as its YouTube Music version, so it syncs to your account.
+
+# Player controls (accessible labels)
+player_previous = Previous
+player_pause = Pause
+player_next = Next
+player_fullscreen = Fullscreen
+deselect_all_tracks = Deselect all tracks
+select_track = Select track
+deselect_track = Deselect track

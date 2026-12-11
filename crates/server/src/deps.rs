@@ -58,6 +58,10 @@ pub fn managed_ffmpeg_path() -> PathBuf {
     })
 }
 
+/// Checksum listing published alongside the yt-dlp release assets.
+const YTDLP_SUMS_URL: &str =
+    "https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS";
+
 fn ytdlp_release_url() -> &'static str {
     if cfg!(windows) {
         "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
@@ -77,6 +81,47 @@ fn is_fresh(path: &std::path::Path) -> bool {
         .unwrap_or(false)
 }
 
+/// Look up the SHA-256 for `asset` in a `sha256sum`-style checksum listing
+/// (`<hex>  <name>` per line, optionally `<hex> *<name>`). Returns it lowercased.
+fn parse_expected_sha256(listing: &str, asset: &str) -> Option<String> {
+    for line in listing.lines() {
+        let mut parts = line.split_whitespace();
+        let (Some(hash), Some(name)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        if name.trim_start_matches('*') == asset
+            && hash.len() == 64
+            && hash.chars().all(|c| c.is_ascii_hexdigit())
+        {
+            return Some(hash.to_ascii_lowercase());
+        }
+    }
+    None
+}
+
+/// Download a (small) checksum listing and pull out the expected SHA-256 for
+/// `asset`. Fails closed: if the listing can't be fetched or has no entry for
+/// the asset, the caller must not install the download.
+async fn fetch_expected_sha256(
+    client: &reqwest::Client,
+    sums_url: &str,
+    asset: &str,
+) -> Result<String, String> {
+    let text = client
+        .get(sums_url)
+        .header("User-Agent", "kopuz")
+        .send()
+        .await
+        .map_err(|e| format!("checksum download HTTP: {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("checksum download HTTP: {e}"))?
+        .text()
+        .await
+        .map_err(|e| format!("checksum download body: {e}"))?;
+    parse_expected_sha256(&text, asset)
+        .ok_or_else(|| format!("no SHA-256 for {asset} in {sums_url}"))
+}
+
 /// Ensure a fresh Kopuz-managed yt-dlp exists, downloading the latest release
 /// if it's missing or older than [`MAX_AGE`]. Returns its path. Safe to call
 /// on every startup from a background task — it's a no-op when already fresh,
@@ -89,9 +134,16 @@ pub async fn ensure_ytdlp_fresh() -> Result<PathBuf, String> {
     }
 
     let url = ytdlp_release_url();
-    let resp = reqwest::Client::builder()
+    let client = reqwest::Client::builder()
+        // A stalled connection must not wedge the startup task forever.
+        .connect_timeout(Duration::from_secs(30))
+        .timeout(Duration::from_secs(600))
         .build()
-        .map_err(|e| format!("client: {e}"))?
+        .map_err(|e| format!("client: {e}"))?;
+    // yt-dlp publishes `SHA2-256SUMS` next to every release; verify against it.
+    let asset = url.rsplit('/').next().unwrap_or_default();
+    let expected = fetch_expected_sha256(&client, YTDLP_SUMS_URL, asset).await?;
+    let resp = client
         .get(url)
         .header("User-Agent", "kopuz")
         .send()
@@ -105,6 +157,15 @@ pub async fn ensure_ytdlp_fresh() -> Result<PathBuf, String> {
         .map_err(|e| format!("yt-dlp download body: {e}"))?;
     if bytes.len() < 1_000_000 {
         return Err(format!("yt-dlp download too small ({} bytes)", bytes.len()));
+    }
+    {
+        use sha2::{Digest, Sha256};
+        let actual = hex::encode(Sha256::digest(&bytes));
+        if actual != expected {
+            return Err(format!(
+                "yt-dlp checksum mismatch (expected {expected}, got {actual}); discarded"
+            ));
+        }
     }
 
     // Write to a temp path then rename, so a half-written file can never be
@@ -153,6 +214,36 @@ fn ffmpeg_zip_url() -> Option<&'static str> {
     }
 }
 
+/// Checksum listing published in the same release as [`ffmpeg_zip_url`], when
+/// the source offers one. BtbN's releases ship `checksums.sha256`; the macOS
+/// source (evermeet.cx) has no checksum file we can fetch, so that download
+/// stays unverified.
+fn ffmpeg_checksums_url() -> Option<&'static str> {
+    if cfg!(windows) {
+        Some("https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/checksums.sha256")
+    } else {
+        None
+    }
+}
+
+/// Whether the shared-build DLLs ffmpeg.exe needs sit next to it. Installs now
+/// stage everything and move ffmpeg last (see [`extract_ffmpeg_from_zip`]), but
+/// an older build could leave a lone ffmpeg.exe after a partial extraction;
+/// this lets us detect and repair that. Only the Windows shared build has DLLs.
+fn ffmpeg_install_complete(dir: &std::path::Path) -> bool {
+    if !cfg!(windows) {
+        return true;
+    }
+    std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten().any(|e| {
+                let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+                name.starts_with("avcodec") && name.ends_with(".dll")
+            })
+        })
+        .unwrap_or(false)
+}
+
 /// Ensure a Kopuz-managed ffmpeg exists, downloading a static build on first
 /// run if it's missing. Unlike yt-dlp there's no freshness check — ffmpeg only
 /// remuxes/extracts audio, so download-once is plenty. Returns its path.
@@ -162,10 +253,11 @@ fn ffmpeg_zip_url() -> Option<&'static str> {
 /// the caller falls back to a system ffmpeg on PATH, or (if there's none) to
 /// the directly-playable m4a download path. Only auto-managed on Windows/macOS.
 pub async fn ensure_ffmpeg() -> Result<PathBuf, String> {
+    use sha2::{Digest, Sha256};
     use tokio::io::AsyncWriteExt;
 
     let ffmpeg_path = managed_ffmpeg_path();
-    if ffmpeg_path.is_file() {
+    if ffmpeg_path.is_file() && ffmpeg_install_complete(&managed_bin_dir()) {
         return Ok(ffmpeg_path);
     }
     let Some(url) = ffmpeg_zip_url() else {
@@ -181,6 +273,13 @@ pub async fn ensure_ffmpeg() -> Result<PathBuf, String> {
         .timeout(Duration::from_secs(600))
         .build()
         .map_err(|e| format!("client: {e}"))?;
+    let expected = match ffmpeg_checksums_url() {
+        Some(sums_url) => {
+            let asset = url.rsplit('/').next().unwrap_or_default();
+            Some(fetch_expected_sha256(&client, sums_url, asset).await?)
+        }
+        None => None,
+    };
     let mut resp = client
         .get(url)
         .header("User-Agent", "kopuz")
@@ -196,6 +295,7 @@ pub async fn ensure_ffmpeg() -> Result<PathBuf, String> {
         .await
         .map_err(|e| format!("ffmpeg temp create: {e}"))?;
     let mut total: u64 = 0;
+    let mut hasher = Sha256::new();
     while let Some(chunk) = resp
         .chunk()
         .await
@@ -204,6 +304,7 @@ pub async fn ensure_ffmpeg() -> Result<PathBuf, String> {
         file.write_all(&chunk)
             .await
             .map_err(|e| format!("ffmpeg temp write: {e}"))?;
+        hasher.update(&chunk);
         total += chunk.len() as u64;
     }
     file.flush()
@@ -213,6 +314,15 @@ pub async fn ensure_ffmpeg() -> Result<PathBuf, String> {
     if total < 1_000_000 {
         let _ = tokio::fs::remove_file(&zip_tmp).await;
         return Err(format!("ffmpeg download too small ({total} bytes)"));
+    }
+    if let Some(expected) = expected {
+        let actual = hex::encode(hasher.finalize());
+        if actual != expected {
+            let _ = tokio::fs::remove_file(&zip_tmp).await;
+            return Err(format!(
+                "ffmpeg checksum mismatch (expected {expected}, got {actual}); discarded"
+            ));
+        }
     }
 
     // Zip parse + extract is blocking CPU/IO work — keep it off the async runtime.
@@ -227,18 +337,63 @@ pub async fn ensure_ffmpeg() -> Result<PathBuf, String> {
 }
 
 /// Pull the ffmpeg/ffprobe binaries (and, for the shared Windows build, the
-/// DLLs they link against) out of a downloaded release zip on disk and write
-/// them flat into `dir`. Returns the ffmpeg path. Each file is written to a
-/// temp name then renamed, so a half-extracted binary is never mistaken for a
-/// working one.
+/// DLLs they link against) out of a downloaded release zip on disk and install
+/// them flat into `dir`. Returns the ffmpeg path.
+///
+/// Everything is extracted into a staging directory first and only moved into
+/// place once the whole archive extracted cleanly; the ffmpeg executable is
+/// moved LAST. [`ensure_ffmpeg`] treats "ffmpeg exists" as "install complete",
+/// so a failure partway can never leave a lone ffmpeg.exe without its DLLs.
 fn extract_ffmpeg_from_zip(
     zip_path: &std::path::Path,
     dir: &std::path::Path,
 ) -> Result<PathBuf, String> {
+    let staging = dir.join("ffmpeg-staging");
+    let _ = std::fs::remove_dir_all(&staging);
+    std::fs::create_dir_all(&staging).map_err(|e| format!("create ffmpeg staging dir: {e}"))?;
+    let result = extract_ffmpeg_to_staging(zip_path, &staging)
+        .and_then(|names| install_staged_ffmpeg(&staging, dir, names));
+    let _ = std::fs::remove_dir_all(&staging);
+    result
+}
+
+fn is_ffmpeg_exe(name: &str) -> bool {
+    name == "ffmpeg" || name == "ffmpeg.exe"
+}
+
+/// Move the staged files into `dir`, ffmpeg itself last. Returns its path.
+fn install_staged_ffmpeg(
+    staging: &std::path::Path,
+    dir: &std::path::Path,
+    names: Vec<String>,
+) -> Result<PathBuf, String> {
+    let (exe, rest): (Vec<String>, Vec<String>) =
+        names.into_iter().partition(|n| is_ffmpeg_exe(n));
+    let mut ffmpeg_out: Option<PathBuf> = None;
+    for base in rest.into_iter().chain(exe) {
+        let dest = dir.join(&base);
+        // On Windows an existing destination can't always be replaced by
+        // rename; best-effort remove first (as for yt-dlp).
+        let _ = std::fs::remove_file(&dest);
+        std::fs::rename(staging.join(&base), &dest)
+            .map_err(|e| format!("install {base}: {e}"))?;
+        if is_ffmpeg_exe(&base) {
+            ffmpeg_out = Some(dest);
+        }
+    }
+    ffmpeg_out.ok_or_else(|| "ffmpeg not found in downloaded archive".to_string())
+}
+
+/// Extract the wanted entries flat into `staging`; returns their file names.
+/// Errors if the archive has no ffmpeg executable.
+fn extract_ffmpeg_to_staging(
+    zip_path: &std::path::Path,
+    staging: &std::path::Path,
+) -> Result<Vec<String>, String> {
     let f = std::fs::File::open(zip_path).map_err(|e| format!("open ffmpeg zip: {e}"))?;
     let mut archive = zip::ZipArchive::new(f).map_err(|e| format!("read ffmpeg zip: {e}"))?;
 
-    let mut ffmpeg_out: Option<PathBuf> = None;
+    let mut names: Vec<String> = Vec::new();
     for i in 0..archive.len() {
         let mut entry = archive
             .by_index(i)
@@ -261,22 +416,19 @@ fn extract_ffmpeg_from_zip(
         std::io::Read::read_to_end(&mut entry, &mut buf)
             .map_err(|e| format!("read {base}: {e}"))?;
 
-        let dest = dir.join(&base);
-        let tmp = dest.with_extension("download");
-        std::fs::write(&tmp, &buf).map_err(|e| format!("write {base}: {e}"))?;
+        let staged = staging.join(&base);
+        std::fs::write(&staged, &buf).map_err(|e| format!("write {base}: {e}"))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
+            let _ = std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755));
         }
-        let _ = std::fs::remove_file(&dest);
-        std::fs::rename(&tmp, &dest).map_err(|e| format!("install {base}: {e}"))?;
-
-        if base == "ffmpeg" || base == "ffmpeg.exe" {
-            ffmpeg_out = Some(dest);
-        }
+        names.push(base);
     }
-    ffmpeg_out.ok_or_else(|| "ffmpeg not found in downloaded archive".to_string())
+    if !names.iter().any(|n| is_ffmpeg_exe(n)) {
+        return Err("ffmpeg not found in downloaded archive".to_string());
+    }
+    Ok(names)
 }
 
 /// Which archive entries we keep: the ffmpeg/ffprobe executables, plus — for

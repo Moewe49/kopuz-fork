@@ -6,7 +6,7 @@ Why: every WebView in the app process shares ONE renderer. When Android kills it
 WebViewClient's `onRenderProcessGone` returns true — and that takes the Media3
 playback foreground service down with it. wry's generated client doesn't override
 the callback, and its Kotlin is generated into the dx project at build time, so we
-inject the override after `dx build` (same idea as patch_gradle.py / patch_signing.py).
+inject the override after `dx build` (same idea as patch_gradle_deps() in crates/kopuz/build.rs / patch_signing.py).
 
 The injected override returns true (process stays alive) and hands over to
 com.temidaradev.kopuz.RendererRecovery (android-src/java/.../RendererRecovery.kt),

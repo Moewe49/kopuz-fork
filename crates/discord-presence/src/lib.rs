@@ -38,6 +38,10 @@ pub struct Presence {
     /// The last connect failure that was logged. A failure that repeats on
     /// every retry is logged once, not every five seconds for hours.
     last_failure: Mutex<Option<String>>,
+    /// Cached "a client is held", kept in step with `client`. Lets
+    /// [`Presence::is_connected`] answer without waiting on the client lock,
+    /// which a connect attempt holds for up to [`HANDSHAKE_TIMEOUT`].
+    connected: AtomicBool,
 }
 
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
@@ -81,6 +85,7 @@ impl Presence {
             last_used: Mutex::new(None),
             connecting: Arc::new(AtomicBool::new(false)),
             last_failure: Mutex::new(None),
+            connected: AtomicBool::new(false),
         })
     }
 
@@ -111,6 +116,7 @@ impl Presence {
             let _ = client.close();
         }
         *guard = None;
+        self.connected.store(false, Ordering::Release);
         // Reconnect now rather than sitting out the throttle: this is a
         // deliberate refresh, not a failed attempt.
         *self.last_attempt.lock().unwrap() = None;
@@ -144,6 +150,7 @@ impl Presence {
                 // handshakes that come too fast for the same app.
                 *self.last_used.lock().unwrap() = Some(Instant::now());
                 *guard = Some(client);
+                self.connected.store(true, Ordering::Release);
                 Ok(())
             }
             Err(reason) => {
@@ -233,13 +240,16 @@ impl Presence {
                 tracing::warn!("[discord] set_activity failed (pipe likely closed): {e}");
                 let _ = client.close();
                 *guard = None;
+                self.connected.store(false, Ordering::Release);
                 Err(e)
             }
         }
     }
 
     pub fn disconnect(&self) -> Result<(), Box<dyn std::error::Error>> {
-        if let Some(mut client) = self.client.lock().unwrap().take() {
+        let taken = self.client.lock().unwrap().take();
+        self.connected.store(false, Ordering::Release);
+        if let Some(mut client) = taken {
             client.close()?;
         }
         Ok(())
@@ -267,19 +277,26 @@ impl Presence {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() as i64;
 
-        let start_time = now - elapsed_secs as i64;
-        let end_time = start_time + duration_secs as i64;
+        // `as i64` on a huge u64 wraps negative and the arithmetic below could
+        // overflow (a panic in debug builds); clamp instead.
+        let elapsed = i64::try_from(elapsed_secs).unwrap_or(0);
+        let start_time = now.saturating_sub(elapsed);
 
-        let timestamps = if duration_secs == u64::MAX {
+        // Unknown length (0, e.g. a radio stream) or "no end" (u64::MAX): an end
+        // timestamp equal to the start would show a bar that is already over.
+        let timestamps = if duration_secs == 0 || duration_secs == u64::MAX {
             Timestamps::new().start(start_time)
         } else {
+            let end_time =
+                start_time.saturating_add(i64::try_from(duration_secs).unwrap_or(i64::MAX));
             Timestamps::new().start(start_time).end(end_time)
         };
 
-        let state = format!("{artist}");
+        let details = clamp_text(title);
+        let state = clamp_text(artist);
 
         let mut activity = activity::Activity::new()
-            .details(title)
+            .details(&details)
             .state(&state)
             .status_display_type(activity::StatusDisplayType::State)
             .timestamps(timestamps)
@@ -331,7 +348,8 @@ impl Presence {
                 Self::format_clock(duration_secs)
             )
         };
-        let state = format!("{artist} • ⏸ {position}");
+        let state = clamp_text(&format!("{artist} • ⏸ {position}"));
+        let details = clamp_text(title);
         // CRUCIAL: send an EXPLICIT empty timestamps object, not an omitted one.
         // Omitting the key means "unchanged" to Discord, so it keeps the `start`
         // from the last *playing* update and shows a green timer that keeps
@@ -339,7 +357,7 @@ impl Presence {
         // `{}` clears it — no bar, no counter — leaving just the frozen position
         // in the text.
         let mut activity = activity::Activity::new()
-            .details(title)
+            .details(&details)
             .state(&state)
             .status_display_type(activity::StatusDisplayType::State)
             .timestamps(Timestamps::new())
@@ -392,8 +410,14 @@ impl Presence {
     }
 
     /// True if we currently hold a live connection (does not attempt to connect).
+    /// Never waits: while a connect attempt or send holds the client lock this
+    /// reports the cached state instead of blocking the caller (the UI thread).
     pub fn is_connected(&self) -> bool {
-        self.client.lock().map(|g| g.is_some()).unwrap_or(false)
+        match self.client.try_lock() {
+            Ok(guard) => guard.is_some(),
+            Err(std::sync::TryLockError::WouldBlock) => self.connected.load(Ordering::Acquire),
+            Err(std::sync::TryLockError::Poisoned(_)) => false,
+        }
     }
 
     pub fn clear_activity(&self) -> Result<(), Box<dyn std::error::Error>> {
@@ -406,10 +430,24 @@ impl Presence {
         if let Err(e) = client.clear_activity() {
             let _ = client.close();
             *guard = None;
+            self.connected.store(false, Ordering::Release);
             return Err(Box::new(e));
         }
         Ok(())
     }
+}
+
+/// Discord rejects activity `details`/`state` longer than 128 characters (a long
+/// YouTube title would make every update fail), so cut them on a char boundary.
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+fn clamp_text(text: &str) -> String {
+    const MAX_CHARS: usize = 128;
+    if text.chars().count() <= MAX_CHARS {
+        return text.to_string();
+    }
+    let mut cut: String = text.chars().take(MAX_CHARS - 1).collect();
+    cut.push('…');
+    cut
 }
 
 /// Open the IPC pipe and complete the handshake, checking Discord's answer.

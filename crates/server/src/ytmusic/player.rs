@@ -360,7 +360,7 @@ async fn run_tier_probe(uid: &str, video_id: &str, cookies: &str) {
             tracing::info!("[yt-player] tier probe for {uid}: premium={premium}");
             if premium {
                 // The 774 stream is already in hand; let the next play use it.
-                super::stream_cache_put(video_id, &info);
+                super::stream_cache_put(uid, video_id, &info);
             }
         }
         Err(e) => {

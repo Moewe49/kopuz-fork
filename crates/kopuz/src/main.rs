@@ -149,6 +149,10 @@ struct AvailableUpdate {
     /// `None` when the release has no matching asset — the banner then only
     /// offers the "View release" page link.
     installer_url: Option<String>,
+    /// Lower-case hex SHA-256 of that asset, when the GitHub API reported one.
+    /// The API-free redirect fallback has no digest source, so it is `None`
+    /// there and the update is refused (never installed unverified).
+    installer_sha256: Option<String>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -156,6 +160,9 @@ struct AvailableUpdate {
 struct GithubReleaseAsset {
     name: String,
     browser_download_url: String,
+    /// `"sha256:<hex>"`, as the GitHub releases API reports it for new assets.
+    #[serde(default)]
+    digest: Option<String>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -271,6 +278,7 @@ async fn fetch_available_update_via_redirect() -> Option<AvailableUpdate> {
         installer_url: platform_asset_name().map(|name| {
             format!("https://github.com/Moewe49/kopuz-fork/releases/download/{tag}/{name}")
         }),
+        installer_sha256: None,
     })
 }
 
@@ -314,14 +322,56 @@ async fn fetch_available_update() -> Option<AvailableUpdate> {
     };
 
     if is_newer_version(env!("CARGO_PKG_VERSION"), &release.tag_name) {
+        let installer_url = pick_installer_asset(&release.assets);
+        let installer_sha256 = installer_url
+            .as_deref()
+            .and_then(|url| asset_sha256(&release.assets, url));
         Some(AvailableUpdate {
             version: release.tag_name.trim_start_matches(['v', 'V']).to_string(),
             release_url: release.html_url,
-            installer_url: pick_installer_asset(&release.assets),
+            installer_url,
+            installer_sha256,
         })
     } else {
         None
     }
+}
+
+/// The SHA-256 the API reported for the asset downloaded from `url`, as
+/// lower-case hex. `None` if the asset carries no (or a non-SHA-256) digest.
+#[cfg(not(target_arch = "wasm32"))]
+fn asset_sha256(assets: &[GithubReleaseAsset], url: &str) -> Option<String> {
+    let digest = assets
+        .iter()
+        .find(|a| a.browser_download_url == url)?
+        .digest
+        .as_deref()?;
+    let hex = digest.strip_prefix("sha256:")?;
+    (hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| hex.to_ascii_lowercase())
+}
+
+/// SHA-256 of a file as lower-case hex, streamed so a large package is never
+/// held in memory a second time.
+#[cfg(not(target_arch = "wasm32"))]
+fn sha256_file_hex(path: &std::path::Path) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
 }
 
 /// Pick the release asset that installs the current platform's build, matched by
@@ -380,7 +430,12 @@ fn pick_installer_asset(assets: &[GithubReleaseAsset]) -> Option<String> {
 /// still show the OS's own confirmation — a sideloaded / self-updating app can't
 /// swap itself silently. Progress/errors surface via `on_status`.
 #[cfg(not(target_arch = "wasm32"))]
-fn start_update(installer_url: String, version: String, mut on_status: Signal<Option<String>>) {
+fn start_update(
+    installer_url: String,
+    expected_sha256: Option<String>,
+    version: String,
+    mut on_status: Signal<Option<String>>,
+) {
     on_status.set(Some("downloading".to_string()));
     spawn(async move {
         let dest = update_dest_path(&installer_url);
@@ -422,6 +477,37 @@ fn start_update(installer_url: String, version: String, mut on_status: Signal<Op
             }
             downloaded
         };
+        // Verify the package against the digest the release API reported, also
+        // for a staged file from an earlier attempt. A mismatch means a corrupt
+        // or tampered download: discard it and refuse to install.
+        let ok = ok
+            && match expected_sha256 {
+                Some(expected) => {
+                    let path = dest.clone();
+                    let verified = tokio::task::spawn_blocking(move || {
+                        sha256_file_hex(&path)
+                            .map(|actual| actual.eq_ignore_ascii_case(&expected))
+                            .unwrap_or(false)
+                    })
+                    .await
+                    .unwrap_or(false);
+                    if !verified {
+                        tracing::error!("[update] SHA-256 mismatch for the downloaded package");
+                        let _ = std::fs::remove_file(&dest);
+                        let _ = std::fs::remove_file(staged_marker_path(&dest));
+                    }
+                    verified
+                }
+                None => {
+                    // The API-free redirect fallback has no checksum source.
+                    // Refuse rather than install code that was never verified;
+                    // the next check through the API will carry a digest.
+                    tracing::error!("[update] no digest available; refusing to install");
+                    let _ = std::fs::remove_file(&dest);
+                    let _ = std::fs::remove_file(staged_marker_path(&dest));
+                    false
+                }
+            };
         if ok {
             on_status.set(Some("installing".to_string()));
             match launch_update(&dest) {
@@ -642,25 +728,76 @@ fn apply_zip_update_into(
         return Err("the archive contains no kopuz.exe".into());
     }
 
+    // Every file replaced so far, so a failure part-way can undo ALL of them
+    // rather than leave a mix of old and new files behind.
+    let mut installed: Vec<(std::path::PathBuf, bool)> = Vec::new();
     for rel in &staged {
-        let dest = install_dir.join(rel);
-        if let Some(parent) = dest.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| format!("install dir: {e}"))?;
+        match install_staged_file(&staging, &install_dir, rel) {
+            Ok(entry) => installed.push(entry),
+            Err(e) => {
+                roll_back_installed(&installed);
+                let _ = std::fs::remove_dir_all(&staging);
+                return Err(format!("{e} — restored the previous version"));
+            }
         }
-        if dest.exists() {
-            let aside = parked_path(&dest);
-            let _ = std::fs::remove_file(&aside);
-            std::fs::rename(&dest, &aside)
-                .map_err(|e| format!("cannot move {} aside: {e}", dest.display()))?;
-        }
-        std::fs::rename(staging.join(rel), &dest)
-            .map_err(|e| format!("cannot install {}: {e}", dest.display()))?;
     }
     let _ = std::fs::remove_dir_all(&staging);
 
     let exe = install_dir.join("kopuz.exe");
-    verify_or_roll_back(&exe)?;
+    if let Err(e) = verify_or_roll_back(&exe) {
+        // `verify_or_roll_back` already put the previous exe back; undo the
+        // rest of the files too, but leave the exe entry alone or the restored
+        // binary would be deleted.
+        let others: Vec<(std::path::PathBuf, bool)> = installed
+            .iter()
+            .filter(|(dest, _)| dest != &exe)
+            .cloned()
+            .collect();
+        roll_back_installed(&others);
+        return Err(e);
+    }
     Ok(exe)
+}
+
+/// Move one staged file into the install directory, parking the file it
+/// replaces. Returns the destination and whether a previous file was parked.
+/// On failure this file is left as it was; the caller undoes the earlier ones.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+fn install_staged_file(
+    staging: &std::path::Path,
+    install_dir: &std::path::Path,
+    rel: &std::path::Path,
+) -> Result<(std::path::PathBuf, bool), String> {
+    let dest = install_dir.join(rel);
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("install dir: {e}"))?;
+    }
+    let had_previous = dest.exists();
+    if had_previous {
+        let aside = parked_path(&dest);
+        let _ = std::fs::remove_file(&aside);
+        std::fs::rename(&dest, &aside)
+            .map_err(|e| format!("cannot move {} aside: {e}", dest.display()))?;
+    }
+    if let Err(e) = std::fs::rename(staging.join(rel), &dest) {
+        if had_previous {
+            let _ = std::fs::rename(parked_path(&dest), &dest);
+        }
+        return Err(format!("cannot install {}: {e}", dest.display()));
+    }
+    Ok((dest, had_previous))
+}
+
+/// Undo [`install_staged_file`] for every entry, newest first: drop the new file
+/// and move the parked previous one back.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+fn roll_back_installed(installed: &[(std::path::PathBuf, bool)]) {
+    for (dest, had_previous) in installed.iter().rev() {
+        let _ = std::fs::remove_file(dest);
+        if *had_previous {
+            let _ = std::fs::rename(parked_path(dest), dest);
+        }
+    }
 }
 
 /// Start the freshly installed binary so it outlives this process.
@@ -954,6 +1091,7 @@ fn acquire_single_instance() -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 fn update_button(
     installer_url: Option<String>,
+    installer_sha256: Option<String>,
     version: String,
     update_status: Signal<Option<String>>,
 ) -> Element {
@@ -977,7 +1115,12 @@ fn update_button(
     rsx! {
         button {
             class: "ml-2 px-2 py-0.5 text-xs rounded bg-sky-500/30 hover:bg-sky-500/50 transition-colors",
-            onclick: move |_| start_update(url.clone(), version.clone(), update_status),
+            onclick: move |_| start_update(
+                url.clone(),
+                installer_sha256.clone(),
+                version.clone(),
+                update_status,
+            ),
             "{label}"
         }
     }
@@ -1324,7 +1467,10 @@ fn is_server_queue_track(track: &reader::Track) -> bool {
             .unwrap_or_default()
             .to_ascii_lowercase()
             .as_str(),
-        "jellyfin" | "subsonic" | "custom"
+        // YouTube Music and SoundCloud tracks are resolved to a stream URL when
+        // they are played (`__YT_PENDING` / `__SC_PENDING`), so the saved path
+        // is all a restored queue needs, just like for the self-hosted servers.
+        "jellyfin" | "subsonic" | "custom" | "ytmusic" | "soundcloud"
     )
 }
 
@@ -1343,9 +1489,23 @@ fn sanitize_queue_state(state: PersistedQueueState) -> Option<PersistedQueueStat
         return None;
     }
 
+    // With shuffle on, `current_queue_index` is a position in the play order
+    // (`shuffle_order`), not an index into `queue`; resolve it to the physical slot
+    // first, or dropping missing files would pick the wrong track as current.
+    let shuffle_valid = state.shuffle_enabled && state.shuffle_order.len() == state.queue.len();
     let original_index = state
         .current_queue_index
         .min(state.queue.len().saturating_sub(1));
+    let original_index = if shuffle_valid {
+        state
+            .shuffle_order
+            .get(original_index)
+            .copied()
+            .filter(|&p| p < state.queue.len())
+            .unwrap_or(original_index)
+    } else {
+        original_index
+    };
     let mut selected_track_survived = false;
     let survivors: Vec<(usize, reader::Track)> = state
         .queue
@@ -1396,6 +1556,15 @@ fn sanitize_queue_state(state: PersistedQueueState) -> Option<PersistedQueueStat
         .collect();
 
     let queue: Vec<_> = survivors.into_iter().map(|(_, track)| track).collect();
+    // Back from the physical slot to a play-order position when shuffled.
+    let restored_play_index = if shuffle_valid && shuffle_order.len() == queue.len() {
+        shuffle_order
+            .iter()
+            .position(|&p| p == restored_index)
+            .unwrap_or(0)
+    } else {
+        restored_index
+    };
     let progress_secs = if selected_track_survived {
         queue
             .get(restored_index)
@@ -1408,7 +1577,7 @@ fn sanitize_queue_state(state: PersistedQueueState) -> Option<PersistedQueueStat
     Some(PersistedQueueState {
         version: state.version,
         queue,
-        current_queue_index: restored_index,
+        current_queue_index: restored_play_index,
         progress_secs,
         shuffle_order,
         shuffle_enabled: state.shuffle_enabled,
@@ -1472,6 +1641,31 @@ fn read_titlebar_mode_from_disk() -> config::TitlebarMode {
         .and_then(|s| serde_json::from_str::<config::AppConfig>(&s).ok())
         .map(|c| c.titlebar_mode)
         .unwrap_or_default()
+}
+
+/// True when `bytes` start like a common image container. The `artwork://` handler
+/// takes a file path from the page and answers with `Access-Control-Allow-Origin: *`,
+/// so without this it would serve any readable file (config, tokens) to a script.
+#[cfg(not(target_arch = "wasm32"))]
+fn looks_like_image(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0xFF, 0xD8, 0xFF])
+        || bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        || bytes.starts_with(b"GIF8")
+        || bytes.starts_with(b"BM")
+        || (bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP")
+        || (bytes.len() >= 12 && &bytes[4..8] == b"ftyp")
+}
+
+/// Reads a cover file for the `artwork://` handler; anything that is not an image
+/// reads as `NotFound`.
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+async fn read_artwork_file(path: &str) -> std::io::Result<Vec<u8>> {
+    let bytes = tokio::fs::read(path).await?;
+    if looks_like_image(&bytes) {
+        Ok(bytes)
+    } else {
+        Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+    }
 }
 
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
@@ -1741,7 +1935,7 @@ fn main() {
                                 );
                                 return;
                             }
-                            match tokio::fs::read(&file_path).await {
+                            match read_artwork_file(&file_path).await {
                                 Ok(raw) => {
                                     let file_path_clone = file_path.clone();
                                     let result = tokio::task::spawn_blocking(move || {
@@ -1791,7 +1985,7 @@ fn main() {
                                 Ok(b) => (b, "image/jpeg"),
                                 Err(_) => {
                                     let _ = std::fs::remove_file(&thumb_path);
-                                    match tokio::fs::read(&file_path).await {
+                                    match read_artwork_file(&file_path).await {
                                         Ok(b) => (
                                             b,
                                             if file_path.ends_with(".png") {
@@ -1813,7 +2007,7 @@ fn main() {
                                 }
                             }
                         } else {
-                            match tokio::fs::read(&file_path).await {
+                            match read_artwork_file(&file_path).await {
                                 Ok(raw) => {
                                     let thumb_path_clone = thumb_path.clone();
                                     match tokio::task::spawn_blocking(move || match make_thumbnail(
@@ -1929,10 +2123,16 @@ fn main() {
                     });
 
                 match read_result {
-                    Ok(bytes) => http::Response::builder()
+                    Ok(bytes) if looks_like_image(&bytes) => http::Response::builder()
                         .header("Content-Type", mime)
                         .header("Access-Control-Allow-Origin", "*")
                         .body(std::borrow::Cow::from(bytes))
+                        .unwrap(),
+                    // Not an image: never serve arbitrary files to the page.
+                    Ok(_) => http::Response::builder()
+                        .status(404)
+                        .header("Access-Control-Allow-Origin", "*")
+                        .body(std::borrow::Cow::from(Vec::new()))
                         .unwrap(),
                     Err(e) => {
                         let status = if e.kind() == std::io::ErrorKind::NotFound {
@@ -2455,7 +2655,6 @@ fn App() -> Element {
     let mut selected_artist_name = use_signal(String::new);
     let fetched_artist_images: Signal<std::collections::HashMap<String, String>> =
         use_signal(std::collections::HashMap::new);
-    let is_fetching_artist_images = use_signal(|| false);
     let mut search_query = use_signal(String::new);
     let mut last_server_playlist_key = use_signal(|| None::<String>);
     let mut server_playlist_key_initialized = use_signal(|| false);
@@ -2550,7 +2749,15 @@ fn App() -> Element {
         // session that stays open all day.
         spawn(async move {
             loop {
+                // Switching the option off and on again starts a second loop; this
+                // one retires instead of resurrecting the banner after it was off.
+                if !config.peek().auto_check_updates {
+                    break;
+                }
                 if let Some(update) = fetch_available_update().await {
+                    if !config.peek().auto_check_updates {
+                        break;
+                    }
                     update_banner.set(Some(update));
                 }
                 tokio::time::sleep(UPDATE_RECHECK_INTERVAL).await;
@@ -3742,7 +3949,6 @@ fn App() -> Element {
     });
     provide_context(scroll_positions);
     provide_context(fetched_artist_images);
-    provide_context(is_fetching_artist_images);
     provide_context(components::NavigationController {
         current_route,
         selected_artist_name,
@@ -3998,7 +4204,7 @@ fn App() -> Element {
                             }
                             {
                                 #[cfg(not(target_arch = "wasm32"))]
-                                { update_button(update.installer_url.clone(), update.version.clone(), update_status) }
+                                { update_button(update.installer_url.clone(), update.installer_sha256.clone(), update.version.clone(), update_status) }
                                 #[cfg(target_arch = "wasm32")]
                                 { rsx! {} }
                             }
@@ -4784,6 +4990,22 @@ mod rollback_tests {
     }
 
     #[test]
+    fn rolling_back_restores_every_replaced_file_and_drops_new_ones() {
+        let dir = scratch("all-files");
+        let replaced = dir.join("kopuz.exe");
+        let added = dir.join("extra.dll");
+        std::fs::write(&replaced, b"NEW").unwrap();
+        std::fs::write(parked_path(&replaced), b"PREVIOUS").unwrap();
+        std::fs::write(&added, b"NEW-ONLY").unwrap();
+
+        roll_back_installed(&[(replaced.clone(), true), (added.clone(), false)]);
+
+        assert_eq!(std::fs::read(&replaced).unwrap(), b"PREVIOUS");
+        assert!(!added.exists());
+        assert!(!parked_path(&replaced).exists());
+    }
+
+    #[test]
     fn reports_honestly_when_there_is_nothing_to_roll_back_to() {
         let dir = scratch("nothing");
         let exe = dir.join("kopuz.exe");
@@ -4818,6 +5040,52 @@ mod queue_state_position_tests {
             artists: Vec::new(),
             replay_gain: config::ReplayGainInfo::default(),
         }
+    }
+
+    fn track_at(path: &str) -> reader::Track {
+        let mut t = track("t");
+        t.path = PathBuf::from(path);
+        t
+    }
+
+    #[test]
+    fn streaming_tracks_survive_a_restart() {
+        for path in [
+            "ytmusic:dQw4w9WgXcQ",
+            "ytmusic:dQw4w9WgXcQ:urlhex_00ff",
+            "soundcloud:68747470733a2f2f736f756e64636c6f75642e636f6d2f61:urlhex_00",
+            "jellyfin:abc",
+            "subsonic:abc",
+        ] {
+            assert!(is_restorable_queue_track(&track_at(path)), "{path}");
+        }
+    }
+
+    #[test]
+    fn missing_local_files_are_still_dropped() {
+        assert!(!is_restorable_queue_track(&track_at(
+            "definitely-not-here/ghost.flac"
+        )));
+    }
+
+    #[test]
+    fn restore_keeps_streaming_tracks_and_the_current_one() {
+        let state = PersistedQueueState {
+            version: 1,
+            queue: vec![
+                track_at("ytmusic:a"),
+                track_at("definitely-not-here/ghost.flac"),
+                track_at("soundcloud:b"),
+            ],
+            current_queue_index: 2,
+            progress_secs: 40,
+            shuffle_order: Vec::new(),
+            shuffle_enabled: false,
+        };
+        let restored = sanitize_queue_state(state).expect("the queue survives");
+        assert_eq!(restored.queue.len(), 2);
+        assert_eq!(restored.current_queue_index, 1);
+        assert_eq!(restored.progress_secs, 40);
     }
 
     #[test]

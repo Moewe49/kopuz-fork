@@ -21,6 +21,22 @@ fn normalize_album_id(id: &str) -> String {
     }
 }
 
+/// Append the tracks whose path is not in the library yet. Uses a set so a big
+/// sync stays linear instead of rescanning the track list for every new track
+/// (that quadratic scan froze the UI while holding the library write lock).
+fn append_new_tracks(library: &mut Library, tracks: Vec<Track>) {
+    let mut seen: HashSet<PathBuf> = library
+        .jellyfin_tracks
+        .iter()
+        .map(|t| t.path.clone())
+        .collect();
+    for track in tracks {
+        if seen.insert(track.path.clone()) {
+            library.jellyfin_tracks.push(track);
+        }
+    }
+}
+
 /// Stamp first-seen times for the albums now in the library. `recent` is the
 /// source's own newest-first list (see `home_rows::stamp_albums`).
 fn record_album_added(library: &mut Library, recent: &[String]) {
@@ -50,6 +66,14 @@ pub struct SubsonicLibraryData {
     pub tracks: Vec<Track>,
     pub genres: Vec<(String, String)>,
     pub artist_images: std::collections::HashMap<String, String>,
+}
+
+struct SyncInProgressGuard(Signal<Library>);
+
+impl Drop for SyncInProgressGuard {
+    fn drop(&mut self) {
+        let _ = self.0.try_write().map(|mut lib| lib.sync_in_progress = false);
+    }
 }
 
 pub async fn sync_server_library(
@@ -82,6 +106,10 @@ pub async fn sync_server_library(
     info!("Starting server library sync for service: {:?}", service);
 
     library.write().sync_in_progress = true;
+    // Callers run this in a scoped task; if the page unmounts mid-sync the
+    // future is dropped and the code below never runs. The guard resets the
+    // flag on drop in that case (`try_write` so a dropped signal can't panic).
+    let _guard = SyncInProgressGuard(library);
     let result = sync_inner(
         service,
         &server_url,
@@ -310,15 +338,7 @@ async fn sync_inner(
                     }
                 }
             }
-            for track in out_tracks {
-                if !lib_write
-                    .jellyfin_tracks
-                    .iter()
-                    .any(|t| t.path == track.path)
-                {
-                    lib_write.jellyfin_tracks.push(track);
-                }
-            }
+            append_new_tracks(&mut lib_write, out_tracks);
             if !out_genres.is_empty() {
                 lib_write.jellyfin_genres = out_genres;
             }
@@ -390,15 +410,7 @@ async fn sync_inner(
                 lib_write.server_artist_images.extend(artist_images);
             }
 
-            for track in tracks {
-                if !lib_write
-                    .jellyfin_tracks
-                    .iter()
-                    .any(|t| t.path == track.path)
-                {
-                    lib_write.jellyfin_tracks.push(track);
-                }
-            }
+            append_new_tracks(&mut lib_write, tracks);
             if !genres.is_empty() {
                 lib_write.jellyfin_genres = genres;
             }
@@ -418,6 +430,11 @@ async fn sync_inner(
                 Ok(t) => t,
                 Err(e) => {
                     info!("YT liked-songs fetch failed: {e}");
+                    // A full resync would clear the library below; on a failed
+                    // fetch keep the existing data and surface the error instead.
+                    if clear_first {
+                        return Err(e);
+                    }
                     Vec::new()
                 }
             };
@@ -481,15 +498,7 @@ async fn sync_inner(
                     lib_write.jellyfin_albums.push(album);
                 }
             }
-            for track in tracks {
-                if !lib_write
-                    .jellyfin_tracks
-                    .iter()
-                    .any(|t| t.path == track.path)
-                {
-                    lib_write.jellyfin_tracks.push(track);
-                }
-            }
+            append_new_tracks(&mut lib_write, tracks);
             record_album_added(&mut lib_write, &recent_ids);
             info!(
                 "YouTube Music library sync completed: {} tracks, {} albums.",

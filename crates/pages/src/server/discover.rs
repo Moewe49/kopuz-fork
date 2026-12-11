@@ -82,14 +82,6 @@ pub fn DiscoverPage(
         });
     });
 
-    if !is_ytmusic {
-        return rsx! {
-            div { class: "flex items-center justify-center h-full text-white/60 p-12 text-center",
-                p { "{i18n::t(\"discover_requires_ytmusic\")}" }
-            }
-        };
-    }
-
     let load_more = move || {
         let Some(token) = continuation.peek().clone() else {
             return;
@@ -117,6 +109,9 @@ pub fn DiscoverPage(
 
     use_effect(move || {
         let mut load_more = load_more;
+        if !is_ytmusic {
+            return;
+        }
         spawn(async move {
             let mut eval = document::eval(
                 r#"
@@ -140,6 +135,16 @@ pub fn DiscoverPage(
             }
         });
     });
+
+    // After every hook above: an early return before them would change the
+    // hook count between renders if the service changes while this page is open.
+    if !is_ytmusic {
+        return rsx! {
+            div { class: "flex items-center justify-center h-full text-white/60 p-12 text-center",
+                p { "{i18n::t(\"discover_requires_ytmusic\")}" }
+            }
+        };
+    }
 
     rsx! {
         div { class: "p-6 md:p-10 max-w-[1600px] mx-auto",

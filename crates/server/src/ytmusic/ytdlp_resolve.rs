@@ -140,7 +140,10 @@ fn resolve_blocking(
         ua.to_string()
     };
 
-    eprintln!("[yt-dlp] resolved {url} (format_id={format_id} ext={ext} abr={abr:?})");
+    // The signed googlevideo URL carries credentials-equivalent query params
+    // (signature, ip, pot, ...) — log only scheme/host/path.
+    let url_for_log = url.split(['?', '#']).next().unwrap_or("");
+    eprintln!("[yt-dlp] resolved {url_for_log} (format_id={format_id} ext={ext} abr={abr:?})");
 
     Ok(YtStreamInfo {
         url,
@@ -192,7 +195,12 @@ fn download_blocking(
         Some(c) if !c.is_empty() => Some(write_cookie_file(c)?),
         _ => None,
     };
-    let template = format!("{}.%(ext)s", dest_no_ext.display());
+    // `%` is special in yt-dlp output templates; escape any literal one in the
+    // path (e.g. a title like "100% Pure") so it isn't parsed as a field.
+    let template = format!(
+        "{}.%(ext)s",
+        dest_no_ext.display().to_string().replace('%', "%%")
+    );
     let mut cmd = std::process::Command::new(binary);
     cmd.arg("--no-playlist")
         .arg("--no-warnings")
@@ -358,9 +366,27 @@ impl Drop for CookieFile {
 
 /// Write the `Cookie:` header out as a Netscape cookies.txt yt-dlp accepts.
 fn write_cookie_file(header: &str) -> Result<CookieFile, String> {
+    // Unique per call: resolves/downloads run concurrently, and a shared name
+    // would let one run's Drop delete (or truncate) another run's cookie file.
     let mut path = std::env::temp_dir();
-    path.push(format!("kopuz-yt-cookies-{}.txt", std::process::id()));
-    let mut f = std::fs::File::create(&path).map_err(|e| format!("temp cookie file: {e}"))?;
+    path.push(format!(
+        "kopuz-yt-cookies-{}-{}.txt",
+        std::process::id(),
+        uuid::Uuid::new_v4().simple()
+    ));
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Session cookies: owner-only, never world-readable in /tmp.
+        opts.mode(0o600);
+    }
+    let mut f = opts
+        .open(&path)
+        .map_err(|e| format!("temp cookie file: {e}"))?;
+    // From here on the file exists; make sure it is removed on any early error.
+    let guard = CookieFile { path };
     writeln!(f, "# Netscape HTTP Cookie File").map_err(|e| e.to_string())?;
     for pair in header.split(';') {
         let Some((k, v)) = pair.trim().split_once('=') else {
@@ -370,10 +396,14 @@ fn write_cookie_file(header: &str) -> Result<CookieFile, String> {
         if k.is_empty() || v.is_empty() {
             continue;
         }
+        // A tab/newline would corrupt the TSV (or inject extra cookie lines).
+        if k.chars().any(char::is_control) || v.chars().any(char::is_control) {
+            continue;
+        }
         // domain  include_subdomains  path  secure  expiry  name  value
         writeln!(f, ".youtube.com\tTRUE\t/\tTRUE\t0\t{k}\t{v}").map_err(|e| e.to_string())?;
     }
-    Ok(CookieFile { path })
+    Ok(guard)
 }
 
 fn parse_na(s: Option<&str>) -> Option<f64> {

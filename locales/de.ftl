@@ -707,3 +707,12 @@ playlist_deleted = „{ $name }“ gelöscht.
 mixed_playlists = Gemischte Playlists
 mixed_playlist_hint = Enthält SoundCloud-Songs
 added_as_youtube_match = Als YouTube-Music-Version hinzugefügt, damit sie mit deinem Konto synchronisiert wird.
+
+# Player controls (accessible labels)
+player_previous = Zurück
+player_pause = Pause
+player_next = Weiter
+player_fullscreen = Vollbild
+deselect_all_tracks = Alle Titel abwählen
+select_track = Titel auswählen
+deselect_track = Titel abwählen

@@ -671,6 +671,9 @@ pub fn from_vectors(
             *seen += 1;
             tracks.push(track_from(id, &artist, &title, &cover));
         }
+        let Some(&lead) = cluster.members.first() else {
+            continue;
+        };
         if tracks.len() < MIN_MIX_LEN {
             continue;
         }
@@ -679,7 +682,7 @@ pub fn from_vectors(
         mixes.push(Mix {
             // Keyed by the cluster's most typical track, so the tile keeps its
             // identity across a regeneration that finds the same direction.
-            id: format!("mix:{}", ids[cluster.members[0]]),
+            id: format!("mix:{}", ids[lead]),
             name,
             tracks,
         });

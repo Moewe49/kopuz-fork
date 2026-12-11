@@ -252,11 +252,13 @@ fn strip_noise(text: &str) -> String {
         out.push_str(&bracket);
     }
     let mut cleaned = out.split_whitespace().collect::<Vec<_>>().join(" ");
-    let lower = cleaned.to_lowercase();
+    // ASCII-only lowercasing keeps byte offsets identical to `cleaned`; full Unicode
+    // lowercasing can change the length (e.g. 'İ') and make `truncate` split a char.
+    let lower = cleaned.to_ascii_lowercase();
     if let Some(stripped) = lower.strip_suffix(" - topic") {
         cleaned.truncate(stripped.len());
     }
-    let lower = cleaned.to_lowercase();
+    let lower = cleaned.to_ascii_lowercase();
     if let Some(stripped) = lower.strip_suffix("vevo") {
         cleaned.truncate(stripped.trim_end().len());
     }

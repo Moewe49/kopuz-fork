@@ -115,8 +115,11 @@ pub fn JamButton() -> Element {
     let mut open = use_signal(|| false);
     let mut pasted = use_signal(String::new);
 
-    let has_queue = ctrl.map(|c| !c.queue.peek().is_empty()).unwrap_or(false);
-    let in_a_jam = jam.map(|j| j.in_a_jam()).unwrap_or(false);
+    let has_queue = ctrl.map(|c| !c.queue.read().is_empty()).unwrap_or(false);
+    // `read`, not `peek`: the panel must re-render when the jam starts or ends
+    // (including a remote end) while it is open.
+    let in_a_jam = jam.map(|j| j.access.read().is_some()).unwrap_or(false);
+    let is_host = jam.map(|j| *j.is_host.read()).unwrap_or(false);
     let relay_ready = config
         .map(|c| {
             let conf = c.read();
@@ -244,7 +247,7 @@ pub fn JamButton() -> Element {
                             // The invite, shown so it can always be selected and
                             // copied by hand — the copy button is only the quick
                             // path. Read-only, and clicking it selects the lot.
-                            if jam.map(|j| *j.is_host.peek()).unwrap_or(false) {
+                            if is_host {
                                 if let Some(code) = invite_text() {
                                     textarea {
                                         class: "w-full h-14 bg-black/30 border border-violet-400/20 rounded-lg px-2 py-1.5 text-violet-100/80 text-[10px] font-mono resize-none focus:outline-none focus:border-violet-400 break-all select-all",
@@ -257,7 +260,7 @@ pub fn JamButton() -> Element {
                                 }
                             }
                             div { class: "flex gap-2",
-                                if jam.map(|j| *j.is_host.peek()).unwrap_or(false) {
+                                if is_host {
                                     button {
                                         class: "flex-1 px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-medium transition-colors",
                                         onclick: copy_invite,

@@ -19,6 +19,8 @@ pub fn AddPlaylistPopup(
 
             div {
                 class: "popup",
+                role: "dialog",
+                "aria-modal": "true",
                 onclick: |e| e.stop_propagation(),
 
                 div { class: "flex items-center justify-between gap-3 mb-4",

@@ -161,10 +161,10 @@ pub fn cluster(vectors: &[Vec<f32>], k: usize, seed: u64) -> Vec<Cluster> {
                 return None;
             }
             // Most typical first, so a mix can lead with what defines it.
+            // `total_cmp`: a NaN score must not break the total order that
+            // `sort_by` requires (newer std versions may panic on that).
             members.sort_by(|&a, &b| {
-                dot(&vectors[b], &centroid)
-                    .partial_cmp(&dot(&vectors[a], &centroid))
-                    .unwrap_or(std::cmp::Ordering::Equal)
+                dot(&vectors[b], &centroid).total_cmp(&dot(&vectors[a], &centroid))
             });
             let cohesion = members
                 .iter()

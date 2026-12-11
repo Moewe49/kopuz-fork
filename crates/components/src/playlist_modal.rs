@@ -73,6 +73,8 @@ pub fn PlaylistModal(props: PlaylistModalProps) -> Element {
             onclick: move |_| props.on_close.call(()),
             div {
                 class: "bg-neutral-900 rounded-xl border border-white/10 w-full max-w-md p-6",
+                role: "dialog",
+                "aria-modal": "true",
                 onclick: move |e| e.stop_propagation(),
                 h2 { class: "text-xl font-bold text-white mb-4",
                     "{add_to_playlist_text}"

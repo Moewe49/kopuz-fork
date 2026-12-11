@@ -71,6 +71,11 @@ pub fn parse_spotify_url(input: &str) -> Option<(SpotifyEntityKind, String)> {
         return valid_id(id).then(|| (kind, id.to_string()));
     }
 
+    // Bare 22-char base62 id: assumed to be a playlist.
+    if input.len() == 22 && valid_id(input) {
+        return Some((SpotifyEntityKind::Playlist, input.to_string()));
+    }
+
     let no_scheme = input
         .strip_prefix("https://")
         .or_else(|| input.strip_prefix("http://"))

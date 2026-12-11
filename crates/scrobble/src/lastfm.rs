@@ -215,10 +215,11 @@ pub fn make_scrobble<'a>(
     track: &'a str,
     release: Option<&'a str>,
 ) -> Scrobble<'a> {
+    // A clock set before the epoch must not panic the player task.
     let now_unix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs() as i64;
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
 
     Scrobble {
         timestamp: now_unix,

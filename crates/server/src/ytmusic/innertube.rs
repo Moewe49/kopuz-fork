@@ -332,6 +332,37 @@ pub async fn browse_continuation(continuation: &str, cookies: &str) -> Result<Va
     browse_continuation_maybe_auth(continuation, Some(cookies)).await
 }
 
+/// Make a continuation token safe to splice into a query string. Tokens as
+/// YouTube returns them are usually already percent-encoded (e.g. a trailing
+/// `%3D`), so existing `%XX` triplets are preserved verbatim — re-encoding
+/// the `%` would corrupt the token. Everything else outside the RFC 3986
+/// unreserved set (`+`, `&`, `#`, `=`, whitespace, non-ASCII, a stray `%`) is
+/// encoded, so a token can't inject extra query parameters.
+pub(super) fn encode_continuation_token(token: &str) -> String {
+    let bytes = token.as_bytes();
+    let mut out = String::with_capacity(bytes.len() + 8);
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'%'
+            && i + 2 < bytes.len()
+            && bytes[i + 1].is_ascii_hexdigit()
+            && bytes[i + 2].is_ascii_hexdigit()
+        {
+            out.push_str(&token[i..i + 3]);
+            i += 3;
+            continue;
+        }
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+        i += 1;
+    }
+    out
+}
+
 pub async fn browse_continuation_maybe_auth(
     continuation: &str,
     cookies: Option<&str>,
@@ -341,9 +372,10 @@ pub async fn browse_continuation_maybe_auth(
     let body = json!({
         "context": { "client": context, "user": { "lockedSafetyMode": false } },
     });
+    let token = encode_continuation_token(continuation);
     let mut req = http_client()
         .post(format!(
-            "{ORIGIN_YOUTUBE_MUSIC}/youtubei/v1/browse?ctoken={continuation}&continuation={continuation}&prettyPrint=false"
+            "{ORIGIN_YOUTUBE_MUSIC}/youtubei/v1/browse?ctoken={token}&continuation={token}&prettyPrint=false"
         ))
         .header("User-Agent", client.user_agent)
         .header("Content-Type", "application/json")

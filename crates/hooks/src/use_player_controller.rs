@@ -947,13 +947,14 @@ impl PlayerController {
     fn rebuild_shuffle_order(&mut self) {
         use rand::seq::SliceRandom;
         let queue_len = self.queue.peek().len();
-        let current_idx = *self.current_queue_index.peek();
 
         if queue_len == 0 {
             self.shuffle_order.set(Vec::new());
             self.current_queue_index.set(0);
             return;
         }
+        // A stale index past the end would leave `ahead` empty and panic below.
+        let current_idx = (*self.current_queue_index.peek()).min(queue_len - 1);
 
         // Tracks that come after the current position (play these first).
         let mut ahead: Vec<usize> = (current_idx..queue_len).collect();
@@ -1228,7 +1229,10 @@ impl PlayerController {
         self.is_loading.set(false);
         self.skip_in_progress.set(false);
         self.queue.write().clear();
+        self.shuffle_order.set(Vec::new());
         self.history.write().clear();
+        self.clear_pending_resume();
+        self.clear_pending_crossfade_ui();
         self.current_queue_index.set(0);
         self.clear_current_track_metadata();
         self.playback_error.set(None);
@@ -1402,6 +1406,21 @@ impl PlayerController {
         self.is_loading.set(false);
         self.skip_in_progress.set(false);
         self.history.set(Vec::new());
+        // A persisted shuffle order that is not a permutation of the queue (queue
+        // edited on disk, truncated state file) would map play positions to wrong or
+        // missing tracks; fall back to unshuffled instead.
+        let order_is_valid = {
+            let mut seen = vec![false; queue.len()];
+            shuffle_order.len() == queue.len()
+                && shuffle_order
+                    .iter()
+                    .all(|&i| i < seen.len() && !std::mem::replace(&mut seen[i], true))
+        };
+        let (shuffle_enabled, shuffle_order) = if shuffle_enabled && !order_is_valid {
+            (false, Vec::new())
+        } else {
+            (shuffle_enabled, shuffle_order)
+        };
         self.queue.set(queue);
         self.shuffle.set(shuffle_enabled);
         self.shuffle_order.set(shuffle_order);

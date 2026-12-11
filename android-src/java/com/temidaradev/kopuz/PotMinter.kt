@@ -64,7 +64,10 @@ object PotMinter {
     @SuppressLint("SetJavaScriptEnabled")
     private fun setup(context: Context, script: String, cookies: String) {
         if (webView != null) return
-        val web = WebView(context)
+        // applicationContext: this WebView lives in a static field for background
+        // work, so it must not pin the Activity. Attaching to the Activity content
+        // view below still uses the original `context`.
+        val web = WebView(context.applicationContext)
         web.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -184,7 +187,7 @@ object PotMinter {
             // instead of stalling on the 15s mint timeout. When it IS ready the
             // real pot/err arrives later via the bridge.
             web.evaluateJavascript(
-                "(window.__kopuzMint ? (window.__kopuzMint('$videoId', $reqId), 'ok') : 'notready')",
+                "(window.__kopuzMint ? (window.__kopuzMint(${JSONObject.quote(videoId)}, $reqId), 'ok') : 'notready')",
             ) { result ->
                 if (result != null && result.contains("notready")) {
                     nativeOnPot(reqId, "", "", "minter not ready")

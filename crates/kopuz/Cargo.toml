@@ -15,6 +15,8 @@ info_plist_path = "Info.plist"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 directories = { workspace = true }
 discord-presence = { workspace = true }
+# Integrity check of the downloaded update package.
+sha2 = "0.10"
 
 # Audio analysis: an ONNX runtime with no verified aarch64-android build, and
 # a job that spends network and CPU in the background. The phone consumes the

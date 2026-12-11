@@ -301,17 +301,21 @@ pub fn QueueListView(
         spawn(async move {
             let mut outside_mouseup = eval(
                 r#"
-                if (!window.__kopuzRightbarOutsideMouseUpInstalled) {
-                    window.__kopuzRightbarOutsideMouseUpInstalled = true;
-                    document.addEventListener('mouseup', (event) => {
-                        const target = event.target;
-                        const insideRightbar = !!(target && target.closest && target.closest('#rightbar-root'));
-                        const overQueueTarget = !!(target && target.closest && target.closest('.rightbar-queue-drop-target'));
-                        if (!insideRightbar || !overQueueTarget) {
-                            dioxus.send('cancel');
-                        }
-                    }, true);
+                // Replace any listener left by a previous mount: its `dioxus.send`
+                // is bound to a dead channel, so keeping it would silence the
+                // cancel signal after the rightbar is closed and reopened.
+                if (window.__kopuzRightbarOutsideMouseUp) {
+                    document.removeEventListener('mouseup', window.__kopuzRightbarOutsideMouseUp, true);
                 }
+                window.__kopuzRightbarOutsideMouseUp = (event) => {
+                    const target = event.target;
+                    const insideRightbar = !!(target && target.closest && target.closest('#rightbar-root'));
+                    const overQueueTarget = !!(target && target.closest && target.closest('.rightbar-queue-drop-target'));
+                    if (!insideRightbar || !overQueueTarget) {
+                        dioxus.send('cancel');
+                    }
+                };
+                document.addEventListener('mouseup', window.__kopuzRightbarOutsideMouseUp, true);
                 "#,
             );
 
@@ -333,6 +337,10 @@ pub fn QueueListView(
             r#"
                 if (window.__{layout}_scrollIntoView) delete window.__{layout}_scrollIntoView;
                 if (window.__{layout}_updateActiveQueueItem) delete window.__{layout}_updateActiveQueueItem;
+                if ("{layout}" === "rightbar" && window.__kopuzRightbarOutsideMouseUp) {{
+                    document.removeEventListener('mouseup', window.__kopuzRightbarOutsideMouseUp, true);
+                    window.__kopuzRightbarOutsideMouseUp = null;
+                }}
             "#,
         ));
     });

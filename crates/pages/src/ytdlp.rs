@@ -201,6 +201,14 @@ fn build_command(
     let mut cmd = std::process::Command::new(&binary);
     cmd.env("PATH", augmented_path());
 
+    // Don't flash a console window for every download on Windows.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
     let work_dir = if !out.is_empty() {
         PathBuf::from(out)
     } else if let Some(home) = std::env::var_os("HOME") {
@@ -312,7 +320,9 @@ fn build_command(
         cmd.arg("--js-runtimes").arg(opts.js_runtimes.trim());
     }
 
-    cmd.arg(url)
+    // `--` so a URL starting with `-` can never be parsed as a yt-dlp option.
+    cmd.arg("--")
+        .arg(url)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
 
@@ -468,8 +478,16 @@ pub fn YtdlpPage(config: Signal<AppConfig>, mut trigger_rescan: Signal<usize>) -
         );
         url_input.set(String::new());
 
-        spawn(async move {
-            if let Some(j) = jobs.write().iter_mut().find(|j| j.id == job_id) {
+        // `spawn_forever`: navigating away from this page must not drop the
+        // receiver and lose the download's result/history. The page's signals
+        // may be gone by then, so every access below uses `try_read`/`try_write`
+        // (a plain `.write()` on a dropped signal would panic).
+        let job_url = url.clone();
+        let mut job_title = url.clone();
+        dioxus::core::spawn_forever(async move {
+            if let Ok(mut list) = jobs.try_write()
+                && let Some(j) = list.iter_mut().find(|j| j.id == job_id)
+            {
                 j.status = JobStatus::Downloading;
             }
 
@@ -491,6 +509,17 @@ pub fn YtdlpPage(config: Signal<AppConfig>, mut trigger_rescan: Signal<usize>) -
                     }
                 };
 
+                // Drain stderr concurrently: reading it only after stdout hit
+                // EOF can deadlock once yt-dlp fills the stderr pipe buffer.
+                let stderr_reader = child.stderr.take().map(|stderr| {
+                    std::thread::spawn(move || {
+                        std::io::BufReader::new(stderr)
+                            .lines()
+                            .map_while(Result::ok)
+                            .filter(|l| l.contains("ERROR"))
+                            .collect::<Vec<String>>()
+                    })
+                });
                 if let Some(stdout) = child.stdout.take() {
                     for line in std::io::BufReader::new(stdout).lines().map_while(Result::ok) {
                         if let Some(info) = parse_line(&line) {
@@ -498,12 +527,8 @@ pub fn YtdlpPage(config: Signal<AppConfig>, mut trigger_rescan: Signal<usize>) -
                         }
                     }
                 }
-                if let Some(stderr) = child.stderr.take() {
-                    let errs: Vec<String> = std::io::BufReader::new(stderr)
-                        .lines()
-                        .map_while(Result::ok)
-                        .filter(|l| l.contains("ERROR"))
-                        .collect();
+                if let Some(reader) = stderr_reader {
+                    let errs = reader.join().unwrap_or_default();
                     if !errs.is_empty() {
                         let _ = tx.send(LineInfo::Error(errs.join("\n")));
                     }
@@ -528,7 +553,9 @@ pub fn YtdlpPage(config: Signal<AppConfig>, mut trigger_rescan: Signal<usize>) -
                 let id = &job_id;
                 match info {
                     LineInfo::Progress { pct, speed, eta } => {
-                        if let Some(j) = jobs.write().iter_mut().find(|j| &j.id == id) {
+                        if let Ok(mut list) = jobs.try_write()
+                            && let Some(j) = list.iter_mut().find(|j| &j.id == id)
+                        {
                             j.progress = pct;
                             j.speed = speed;
                             j.eta = eta;
@@ -536,56 +563,61 @@ pub fn YtdlpPage(config: Signal<AppConfig>, mut trigger_rescan: Signal<usize>) -
                         }
                     }
                     LineInfo::Title(title) => {
-                        if let Some(j) = jobs.write().iter_mut().find(|j| &j.id == id) {
+                        job_title = title.clone();
+                        if let Ok(mut list) = jobs.try_write()
+                            && let Some(j) = list.iter_mut().find(|j| &j.id == id)
+                        {
                             j.title = title;
                         }
                     }
                     LineInfo::Processing => {
-                        if let Some(j) = jobs.write().iter_mut().find(|j| &j.id == id) {
+                        if let Ok(mut list) = jobs.try_write()
+                            && let Some(j) = list.iter_mut().find(|j| &j.id == id)
+                        {
                             j.status = JobStatus::Processing;
                             j.progress = 100.0;
                         }
                     }
                     LineInfo::Done => {
-                        let entry = jobs.read().iter().find(|j| &j.id == id).map(|j| {
-                            config::YtdlpHistoryEntry {
-                                url: j.url.clone(),
-                                title: j.title.clone(),
-                                format: j.format.storage_label().to_string(),
-                                status: "completed".into(),
-                                error: None,
-                            }
-                        });
-                        if let Some(j) = jobs.write().iter_mut().find(|j| &j.id == id) {
+                        let entry = config::YtdlpHistoryEntry {
+                            url: job_url.clone(),
+                            title: job_title.clone(),
+                            format: fmt.storage_label().to_string(),
+                            status: "completed".into(),
+                            error: None,
+                        };
+                        if let Ok(mut list) = jobs.try_write()
+                            && let Some(j) = list.iter_mut().find(|j| &j.id == id)
+                        {
                             j.status = JobStatus::Completed;
                             j.progress = 100.0;
                             j.speed = String::new();
                             j.eta = String::new();
                         }
-                        if let Some(e) = entry {
-                            let mut cfg = config.write();
-                            cfg.ytdlp_history.insert(0, e);
+                        if let Ok(mut cfg) = config.try_write() {
+                            cfg.ytdlp_history.insert(0, entry);
                             cfg.ytdlp_history.truncate(200);
                         }
-                        *trigger_rescan.write() += 1;
+                        if let Ok(mut n) = trigger_rescan.try_write() {
+                            *n += 1;
+                        }
                         break;
                     }
                     LineInfo::Error(msg) => {
-                        let entry = jobs.read().iter().find(|j| &j.id == id).map(|j| {
-                            config::YtdlpHistoryEntry {
-                                url: j.url.clone(),
-                                title: j.title.clone(),
-                                format: j.format.storage_label().to_string(),
-                                status: "failed".into(),
-                                error: Some(msg.clone()),
-                            }
-                        });
-                        if let Some(j) = jobs.write().iter_mut().find(|j| &j.id == id) {
+                        let entry = config::YtdlpHistoryEntry {
+                            url: job_url.clone(),
+                            title: job_title.clone(),
+                            format: fmt.storage_label().to_string(),
+                            status: "failed".into(),
+                            error: Some(msg.clone()),
+                        };
+                        if let Ok(mut list) = jobs.try_write()
+                            && let Some(j) = list.iter_mut().find(|j| &j.id == id)
+                        {
                             j.status = JobStatus::Failed(msg);
                         }
-                        if let Some(e) = entry {
-                            let mut cfg = config.write();
-                            cfg.ytdlp_history.insert(0, e);
+                        if let Ok(mut cfg) = config.try_write() {
+                            cfg.ytdlp_history.insert(0, entry);
                             cfg.ytdlp_history.truncate(200);
                         }
                         break;

@@ -689,3 +689,12 @@ profile_switch_to = Switch to
 profile_name_empty = The name cannot be empty.
 profile_action_failed = Could not change the profile: { $error }
 profile_busy = Please wait until the profile switch has finished.
+
+# Player controls (accessible labels)
+player_previous = Προηγούμενο
+player_pause = Παύση
+player_next = Επόμενο
+player_fullscreen = Πλήρης οθόνη
+deselect_all_tracks = Αποεπιλογή όλων των κομματιών
+select_track = Επιλογή κομματιού
+deselect_track = Αποεπιλογή κομματιού

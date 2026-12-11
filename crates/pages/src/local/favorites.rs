@@ -272,7 +272,7 @@ pub fn LocalFavorites(
                                     t.artist = edits.artist.trim().to_string();
                                     t.artists = edits
                                         .artist
-                                        .split([';', ','])
+                                        .split(';')
                                         .map(|a| a.trim().to_string())
                                         .filter(|s| !s.is_empty())
                                         .collect();

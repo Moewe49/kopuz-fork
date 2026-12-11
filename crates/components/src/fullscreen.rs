@@ -58,6 +58,7 @@ fn ProgressBarControl(
                         min: "0",
                         max: "{*current_song_duration.read()}",
                         value: "{display_progress}",
+                        "aria-label": i18n::t("progress"),
                         class: format!("absolute top-0 left-0 w-full h-full opacity-0 {}", if is_radio { "" } else { "cursor-pointer" }),
                         disabled: is_radio,
                         onchange: move |evt| {
@@ -131,6 +132,7 @@ fn VolumeControl(
                     max: "1",
                     step: "0.01",
                     value: "{*volume.read()}",
+                    "aria-label": i18n::t("volume"),
                     class: "absolute top-0 left-0 w-full h-full opacity-0 cursor-pointer",
                     onchange: move |evt| {
                         if let Ok(val) = evt.value().parse::<f32>() {
@@ -167,6 +169,7 @@ fn PlaybackControl(mut is_playing: Signal<bool>) -> Element {
                 class: "flex items-center gap-8",
                 button {
                     class: "text-white hover:text-white/80 transition-colors flex-shrink-0",
+                    "aria-label": i18n::t("player_previous"),
                     onclick: move |_| {
                         ctrl.play_prev();
                     },
@@ -174,6 +177,7 @@ fn PlaybackControl(mut is_playing: Signal<bool>) -> Element {
                 }
                 button {
                     class: "w-20 h-20 bg-white text-black hover:bg-white/90 rounded-full flex items-center justify-center transition-all flex-shrink-0 shadow-lg hover:scale-105 active:scale-95",
+                    "aria-label": if *is_playing.read() { i18n::t("player_pause") } else { i18n::t("play") },
                     onclick: move |_| {
                         ctrl.toggle();
                     },
@@ -181,6 +185,7 @@ fn PlaybackControl(mut is_playing: Signal<bool>) -> Element {
                 }
                 button {
                     class: "text-white hover:text-white/80 transition-colors flex-shrink-0",
+                    "aria-label": i18n::t("player_next"),
                     onclick: move |_| {
                         ctrl.play_next();
                     },
@@ -260,13 +265,17 @@ fn TrackMetadata(
     // is swallowed so the webview's native long-press image menu doesn't fight
     // it (and doubles as desktop right-click). Firing the same handler twice is
     // harmless — it just re-sets the same add-to-playlist target.
-    let mut hold_task = use_signal(|| None);
+    let mut hold_task = use_signal(|| None::<dioxus::core::Task>);
     rsx! {
         div {
             class: "rounded-2xl overflow-hidden mb-8 shadow-2xl",
             style: "width: 100%; max-width: 420px; aspect-ratio: 1/1;",
             ontouchstart: move |_| {
                 if let Some(h) = on_cover_hold {
+                    // A second touch must not leave the first timer running.
+                    if let Some(prev) = hold_task.write().take() {
+                        prev.cancel();
+                    }
                     let task = spawn(async move {
                         utils::sleep(std::time::Duration::from_millis(500)).await;
                         h.call(());
@@ -440,10 +449,6 @@ pub fn Fullscreen(
     mut persisted_volume: Signal<f32>,
     palette: Signal<Option<Vec<utils::color::Color>>>,
 ) -> Element {
-    if !*is_fullscreen.read() {
-        return rsx! { div {} };
-    }
-
     let ctrl = use_context::<PlayerController>();
     let config = use_context::<Signal<AppConfig>>();
     let favorites_store = use_context::<Signal<reader::FavoritesStore>>();
@@ -451,8 +456,15 @@ pub fn Fullscreen(
     let mut lyrics: Signal<Option<Option<utils::lyrics::Lyrics>>> = use_signal(|| None);
     let mut fetch_gen: Signal<u32> = use_signal(|| 0);
     let mut last_key: Signal<String> = use_signal(String::new);
+    let mut active_tab = use_signal(|| 0usize);
 
     use_effect(move || {
+        // Lyrics are only needed while the fullscreen view is showing; skip the
+        // work (and the network fetch) otherwise. Reading the flag re-runs this
+        // when fullscreen opens.
+        if !*is_fullscreen.read() {
+            return;
+        }
         let current_track = ctrl.current_track_snapshot.read().clone();
 
         let (title, artist, album, duration, track_path) = if let Some(track) = current_track {
@@ -521,6 +533,11 @@ pub fn Fullscreen(
         }
     });
 
+    // All hooks are above; bail out only now so the hook order never varies.
+    if !*is_fullscreen.read() {
+        return rsx! { div {} };
+    }
+
     let items = {
         let q = queue.read();
         let is_shuffle = *ctrl.shuffle.read();
@@ -552,7 +569,6 @@ pub fn Fullscreen(
         );
     });
 
-    let mut active_tab = use_signal(|| 0usize);
     if cfg!(target_os = "android") {
         let tab = *active_tab.read();
 
@@ -585,7 +601,7 @@ pub fn Fullscreen(
                     class: "flex items-center gap-2 px-3 pt-[env(safe-area-inset-top)] pb-1 shrink-0",
                     button {
                         class: "w-10 h-10 flex items-center justify-center text-white/60 active:scale-95 transition-all shrink-0",
-                        "aria-label": "Close",
+                        "aria-label": i18n::t("close"),
                         onclick: move |_| is_fullscreen.set(false),
                         i { class: "fa-solid fa-chevron-down text-xl", "aria-hidden": "true" }
                     }
@@ -684,6 +700,7 @@ pub fn Fullscreen(
 
                     button {
                         class: "absolute top-8 left-8 text-white/30 hover:text-white transition-colors",
+                        "aria-label": i18n::t("close"),
                         onclick: move |_| is_fullscreen.set(false),
                         i { class: "fa-solid fa-chevron-down text-2xl" }
                     }

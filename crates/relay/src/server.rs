@@ -10,8 +10,9 @@ use std::sync::{Arc, Mutex};
 use crate::jam::{self, JamWrite, MAX_JAM_BYTES, SESSION_IDLE_SECS, credentials_from_bytes};
 use crate::{Fetched, MAX_VALUE_BYTES, Stored};
 use axum::body::Bytes;
-use axum::extract::{Path, Query, State};
+use axum::extract::{ConnectInfo, Path, Query, Request, State};
 use axum::http::{HeaderMap, StatusCode};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -44,6 +45,93 @@ fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
+/// Failed attempts allowed per window before a client is turned away.
+const MAX_FAILED_ATTEMPTS: usize = 10;
+/// Length of that window, in seconds.
+const ATTEMPT_WINDOW_SECS: u64 = 60;
+/// Most distinct clients tracked at once; beyond it new ones share the global
+/// bucket, so the map cannot be grown without bound by spoofed sources.
+const MAX_TRACKED_CLIENTS: usize = 4096;
+
+type ClientKey = Option<std::net::IpAddr>;
+
+/// Sliding-window counter of failed jam/bearer attempts, per client address.
+/// `None` is the global bucket, used when the address is unknown.
+#[derive(Default)]
+struct AttemptLimiter {
+    failures: HashMap<ClientKey, Vec<u64>>,
+}
+
+impl AttemptLimiter {
+    fn prune(times: &mut Vec<u64>, now: u64) {
+        times.retain(|t| now.saturating_sub(*t) < ATTEMPT_WINDOW_SECS);
+    }
+
+    /// Whether this client has used up its failed attempts for the window.
+    fn blocked(&mut self, key: ClientKey, now: u64) -> bool {
+        let Some(times) = self.failures.get_mut(&key) else {
+            return false;
+        };
+        Self::prune(times, now);
+        if times.is_empty() {
+            self.failures.remove(&key);
+            return false;
+        }
+        times.len() >= MAX_FAILED_ATTEMPTS
+    }
+
+    fn record_failure(&mut self, key: ClientKey, now: u64) {
+        if self.failures.len() >= MAX_TRACKED_CLIENTS {
+            self.failures.retain(|_, times| {
+                Self::prune(times, now);
+                !times.is_empty()
+            });
+        }
+        let key = if self.failures.len() >= MAX_TRACKED_CLIENTS
+            && !self.failures.contains_key(&key)
+        {
+            None
+        } else {
+            key
+        };
+        self.failures.entry(key).or_default().push(now);
+    }
+}
+
+/// Turns away a client that keeps guessing at jam codes or the token. Only
+/// failures count (401/404), so a guest polling a live jam is never limited.
+/// Behind a reverse proxy every client shares the proxy's address, so the
+/// limit is then effectively global.
+async fn limit_attempts(
+    State(limiter): State<Arc<Mutex<AttemptLimiter>>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let ip = req
+        .extensions()
+        .get::<ConnectInfo<std::net::SocketAddr>>()
+        .map(|c| c.0.ip());
+    let now = now_secs();
+    let blocked = limiter
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .blocked(ip, now);
+    if blocked {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    }
+    let response = next.run(req).await;
+    if matches!(
+        response.status(),
+        StatusCode::UNAUTHORIZED | StatusCode::NOT_FOUND
+    ) {
+        limiter
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .record_failure(ip, now);
+    }
+    response
+}
+
 /// Compare without giving away where the difference is.
 ///
 /// A naive `==` returns as soon as two bytes differ, and the time that takes
@@ -57,7 +145,27 @@ fn token_matches(expected: &str, given: &str) -> bool {
     a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+/// Longest key the store accepts, and how many distinct keys it will hold. The
+/// token holder is trusted, but a buggy or hostile client looping over fresh
+/// keys must not be able to grow memory and the state file without bound.
+const MAX_KEY_LEN: usize = 128;
+const MAX_KEYS: usize = 256;
+/// Most live jam sessions held at once.
+const MAX_JAMS: usize = 64;
+
+fn valid_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= MAX_KEY_LEN
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
 fn authorised(relay: &Relay, headers: &HeaderMap) -> bool {
+    // An empty configured token would otherwise accept `Authorization: Bearer `.
+    if relay.token.is_empty() {
+        return false;
+    }
     headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -81,6 +189,9 @@ async fn read(
     if !authorised(&relay, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
+    if !valid_key(&key) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
     let values = relay.values.lock().unwrap_or_else(|e| e.into_inner());
     match values.get(&key) {
         None => (StatusCode::NOT_FOUND, Json(Fetched::Missing)).into_response(),
@@ -103,9 +214,15 @@ async fn write(
     if body.len() > MAX_VALUE_BYTES {
         return StatusCode::PAYLOAD_TOO_LARGE.into_response();
     }
+    if !valid_key(&key) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
 
     let stored = {
         let mut values = relay.values.lock().unwrap_or_else(|e| e.into_inner());
+        if !values.contains_key(&key) && values.len() >= MAX_KEYS {
+            return StatusCode::INSUFFICIENT_STORAGE.into_response();
+        }
         let version = values.get(&key).map(|s| s.version).unwrap_or(0) + 1;
         let stored = Stored {
             version,
@@ -159,6 +276,10 @@ async fn jam_create(State(relay): State<Relay>, headers: HeaderMap) -> Response 
     // map cannot grow without bound and no per-request scan is needed.
     let now = now_secs();
     jams.retain(|_, e| now.saturating_sub(e.touched_at) < SESSION_IDLE_SECS);
+    // Bounded even for the token holder: each live jam can hold MAX_JAM_BYTES.
+    if jams.len() >= MAX_JAMS {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
     jams.insert(
         session.id.clone(),
         JamEntry {
@@ -318,13 +439,18 @@ pub fn router(token: impl Into<String>, data_path: impl Into<std::path::PathBuf>
         values: Arc::new(Mutex::new(values)),
         jams: Arc::new(Mutex::new(HashMap::new())),
     };
-    Router::new()
-        .route("/v1/state/{key}", get(read).put(write))
-        // Jam sessions: owner opens one, then both listeners read and write it
-        // by its short code. A separate namespace with separate auth, so a
-        // colleague's code reaches the jam and nothing else.
+    let limiter = Arc::new(Mutex::new(AttemptLimiter::default()));
+    // Jam sessions: owner opens one, then both listeners read and write it
+    // by its short code. A separate namespace with separate auth, so a
+    // colleague's code reaches the jam and nothing else. Failed attempts are
+    // rate limited so a join code cannot be brute-forced.
+    let jam_routes = Router::new()
         .route("/v1/jam", post(jam_create))
         .route("/v1/jam/{id}", get(jam_read).put(jam_write))
+        .layer(middleware::from_fn_with_state(limiter, limit_attempts));
+    Router::new()
+        .route("/v1/state/{key}", get(read).put(write))
+        .merge(jam_routes)
         // Liveness, unauthenticated on purpose: it says nothing about the data
         // and lets a proxy or a container runtime check the process without
         // holding the secret.
@@ -340,6 +466,30 @@ pub fn stored_count(data_path: &std::path::Path) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn limiter_blocks_after_max_failures_and_recovers() {
+        let mut l = AttemptLimiter::default();
+        let ip: ClientKey = Some("10.0.0.1".parse().unwrap());
+        for _ in 0..MAX_FAILED_ATTEMPTS {
+            assert!(!l.blocked(ip, 100));
+            l.record_failure(ip, 100);
+        }
+        assert!(l.blocked(ip, 100));
+        // Another client is unaffected.
+        assert!(!l.blocked(Some("10.0.0.2".parse().unwrap()), 100));
+        // Once the window has passed, the client is let back in.
+        assert!(!l.blocked(ip, 100 + ATTEMPT_WINDOW_SECS));
+    }
+
+    #[test]
+    fn limiter_uses_a_global_bucket_without_an_address() {
+        let mut l = AttemptLimiter::default();
+        for _ in 0..MAX_FAILED_ATTEMPTS {
+            l.record_failure(None, 5);
+        }
+        assert!(l.blocked(None, 5));
+    }
 
     /// The comparison must not finish early on the first differing byte —
     /// that timing is what tells an attacker how much of the secret they have

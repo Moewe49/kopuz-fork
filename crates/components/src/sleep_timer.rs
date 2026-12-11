@@ -68,6 +68,8 @@ pub fn SleepTimerButton(#[props(default = false)] large: bool) -> Element {
                 class: "{btn_class}",
                 title: "{title}",
                 "aria-label": "{title}",
+                "aria-haspopup": "menu",
+                "aria-expanded": "{*open.read()}",
                 onclick: move |evt| {
                     evt.stop_propagation();
                     let c = *open.read();

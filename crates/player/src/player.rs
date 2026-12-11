@@ -1163,6 +1163,17 @@ impl Player {
             time
         };
 
+        // The decoder thread has already returned (natural end / fatal error): nothing
+        // would ever consume `seek_to` or set `finished` again, and clearing `finished`
+        // here would leave the player looking busy forever and block auto-advance.
+        if self
+            .decoder_handle
+            .as_ref()
+            .is_none_or(std::thread::JoinHandle::is_finished)
+        {
+            return;
+        }
+
         self.stop_fading_session();
         {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());

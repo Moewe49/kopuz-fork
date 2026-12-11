@@ -88,6 +88,8 @@ pub fn DotsMenu(props: DotsMenuProps) -> Element {
 
             button {
                 class: "{base_button_class}",
+                "aria-haspopup": "menu",
+                "aria-expanded": "{props.is_open}",
                 onclick: move |evt| {
                     evt.stop_propagation();
                     if props.is_open {

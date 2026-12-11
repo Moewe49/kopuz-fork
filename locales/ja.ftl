@@ -207,12 +207,6 @@ rescan_library = ライブラリを再スキャン
 refresh_music_library = 音楽ライブラリを更新
 listenbrainz = ListenBrainz
 lastfm = Last.fm
-english = English
-russian = Русский
-toki_pona = toki pona
-turkish = Türkçe
-japanese = 日本語
-arabic = العربية
 album_art_gradient = アルバムアートグラデーション
 default_theme = デフォルト
 gruvbox_material = Gruvbox Material
@@ -695,3 +689,12 @@ profile_switch_to = Switch to
 profile_name_empty = The name cannot be empty.
 profile_action_failed = Could not change the profile: { $error }
 profile_busy = Please wait until the profile switch has finished.
+
+# Player controls (accessible labels)
+player_previous = 前へ
+player_pause = 一時停止
+player_next = 次へ
+player_fullscreen = 全画面表示
+deselect_all_tracks = すべてのトラックの選択を解除
+select_track = トラックを選択
+deselect_track = トラックの選択を解除

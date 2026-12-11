@@ -106,6 +106,32 @@ pub const APPROX_DOWNLOAD_MB: u64 = 96;
 /// exactly one 15 MB library is kept out of it.
 pub const APPROX_ON_DISK_MB: u64 = 32;
 
+/// Hard ceiling for one download (the runtime archive is ~78 MB), so a bad or
+/// hostile response cannot fill the disk.
+const MAX_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
+
+/// Hard ceiling for the one library pulled out of the runtime archive (~15 MB),
+/// so a crafted archive entry cannot exhaust memory when unpacked.
+const MAX_LIBRARY_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Read an archive entry fully, refusing anything over [`MAX_LIBRARY_BYTES`].
+fn read_entry_capped(entry: &mut impl std::io::Read) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+
+    let mut bytes = Vec::new();
+    entry
+        .by_ref()
+        .take(MAX_LIBRARY_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_LIBRARY_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "archive entry is larger than expected",
+        ));
+    }
+    Ok(bytes)
+}
+
 fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(30))
@@ -144,28 +170,49 @@ async fn download(
     // Written to a temp name and renamed, so an interrupted download is never
     // mistaken for a finished one on the next launch.
     let tmp = dest.with_extension("part");
-    let mut file = tokio::fs::File::create(&tmp)
-        .await
-        .map_err(|e| format!("create {}: {e}", tmp.display()))?;
-    let mut written: u64 = 0;
-    while let Some(chunk) = resp
-        .chunk()
-        .await
-        .map_err(|e| format!("{} body: {e}", step.as_str()))?
-    {
-        file.write_all(&chunk)
+    let result: Result<(), String> = async {
+        let mut file = tokio::fs::File::create(&tmp)
             .await
-            .map_err(|e| format!("write {}: {e}", tmp.display()))?;
-        written += chunk.len() as u64;
-        progress.lock().unwrap_or_else(|e| e.into_inner()).bytes = written;
+            .map_err(|e| format!("create {}: {e}", tmp.display()))?;
+        let mut written: u64 = 0;
+        while let Some(chunk) = resp
+            .chunk()
+            .await
+            .map_err(|e| format!("{} body: {e}", step.as_str()))?
+        {
+            written += chunk.len() as u64;
+            if written > MAX_DOWNLOAD_BYTES {
+                return Err(format!("{}: download is larger than expected", step.as_str()));
+            }
+            file.write_all(&chunk)
+                .await
+                .map_err(|e| format!("write {}: {e}", tmp.display()))?;
+            progress.lock().unwrap_or_else(|e| e.into_inner()).bytes = written;
+        }
+        file.flush()
+            .await
+            .map_err(|e| format!("flush {}: {e}", tmp.display()))?;
+        // Closed before the rename: Windows cannot rename an open file.
+        drop(file);
+        // A connection that ended early must not pass for a finished download.
+        if let Some(total) = total
+            && written != total
+        {
+            return Err(format!(
+                "{}: download ended after {written} of {total} bytes",
+                step.as_str()
+            ));
+        }
+        tokio::fs::rename(&tmp, dest)
+            .await
+            .map_err(|e| format!("rename {}: {e}", dest.display()))
     }
-    file.flush()
-        .await
-        .map_err(|e| format!("flush {}: {e}", tmp.display()))?;
-    drop(file);
-    tokio::fs::rename(&tmp, dest)
-        .await
-        .map_err(|e| format!("rename {}: {e}", dest.display()))
+    .await;
+    if result.is_err() {
+        // Do not leave a partial download (up to ~78 MB) behind.
+        let _ = tokio::fs::remove_file(&tmp).await;
+    }
+    result
 }
 
 /// Pull the one shared library out of the runtime archive.
@@ -186,8 +233,7 @@ fn extract_runtime(archive: &Path, dest: &Path) -> Result<(), String> {
                 continue;
             };
             if entry.is_file() && path.file_name().is_some_and(|n| n == wanted) {
-                let mut bytes = Vec::new();
-                std::io::copy(&mut entry, &mut bytes).map_err(|e| format!("zip read: {e}"))?;
+                let bytes = read_entry_capped(&mut entry).map_err(|e| format!("zip read: {e}"))?;
                 out = Some(bytes);
                 break;
             }
@@ -210,8 +256,7 @@ fn extract_runtime(archive: &Path, dest: &Path) -> Result<(), String> {
                 n == wanted || n.starts_with(&format!("{wanted}."))
             });
             if is_wanted && entry.header().entry_type().is_file() {
-                let mut bytes = Vec::new();
-                std::io::copy(&mut entry, &mut bytes).map_err(|e| format!("tar read: {e}"))?;
+                let bytes = read_entry_capped(&mut entry).map_err(|e| format!("tar read: {e}"))?;
                 out = Some(bytes);
                 break;
             }
@@ -253,6 +298,25 @@ pub async fn ensure(progress: Arc<Mutex<SetupProgress>>) -> Result<(), String> {
         if let Err(e) = download(&url, &archive, Step::Runtime, &progress).await {
             finish(&progress, Some(e.clone()));
             return Err(e);
+        }
+        // The archive yields a native library the app then loads, so it is
+        // checked against the pinned hash before anything is unpacked. A
+        // missing pin counts as a mismatch: unverified code is never loaded.
+        let expected = crate::runtime::asset_sha256();
+        let archive_for_hash = archive.clone();
+        let verified = tokio::task::spawn_blocking(move || {
+            crate::model::sha256_file(&archive_for_hash)
+                .ok()
+                .zip(expected)
+                .is_some_and(|(got, want)| got == want)
+        })
+        .await
+        .unwrap_or(false);
+        if !verified {
+            let _ = tokio::fs::remove_file(&archive).await;
+            let msg = "the downloaded ONNX Runtime did not match its checksum".to_string();
+            finish(&progress, Some(msg.clone()));
+            return Err(msg);
         }
         // Archive parsing is blocking CPU work and must not sit on the
         // executor that also drives the UI.

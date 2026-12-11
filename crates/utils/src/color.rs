@@ -16,17 +16,44 @@ impl Color {
     }
 }
 
+/// Extracts the local file path from the artwork URLs built by
+/// `format_artwork_url` (`artwork://local?p=...` or, on Windows,
+/// `http://artwork.dioxus.localhost/local?p=...`).
+fn local_path_from_artwork_url(url: &str) -> Option<String> {
+    let parsed = reqwest::Url::parse(url).ok()?;
+    let is_artwork =
+        parsed.scheme() == "artwork" || parsed.host_str() == Some("artwork.dioxus.localhost");
+    if !is_artwork {
+        return None;
+    }
+    parsed
+        .query_pairs()
+        .find(|(k, _)| k == "p")
+        .map(|(_, v)| v.into_owned())
+}
+
 pub async fn get_palette_from_url(url: &str) -> Option<Vec<Color>> {
-    let bytes = if url.starts_with("http") {
-        reqwest::get(url).await.ok()?.bytes().await.ok()?.to_vec()
-    } else {
-        let path = if let Some(stripped) = url.strip_prefix("artwork://local") {
-            let decoded = percent_encoding::percent_decode_str(stripped).decode_utf8_lossy();
-            decoded.to_string()
-        } else {
-            url.to_string()
-        };
+    let bytes = if let Some(path) = local_path_from_artwork_url(url) {
         std::fs::read(path).ok()?
+    } else if url.starts_with("http://") || url.starts_with("https://") {
+        let client = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(5))
+            .timeout(std::time::Duration::from_secs(20))
+            .build()
+            .ok()?;
+        client
+            .get(url)
+            .send()
+            .await
+            .ok()?
+            .error_for_status()
+            .ok()?
+            .bytes()
+            .await
+            .ok()?
+            .to_vec()
+    } else {
+        std::fs::read(url).ok()?
     };
 
     let img = ImageReader::new(Cursor::new(bytes))

@@ -111,7 +111,14 @@ fn asset_bundles(html: &str) -> Vec<String> {
         };
         let end = start + end_rel + 3; // include ".js"
         let url = &html[start..end];
-        if !url.contains(['"', '\'', ' ', '\\', '<', '>']) && !out.iter().any(|u| u == url) {
+        if url.contains(['"', '\'', ' ', '\\', '<', '>']) {
+            // This needle isn't a `.js` URL (e.g. a stylesheet): the `.js` we
+            // found belongs to a LATER tag. Resume just past the needle rather
+            // than at `end`, or that later bundle would be skipped.
+            from = start + NEEDLE.len();
+            continue;
+        }
+        if !out.iter().any(|u| u == url) {
             out.push(url.to_string());
         }
         from = end;
@@ -442,6 +449,16 @@ mod tests {
                 "https://a-v2.sndcdn.com/assets/2-abc.js".to_string(),
                 "https://a-v2.sndcdn.com/assets/55-def.js".to_string(),
             ]
+        );
+    }
+
+    #[test]
+    fn non_js_asset_does_not_hide_a_later_bundle() {
+        let html = r#"<link href="https://a-v2.sndcdn.com/assets/app.css">
+            <script src="https://a-v2.sndcdn.com/assets/2-abc.js"></script>"#;
+        assert_eq!(
+            asset_bundles(html),
+            vec!["https://a-v2.sndcdn.com/assets/2-abc.js".to_string()]
         );
     }
 

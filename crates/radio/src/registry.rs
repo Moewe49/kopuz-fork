@@ -81,11 +81,39 @@ pub enum RegistryError {
     StationErrors(String),
 }
 
+/// Upper bound for any single fetched registry index or manifest.
+const MAX_REGISTRY_BYTES: u64 = 5 * 1024 * 1024; // 5 MiB
+
+/// True if a manifest reference, resolved against a registry base, could point outside it:
+/// absolute paths, drive prefixes, or any `..` segment.
+fn escapes_registry_root(rel: &str) -> bool {
+    rel.starts_with(['/', '\\'])
+        || rel.split(['/', '\\']).any(|seg| seg == "..")
+        || Path::new(rel).components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
+            )
+        })
+}
+
 async fn fetch_content(
     url_or_path: &str,
     base_url_or_dir: Option<&str>,
 ) -> Result<(String, String), RegistryError> {
     let is_http = |s: &str| s.starts_with("http://") || s.starts_with("https://");
+
+    // A manifest reference resolved against a registry base must stay inside that base.
+    if base_url_or_dir.is_some()
+        && !is_http(url_or_path)
+        && escapes_registry_root(url_or_path.trim_start_matches("./"))
+    {
+        return Err(RegistryError::InvalidUrl(format!(
+            "manifest path escapes the registry root: {url_or_path}"
+        )));
+    }
 
     if is_http(url_or_path) || base_url_or_dir.is_some_and(is_http) {
         #[cfg(not(target_arch = "wasm32"))]
@@ -105,14 +133,39 @@ async fn fetch_content(
                 .build()
                 .map_err(|e| RegistryError::Network(e.to_string()))?;
 
-            let text = client
+            let mut response = client
                 .get(&url)
                 .send()
                 .await
                 .map_err(|e| RegistryError::Network(e.to_string()))?
-                .text()
-                .await
+                .error_for_status()
                 .map_err(|e| RegistryError::Network(e.to_string()))?;
+
+            let too_large = || {
+                RegistryError::Network(format!(
+                    "registry content exceeds {MAX_REGISTRY_BYTES} bytes"
+                ))
+            };
+            if response
+                .content_length()
+                .is_some_and(|n| n > MAX_REGISTRY_BYTES)
+            {
+                return Err(too_large());
+            }
+
+            // Bounded read: Content-Length may be absent or wrong.
+            let mut body: Vec<u8> = Vec::new();
+            while let Some(chunk) = response
+                .chunk()
+                .await
+                .map_err(|e| RegistryError::Network(e.to_string()))?
+            {
+                if body.len() as u64 + chunk.len() as u64 > MAX_REGISTRY_BYTES {
+                    return Err(too_large());
+                }
+                body.extend_from_slice(&chunk);
+            }
+            let text = String::from_utf8_lossy(&body).into_owned();
 
             let new_base = if let Some(idx) = url.rfind('/') {
                 url[..idx].to_string()
@@ -137,6 +190,12 @@ async fn fetch_content(
             PathBuf::from(url_or_path)
         };
 
+        if std::fs::metadata(&path)?.len() > MAX_REGISTRY_BYTES {
+            return Err(RegistryError::InvalidUrl(format!(
+                "registry file exceeds {MAX_REGISTRY_BYTES} bytes: {}",
+                path.display()
+            )));
+        }
         let text = std::fs::read_to_string(&path)?;
         let parent = path
             .parent()
@@ -295,6 +354,25 @@ mod tests {
 
         assert_eq!(registry.stations.len(), 1);
         assert!(registry.get("test_station").is_some());
+    }
+
+    #[test]
+    fn test_escapes_registry_root() {
+        assert!(!escapes_registry_root("stations/a.json"));
+        assert!(!escapes_registry_root("a.json"));
+        assert!(escapes_registry_root("../a.json"));
+        assert!(escapes_registry_root("stations/../../a.json"));
+        assert!(escapes_registry_root("/etc/a.json"));
+        assert!(escapes_registry_root("\\a.json"));
+        assert!(escapes_registry_root("stations\\..\\a.json"));
+    }
+
+    #[tokio::test]
+    async fn test_fetch_content_rejects_traversal() {
+        let dir = tempdir().unwrap();
+        let base = dir.path().to_str().unwrap();
+        let res = fetch_content("../outside.json", Some(base)).await;
+        assert!(matches!(res, Err(RegistryError::InvalidUrl(_))));
     }
 
     #[test]

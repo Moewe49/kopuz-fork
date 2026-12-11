@@ -74,23 +74,40 @@ fn set_preferred_strategy(s: u8) {
 // Resolved-stream cache: video_id → (resolved_at, info). googlevideo URLs are
 // valid for hours; a conservative TTL keeps re-clicks and prefetched next-tracks
 // instant without risking long-stale URLs.
-fn stream_cache()
--> &'static std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, YtStreamInfo)>>
-{
+//
+// Keyed by (account, video_id): a stream resolved under one signed-in account
+// (e.g. a Premium itag, or a signed URL bound to that session) must not be
+// served to another account or to anonymous mode after switching.
+type StreamCacheKey = (String, String);
+
+fn stream_cache() -> &'static std::sync::Mutex<
+    std::collections::HashMap<StreamCacheKey, (std::time::Instant, YtStreamInfo)>,
+> {
     static C: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, YtStreamInfo)>>,
+        std::sync::Mutex<
+            std::collections::HashMap<StreamCacheKey, (std::time::Instant, YtStreamInfo)>,
+        >,
     > = std::sync::OnceLock::new();
     C.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 const STREAM_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(2 * 3600);
 
-fn stream_cache_get(video_id: &str) -> Option<YtStreamInfo> {
+/// Cache-key identity for a cookie jar: the SAPISID-derived account id, or
+/// `"anon"` when signed out.
+fn cache_account(cookies: Option<&str>) -> String {
+    match cookies {
+        None => "anon".to_string(),
+        Some(c) => derive_user_id(c).unwrap_or_else(|| "cookie-unidentified".to_string()),
+    }
+}
+
+fn stream_cache_get(account: &str, video_id: &str) -> Option<YtStreamInfo> {
     let cache = stream_cache().lock().ok()?;
-    let (at, info) = cache.get(video_id)?;
+    let (at, info) = cache.get(&(account.to_string(), video_id.to_string()))?;
     (at.elapsed() < STREAM_CACHE_TTL).then(|| info.clone())
 }
 
-fn stream_cache_put(video_id: &str, info: &YtStreamInfo) {
+fn stream_cache_put(account: &str, video_id: &str, info: &YtStreamInfo) {
     if let Ok(mut cache) = stream_cache().lock() {
         // Simple memory bound — a music session won't realistically exceed this,
         // and a full clear just costs a few re-resolves.
@@ -98,7 +115,7 @@ fn stream_cache_put(video_id: &str, info: &YtStreamInfo) {
             cache.clear();
         }
         cache.insert(
-            video_id.to_string(),
+            (account.to_string(), video_id.to_string()),
             (std::time::Instant::now(), info.clone()),
         );
     }
@@ -108,9 +125,10 @@ fn stream_cache_put(video_id: &str, info: &YtStreamInfo) {
 /// this when a previously-resolved googlevideo URL starts failing (403 on a
 /// deep range, expired `expire=` param): re-resolving through the cache would
 /// hand the player the exact same broken URL and the retry could never recover.
+/// Drops the entry for every account (callers only know the video id).
 pub fn invalidate_stream(video_id: &str) {
     if let Ok(mut cache) = stream_cache().lock() {
-        cache.remove(video_id);
+        cache.retain(|(_, vid), _| vid != video_id);
     }
 }
 
@@ -401,11 +419,12 @@ impl YouTubeMusicClient {
     /// URLs stay valid for hours, so a conservative TTL is safe; a stale URL
     /// would just fail playback and trigger a fresh resolve.
     pub async fn get_stream(&self, video_id: &str) -> Result<YtStreamInfo, String> {
-        if let Some(info) = stream_cache_get(video_id) {
+        let account = cache_account(self.cookies.as_deref());
+        if let Some(info) = stream_cache_get(&account, video_id) {
             return Ok(info);
         }
         let info = self.get_stream_uncached(video_id).await?;
-        stream_cache_put(video_id, &info);
+        stream_cache_put(&account, video_id, &info);
         Ok(info)
     }
 
@@ -415,14 +434,14 @@ impl YouTubeMusicClient {
     /// cached URL can never recover.
     pub async fn get_stream_fresh(&self, video_id: &str) -> Result<YtStreamInfo, String> {
         let info = self.get_stream_uncached(video_id).await?;
-        stream_cache_put(video_id, &info);
+        stream_cache_put(&cache_account(self.cookies.as_deref()), video_id, &info);
         Ok(info)
     }
 
     /// Prefetch and cache a stream so the next play is instant. Errors are
     /// swallowed — it's a best-effort warm-up.
     pub async fn prewarm_stream(&self, video_id: &str) {
-        if stream_cache_get(video_id).is_none() {
+        if stream_cache_get(&cache_account(self.cookies.as_deref()), video_id).is_none() {
             let _ = self.get_stream(video_id).await;
         }
     }

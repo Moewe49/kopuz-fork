@@ -14,7 +14,7 @@ rm -f ~/.local/share/applications/com.temidaradev.kopuz.desktop
 update-desktop-database ~/.local/share/applications || true
 
 echo "[1/4] Building with dx cli..."
-npx @tailwindcss/cli -i ./tailwind.css -o ./crates/kopuz/assets/tailwind.css --content './crates/kopuz/**/*.rs,./crates/components/**/*.rs,./crates/pages/**/*.rs,./crates/hooks/**/*.rs,./crates/player/**/*.rs,./crates/reader/**/*.rs'
+npx @tailwindcss/cli -i ./tailwind.css -o ./crates/kopuz/assets/tailwind.css
 dx build --release --package kopuz
 
 echo "[2/4] Verifying binary..."
