@@ -4343,6 +4343,12 @@ fn App() -> Element {
                     );
                 },
             }
+            // App-wide smart-playlist menu, delete confirmation and editor.
+            components::smart_playlist_host::SmartPlaylistHost {
+                config,
+                library,
+                selected_playlist_id,
+            }
             components::toast::ToastHost {}
             {
                 #[cfg(not(target_arch = "wasm32"))]
