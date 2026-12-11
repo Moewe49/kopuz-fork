@@ -284,7 +284,10 @@ impl RuleDraft {
             },
             SmartRule::Number { field, op, value } => Self {
                 number_op: *op,
-                value: value.to_string(),
+                value: match field {
+                    NumberField::DurationSecs => format_duration_value(*value),
+                    _ => value.to_string(),
+                },
                 ..Self::new(match field {
                     NumberField::Year => RuleKind::Year,
                     NumberField::DurationSecs => RuleKind::Duration,
@@ -319,7 +322,7 @@ impl RuleDraft {
             RuleKind::Genre => text_rule(TextField::Genre, self.text_op, value)?,
             RuleKind::Format => text_rule(TextField::Format, self.text_op, value)?,
             RuleKind::Year => number_rule(NumberField::Year, self.number_op, number()?),
-            RuleKind::Duration => number_rule(NumberField::DurationSecs, self.number_op, number()?),
+            RuleKind::Duration => number_rule(NumberField::DurationSecs, self.number_op, parse_duration_value(value)?),
             RuleKind::PlayCount => number_rule(NumberField::PlayCount, self.number_op, number()?),
             RuleKind::SkipCount => number_rule(NumberField::SkipCount, self.number_op, number()?),
             RuleKind::PlayedWithin => SmartRule::PlayedWithinDays { days: number()? },
@@ -563,6 +566,83 @@ pub fn evaluate_playlist(
             seed: day_seed(now),
         },
     )
+}
+
+/// Duration rule value as shown in the editor: `m:ss` (e.g. `3:05`).
+pub fn format_duration_value(secs: u64) -> String {
+    format!("{}:{:02}", secs / 60, secs % 60)
+}
+
+/// Parses the editor's duration field: `m:ss` (seconds 00–59) or a bare
+/// number meaning whole minutes. Surrounding spaces are ignored. Returns
+/// seconds, or `None` for anything else (empty, negative, `1:60`, `1:5x`,
+/// `:30`, `2:`), and for results above `MAX_VALUE`.
+pub fn parse_duration_value(text: &str) -> Option<u64> {
+    let text = text.trim();
+    let (mins, secs_part) = match text.split_once(':') {
+        Some((mins, secs)) => (mins, Some(secs)),
+        None => (text, None),
+    };
+    let secs = match secs_part {
+        Some(secs) => {
+            if secs.len() != 2 || !secs.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let secs: u64 = secs.parse().ok()?;
+            if secs > 59 {
+                return None;
+            }
+            secs
+        }
+        None => 0,
+    };
+    let total = mins
+        .parse::<u64>()
+        .ok()?
+        .checked_mul(60)?
+        .checked_add(secs)?;
+    (total <= MAX_VALUE).then_some(total)
+}
+
+#[cfg(test)]
+mod duration_value_tests {
+    use super::*;
+
+    #[test]
+    fn formats_minutes_and_padded_seconds() {
+        assert_eq!(format_duration_value(0), "0:00");
+        assert_eq!(format_duration_value(7), "0:07");
+        assert_eq!(format_duration_value(185), "3:05");
+        assert_eq!(format_duration_value(3_600), "60:00");
+    }
+
+    #[test]
+    fn parses_m_ss_and_bare_minutes() {
+        assert_eq!(parse_duration_value("3:05"), Some(185));
+        assert_eq!(parse_duration_value(" 0:07 "), Some(7));
+        assert_eq!(parse_duration_value("4"), Some(240));
+        assert_eq!(parse_duration_value("0"), Some(0));
+        assert_eq!(parse_duration_value("10:00"), Some(600));
+    }
+
+    #[test]
+    fn rejects_malformed() {
+        for bad in ["", " ", "-1", "1:60", "1:5x", ":30", "2:", "1:2:3", "abc", "1.5"] {
+            assert_eq!(parse_duration_value(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn rejects_huge() {
+        assert_eq!(parse_duration_value("99999999"), None);
+    }
+
+    #[test]
+    fn round_trips() {
+        for secs in [0, 7, 59, 60, 185, 7_200] {
+            assert_eq!(parse_duration_value(&format_duration_value(secs)), Some(secs));
+        }
+    }
 }
 
 #[cfg(test)]
