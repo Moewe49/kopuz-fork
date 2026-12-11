@@ -23,9 +23,13 @@ use std::time::Duration;
 
 use config::podcast::{Chapter, Episode, Subscription};
 use config::spoken::SpokenSettings;
-use reader::podcast::feed::FeedError;
-use reader::podcast::merge::Validators;
-use reader::podcast::url_policy::{UrlError, check_media_url};
+use reader::podcast::chapters::parse_chapters_json;
+use reader::podcast::feed::{FeedError, FeedLimits, parse_feed};
+use reader::podcast::merge::{
+    Validators, apply_failure, apply_not_modified, apply_refresh, merge_episodes,
+    subscription_from_feed,
+};
+use reader::podcast::url_policy::{UrlError, check_media_url, normalize_feed_url};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FetchLimits {
@@ -337,6 +341,22 @@ pub enum SubscribeError {
     UnexpectedNotModified,
 }
 
+fn feed_limits(max_episodes: usize) -> FeedLimits {
+    FeedLimits {
+        max_episodes,
+        ..FeedLimits::default()
+    }
+}
+
+fn describe_feed_error(e: &FeedError) -> String {
+    match e {
+        FeedError::TooLarge => "feed too large".into(),
+        FeedError::Empty => "feed is empty".into(),
+        FeedError::NotAFeed => "not an RSS/Atom feed".into(),
+        FeedError::Malformed(msg) => format!("malformed feed: {msg}"),
+    }
+}
+
 /// First subscription to `url`: `normalize_feed_url`, `fetch_limited` (no validators,
 /// `FetchLimits::feed()`), `parse_feed` (default limits, `max_episodes` from
 /// `settings.max_episodes_per_feed`), `subscription_from_feed` (+ the response's
@@ -348,8 +368,31 @@ pub async fn subscribe(
     settings: &SpokenSettings,
     now: u64,
 ) -> Result<(Subscription, Vec<Episode>), SubscribeError> {
-    let _ = (client, url, settings, now);
-    todo!("SP-S3")
+    let feed_url = normalize_feed_url(url).map_err(SubscribeError::InvalidUrl)?;
+    let outcome = fetch_limited(
+        client,
+        &feed_url,
+        &Validators::default(),
+        &FetchLimits::feed(),
+    )
+    .await
+    .map_err(SubscribeError::Fetch)?;
+    let FetchOutcome::Fetched {
+        body, validators, ..
+    } = outcome
+    else {
+        return Err(SubscribeError::UnexpectedNotModified);
+    };
+    let max = settings.max_episodes_per_feed;
+    let feed = parse_feed(&body, &feed_limits(max)).map_err(SubscribeError::Feed)?;
+    let sub = apply_refresh(
+        &subscription_from_feed(&feed_url, &feed, now),
+        &feed,
+        validators,
+        now,
+    );
+    let merged = merge_episodes(&[], &feed.episodes, &HashSet::new(), max);
+    Ok((sub, merged.episodes))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -382,14 +425,55 @@ pub async fn refresh_feed(
     settings: &SpokenSettings,
     now: u64,
 ) -> RefreshOutcome {
-    let _ = (client, sub, existing, protected, settings, now);
-    todo!("SP-S3")
+    let validators = Validators {
+        etag: sub.etag.clone(),
+        last_modified: sub.last_modified.clone(),
+    };
+    let failed = |error: String| RefreshOutcome::Failed {
+        subscription: apply_failure(sub, now),
+        error,
+    };
+    let outcome =
+        match fetch_limited(client, &sub.feed_url, &validators, &FetchLimits::feed()).await {
+            Ok(outcome) => outcome,
+            Err(e) => return failed(e.to_string()),
+        };
+    let FetchOutcome::Fetched {
+        body,
+        validators: fresh_validators,
+        ..
+    } = outcome
+    else {
+        return RefreshOutcome::NotModified {
+            subscription: apply_not_modified(sub, now),
+        };
+    };
+    let max = settings.max_episodes_per_feed;
+    let feed = match parse_feed(&body, &feed_limits(max)) {
+        Ok(feed) => feed,
+        Err(e) => return failed(describe_feed_error(&e)),
+    };
+    let merged = merge_episodes(existing, &feed.episodes, protected, max);
+    RefreshOutcome::Updated {
+        subscription: apply_refresh(sub, &feed, fresh_validators, now),
+        episodes: merged.episodes,
+        new_ids: merged.new_ids,
+    }
 }
 
 /// Fetches and parses a chapters file (`FetchLimits::chapters()`); empty on any error.
 pub async fn fetch_chapters(client: &reqwest::Client, url: &str) -> Vec<Chapter> {
-    let _ = (client, url);
-    todo!("SP-S3")
+    match fetch_limited(
+        client,
+        url,
+        &Validators::default(),
+        &FetchLimits::chapters(),
+    )
+    .await
+    {
+        Ok(FetchOutcome::Fetched { body, .. }) => parse_chapters_json(&body),
+        _ => Vec::new(),
+    }
 }
 
 #[cfg(test)]
