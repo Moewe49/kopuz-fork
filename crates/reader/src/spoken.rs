@@ -11,11 +11,13 @@
 //!
 //! Work packages: `SP-R15` (refs, tracks, roots), `SP-R16` (shelf).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use config::podcast::{Episode, Subscription};
-use config::spoken::{SpokenKind, SpokenProgress, SpokenRef};
+use config::spoken::{
+    PLAYED_TAIL_SECS, SHELF_MIN_SECS, SpokenKind, SpokenProgress, SpokenRef, is_valid_spoken_id,
+};
 
 use crate::audiobook::Book;
 use crate::models::Track;
@@ -25,24 +27,37 @@ pub const PODCAST_PATH_SCHEME: &str = "podcast";
 
 /// `podcast:<feed_id>:<episode_id>`.
 pub fn podcast_path(feed_id: &str, episode_id: &str) -> String {
-    let _ = (feed_id, episode_id);
-    todo!("SP-R15")
+    format!("{PODCAST_PATH_SCHEME}:{feed_id}:{episode_id}")
 }
 
 /// Inverse of [`podcast_path`]; `None` unless the scheme is exactly lower-case
 /// `podcast`, both ids are valid (`config::spoken::is_valid_spoken_id`) and nothing
 /// follows.
 pub fn parse_podcast_path(path: &str) -> Option<(String, String)> {
-    let _ = path;
-    todo!("SP-R15")
+    let mut parts = path.split(':');
+    let (Some(scheme), Some(feed_id), Some(episode_id), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return None;
+    };
+    if scheme != PODCAST_PATH_SCHEME
+        || !is_valid_spoken_id(feed_id)
+        || !is_valid_spoken_id(episode_id)
+    {
+        return None;
+    }
+    Some((feed_id.to_string(), episode_id.to_string()))
 }
 
 /// The spoken reference of a track: `album_id` parsed as a [`SpokenRef`]; if that
 /// fails and the path is a podcast path, the reference built from the path;
 /// otherwise `None` (music, radio, server tracks).
 pub fn spoken_ref(track: &Track) -> Option<SpokenRef> {
-    let _ = track;
-    todo!("SP-R15")
+    if let Some(parsed) = SpokenRef::parse(&track.album_id) {
+        return Some(parsed);
+    }
+    let (feed_id, episode_id) = parse_podcast_path(track.path.to_str()?)?;
+    Some(SpokenRef::podcast(&feed_id, &episode_id))
 }
 
 pub fn is_spoken(track: &Track) -> bool {
@@ -58,8 +73,11 @@ pub fn counts_as_music_listen(track: &Track) -> bool {
 
 /// `tracks` without spoken ones (order kept).
 pub fn without_spoken(tracks: &[Track]) -> Vec<Track> {
-    let _ = tracks;
-    todo!("SP-R15")
+    tracks
+        .iter()
+        .filter(|t| counts_as_music_listen(t))
+        .cloned()
+        .collect()
 }
 
 /// Is `path` inside one of `roots`? Plain `Path::starts_with` semantics: a
@@ -68,8 +86,10 @@ pub fn without_spoken(tracks: &[Track]) -> Vec<Track> {
 /// `roots` -> `false`.
 /// The music scanner skips files for which this is true.
 pub fn is_in_spoken_root(path: &Path, roots: &[PathBuf]) -> bool {
-    let _ = (path, roots);
-    todo!("SP-R15")
+    roots
+        .iter()
+        .filter(|root| !root.as_os_str().is_empty())
+        .any(|root| path.starts_with(root))
 }
 
 /// Queue track for a podcast episode.
@@ -78,8 +98,26 @@ pub fn is_in_spoken_root(path: &Path, roots: &[PathBuf]) -> bool {
 /// `track_number = ep.episode_number`, `disc_number = ep.season`; format/quality
 /// fields empty/zero, no MusicBrainz ids, no replay gain.
 pub fn episode_track(sub: &Subscription, ep: &Episode) -> Track {
-    let _ = (sub, ep);
-    todo!("SP-R15")
+    Track {
+        path: PathBuf::from(podcast_path(&sub.id, &ep.id)),
+        album_id: SpokenRef::podcast(&sub.id, &ep.id).to_key(),
+        title: ep.title.clone(),
+        artist: sub.title.clone(),
+        album: sub.title.clone(),
+        duration: u64::from(ep.duration_secs.unwrap_or(0)),
+        khz: 0,
+        bitrate: 0,
+        bit_depth: 0,
+        format: String::new(),
+        track_number: ep.episode_number,
+        disc_number: ep.season,
+        musicbrainz_release_id: None,
+        musicbrainz_recording_id: None,
+        musicbrainz_track_id: None,
+        playlist_item_id: None,
+        artists: vec![],
+        replay_gain: Default::default(),
+    }
 }
 
 /// Queue track for file `file_index` of `book`; `None` if the index is out of range.
@@ -87,8 +125,32 @@ pub fn episode_track(sub: &Subscription, ep: &Episode) -> Track {
 /// `title = file.title`, or the book title when that is empty, `artist = book.author`,
 /// `album = book.title`, `duration = file.duration_secs`, `track_number = file_index + 1`.
 pub fn book_file_track(book: &Book, file_index: usize) -> Option<Track> {
-    let _ = (book, file_index);
-    todo!("SP-R15")
+    let file = book.files.get(file_index)?;
+    let title = if file.title.is_empty() {
+        book.title.clone()
+    } else {
+        file.title.clone()
+    };
+    Some(Track {
+        path: file.path.clone(),
+        album_id: SpokenRef::audiobook(&book.id, file_index).to_key(),
+        title,
+        artist: book.author.clone(),
+        album: book.title.clone(),
+        duration: u64::from(file.duration_secs),
+        khz: 0,
+        bitrate: 0,
+        bit_depth: 0,
+        format: String::new(),
+        track_number: u32::try_from(file_index.saturating_add(1)).ok(),
+        disc_number: None,
+        musicbrainz_release_id: None,
+        musicbrainz_recording_id: None,
+        musicbrainz_track_id: None,
+        playlist_item_id: None,
+        artists: vec![],
+        replay_gain: Default::default(),
+    })
 }
 
 // --- continue listening ------------------------------------------------------
@@ -126,8 +188,64 @@ pub struct ShelfInput<'a> {
 /// (finished books skipped). Cover: episode image, else the show's image; for books the
 /// `cover_path`. Order unspecified; no further filtering (that is [`continue_listening`]).
 pub fn build_continue_items(input: &ShelfInput) -> Vec<ContinueItem> {
-    let _ = input;
-    todo!("SP-R16")
+    let mut items = Vec::new();
+
+    for sub in input.subscriptions {
+        let Some(episodes) = input.episodes.get(&sub.id) else {
+            continue;
+        };
+        for ep in episodes {
+            let key = SpokenRef::podcast(&sub.id, &ep.id).to_key();
+            let Some(progress) = input.progress.episodes.get(&key) else {
+                continue;
+            };
+            if progress.played {
+                continue;
+            }
+            items.push(ContinueItem {
+                kind: SpokenKind::Podcast,
+                container: sub.id.clone(),
+                item: ep.id.clone(),
+                title: ep.title.clone(),
+                subtitle: sub.title.clone(),
+                cover: ep.image_url.clone().or_else(|| sub.image_url.clone()),
+                position_secs: u64::from(progress.position_secs),
+                duration_secs: ep.duration_secs.map(u64::from),
+                last_played_at: progress.last_played_at,
+            });
+        }
+    }
+
+    for book in input.books {
+        let Some(progress) = input.progress.books.get(&book.id) else {
+            continue;
+        };
+        if progress.finished {
+            continue;
+        }
+        let before: u64 = book
+            .files
+            .iter()
+            .take(progress.file_index as usize)
+            .map(|f| u64::from(f.duration_secs))
+            .sum();
+        items.push(ContinueItem {
+            kind: SpokenKind::Audiobook,
+            container: book.id.clone(),
+            item: progress.file_index.to_string(),
+            title: book.title.clone(),
+            subtitle: book.author.clone(),
+            cover: book
+                .cover_path
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned()),
+            position_secs: before.saturating_add(u64::from(progress.offset_secs)),
+            duration_secs: Some(book.total_secs),
+            last_played_at: progress.last_played_at,
+        });
+    }
+
+    items
 }
 
 /// The shelf: drops items with `position_secs < SHELF_MIN_SECS`, items with a known
@@ -135,8 +253,27 @@ pub fn build_continue_items(input: &ShelfInput) -> Vec<ContinueItem> {
 /// recently played item per `(kind, container)` (one episode per show, one entry per
 /// book); sorts by `last_played_at` descending (ties by `title` ascending); keeps `limit`.
 pub fn continue_listening(candidates: Vec<ContinueItem>, limit: usize) -> Vec<ContinueItem> {
-    let _ = (candidates, limit);
-    todo!("SP-R16")
+    let mut items: Vec<ContinueItem> = candidates
+        .into_iter()
+        .filter(|c| c.position_secs >= u64::from(SHELF_MIN_SECS))
+        .filter(|c| match c.duration_secs {
+            Some(d) if d > 0 => d.saturating_sub(c.position_secs) > u64::from(PLAYED_TAIL_SECS),
+            _ => true,
+        })
+        .collect();
+
+    items.sort_by(|a, b| {
+        b.last_played_at
+            .cmp(&a.last_played_at)
+            .then_with(|| a.title.cmp(&b.title))
+            .then_with(|| a.item.cmp(&b.item))
+    });
+
+    // Sorted newest first, so the first entry seen per container is the newest.
+    let mut seen: HashSet<(SpokenKind, String)> = HashSet::new();
+    items.retain(|c| seen.insert((c.kind, c.container.clone())));
+    items.truncate(limit);
+    items
 }
 
 #[cfg(test)]

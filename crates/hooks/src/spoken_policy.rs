@@ -10,7 +10,7 @@
 //! * Position is saved while playing (`reader::podcast::state::SaveThrottle`).
 //! * Playback speed applies only to spoken items; music always plays at 1.0.
 
-use config::spoken::{SpokenKind, SpokenSettings};
+use config::spoken::{SpokenKind, SpokenSettings, clamp_speed};
 use reader::Track;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,14 +33,20 @@ pub struct PlaybackPolicy {
 /// counting and scrobbling on; progress tracking and speed controls off. Spoken (either
 /// kind): the exact opposite.
 pub fn policy_for(kind: Option<SpokenKind>) -> PlaybackPolicy {
-    let _ = kind;
-    todo!("SP-H1")
+    let spoken = kind.is_some();
+    PlaybackPolicy {
+        allow_gapless: !spoken,
+        allow_crossfade: !spoken,
+        count_as_music_listen: !spoken,
+        scrobble: !spoken,
+        track_progress: spoken,
+        speed_controls: spoken,
+    }
 }
 
 /// Spoken kind of a queue track (`reader::spoken::spoken_ref`), `None` for music.
 pub fn kind_of(track: &Track) -> Option<SpokenKind> {
-    let _ = track;
-    todo!("SP-H1")
+    reader::spoken::spoken_ref(track).map(|r| r.kind)
 }
 
 /// Playback speed for an item: music -> 1.0 always. Spoken -> the item's own remembered
@@ -52,8 +58,11 @@ pub fn effective_speed(
     show_speed: Option<f32>,
     settings: &SpokenSettings,
 ) -> f32 {
-    let _ = (kind, item_speed, show_speed, settings);
-    todo!("SP-H1")
+    if kind.is_none() {
+        return 1.0;
+    }
+    let speed = item_speed.or(show_speed).unwrap_or(settings.default_speed);
+    clamp_speed(speed)
 }
 
 /// Crossfade length to use for the transition `current -> next`: 0 if either side is
@@ -63,8 +72,11 @@ pub fn crossfade_seconds_for(
     current: Option<SpokenKind>,
     next: Option<SpokenKind>,
 ) -> u8 {
-    let _ = (configured, current, next);
-    todo!("SP-H1")
+    if current.is_some() || next.is_some() {
+        0
+    } else {
+        configured
+    }
 }
 
 /// Whether gapless chaining is allowed for `current -> next`: the user setting must be on
@@ -75,8 +87,7 @@ pub fn gapless_allowed_for(
     current: Option<SpokenKind>,
     next: Option<SpokenKind>,
 ) -> bool {
-    let _ = (enabled, current, next);
-    todo!("SP-H1")
+    enabled && current.is_none() && next.is_none()
 }
 
 #[cfg(test)]
