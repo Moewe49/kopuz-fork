@@ -358,7 +358,7 @@ Qwen-Pakete aendern nie die Tests; widerspricht ein Test der Moduldoku -> `escal
 | SP-R1..R4 | ids, date, text, url_policy (44 Tests) | Qwen-pc | offen |
 | SP-R5 | parse_feed RSS+Atom (31) | Qwen-pc, nach 2 Fehlversuchen Sonnet | offen (nach R1-R4) |
 | SP-R6..R10 | opml, chapters-json, merge, paths, state (65) | Qwen-pc | R6 fertig (75a1dfdf, 11 Tests), R7 fertig (62eecf16, 7 Tests), R9 fertig (5e616098 + Bidi-Fix 5b3d964d, 12 Tests), R8 in Arbeit (Qwen-pc), R10 offen |
-| SP-R11..R14 | audiobook group, chapters, mp4, scan (59) | Qwen-fw (Worktree) | offen |
+| SP-R11..R14 | audiobook group, chapters, mp4, scan (59) | Sonnet B | fertig: R12 944adf52, R13 bdf71b90, R11 570dc0f8, R14 00d0a7dc; gemergt 00d7dd00, 59 Tests gruen. Worktree kopuz-r15-fw ungenutzt -> kann weg |
 | SP-R15/R16 | spoken.rs: Track-Bau, Gate, Weiterhoeren-Regal (15) | Qwen-fw | offen (nach C2) |
 | SP-P1 | player/speed.rs WSOLA-Stretcher (16) | Qwen-pc, nach 2 Fehlversuchen Sonnet | fertig (Sonnet, a2054055), gemergt cef149fd; Handtest Klangqualitaet offen |
 | SP-S1..S3 | server/podcast.rs fetch, download, subscribe/refresh (25, 2 gruen) | Qwen-pc | offen (nach R4/R5/R8) |
