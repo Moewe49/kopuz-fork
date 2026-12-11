@@ -552,6 +552,9 @@ yt_login_not_done = Not signed in yet — please finish signing in in the browse
 
 autoradio_setting = Autoplay radio when the queue ends
 
+prefer_explicit = Prefer explicit versions
+prefer_explicit_description = YouTube Music: when a song or album exists as both an explicit and a clean (censored) release, pick the explicit one. Turn off to prefer the clean version instead.
+
 # Added to close the parity gap with en.ftl (see scripts/check_locales.nu).
 search_elsewhere = Nothing on { $source } — other sources have:
 

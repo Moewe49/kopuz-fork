@@ -558,6 +558,9 @@ yt_login_not_done = Noch nicht angemeldet — bitte im Browserfenster fertig anm
 
 autoradio_setting = Autoplay radio when the queue ends
 
+prefer_explicit = Explizite Versionen bevorzugen
+prefer_explicit_description = YouTube Music: Gibt es einen Song oder ein Album sowohl explizit als auch zensiert (Clean), wird die explizite Version gewählt. Ausschalten, um stattdessen die zensierte Version zu bevorzugen.
+
 # Added to close the parity gap with en.ftl (see scripts/check_locales.nu).
 search_elsewhere = Nichts auf { $source } — andere Quellen haben:
 
