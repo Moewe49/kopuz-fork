@@ -57,7 +57,27 @@ fn token_matches(expected: &str, given: &str) -> bool {
     a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+/// Longest key the store accepts, and how many distinct keys it will hold. The
+/// token holder is trusted, but a buggy or hostile client looping over fresh
+/// keys must not be able to grow memory and the state file without bound.
+const MAX_KEY_LEN: usize = 128;
+const MAX_KEYS: usize = 256;
+/// Most live jam sessions held at once.
+const MAX_JAMS: usize = 64;
+
+fn valid_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= MAX_KEY_LEN
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
 fn authorised(relay: &Relay, headers: &HeaderMap) -> bool {
+    // An empty configured token would otherwise accept `Authorization: Bearer `.
+    if relay.token.is_empty() {
+        return false;
+    }
     headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -81,6 +101,9 @@ async fn read(
     if !authorised(&relay, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
+    if !valid_key(&key) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
     let values = relay.values.lock().unwrap_or_else(|e| e.into_inner());
     match values.get(&key) {
         None => (StatusCode::NOT_FOUND, Json(Fetched::Missing)).into_response(),
@@ -103,9 +126,15 @@ async fn write(
     if body.len() > MAX_VALUE_BYTES {
         return StatusCode::PAYLOAD_TOO_LARGE.into_response();
     }
+    if !valid_key(&key) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
 
     let stored = {
         let mut values = relay.values.lock().unwrap_or_else(|e| e.into_inner());
+        if !values.contains_key(&key) && values.len() >= MAX_KEYS {
+            return StatusCode::INSUFFICIENT_STORAGE.into_response();
+        }
         let version = values.get(&key).map(|s| s.version).unwrap_or(0) + 1;
         let stored = Stored {
             version,
@@ -159,6 +188,10 @@ async fn jam_create(State(relay): State<Relay>, headers: HeaderMap) -> Response 
     // map cannot grow without bound and no per-request scan is needed.
     let now = now_secs();
     jams.retain(|_, e| now.saturating_sub(e.touched_at) < SESSION_IDLE_SECS);
+    // Bounded even for the token holder: each live jam can hold MAX_JAM_BYTES.
+    if jams.len() >= MAX_JAMS {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
     jams.insert(
         session.id.clone(),
         JamEntry {

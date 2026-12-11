@@ -207,10 +207,18 @@ impl PlayerController {
                 duration_secs,
             } = resolved;
 
+            // The user moved on while the URL was resolving: don't open a stream nobody
+            // will play (a blocking network open per stale click).
+            if *ctrl.play_generation.read() != req.current_gen {
+                return;
+            }
             let Some(opened) =
                 open_stream_source(url, is_radio_path, format, user_agent, reresolve).await
             else {
-                ctrl.fail_loading();
+                // A stale open failure must not clear the newer track's loading state.
+                if *ctrl.play_generation.read() == req.current_gen {
+                    ctrl.fail_loading();
+                }
                 return;
             };
             if *ctrl.play_generation.read() == req.current_gen {
