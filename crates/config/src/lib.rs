@@ -5,6 +5,7 @@ pub use replay_gain::{ReplayGainInfo, ReplayGainMode, ReplayGainSettings, album_
 pub mod plays;
 pub mod profiles;
 pub mod services;
+pub mod smart_playlist;
 
 pub use profiles::{
     DEFAULT_PROFILE_ID, MigrationOutcome, Profile, ProfileAccounts, ProfileData, ProfileError,
@@ -612,6 +613,9 @@ pub struct AppConfig {
     /// "not heard in months" becomes expressible at all.
     #[serde(default)]
     pub play_history: HashMap<String, PlayRecord>,
+    /// Rule-based playlists, evaluated against the library on open.
+    #[serde(default)]
+    pub smart_playlists: Vec<smart_playlist::SmartPlaylist>,
     /// Analyse how the library actually sounds, to group it into mixes.
     ///
     /// Off unless asked for. Turning it on fetches ~96 MB — an inference
@@ -874,6 +878,7 @@ impl std::fmt::Debug for AppConfig {
             .field("artist_view_order", &self.artist_view_order)
             .field("listen_counts_len", &self.listen_counts.len())
             .field("play_history_len", &self.play_history.len())
+            .field("smart_playlists_len", &self.smart_playlists.len())
             .field("audio_analysis", &self.audio_analysis)
             .field("relay_url", &self.relay_url)
             .field("relay_token", &secret(&self.relay_token))
@@ -1174,6 +1179,7 @@ impl Default for AppConfig {
             artist_view_order: default_artist_view_order(),
             listen_counts: HashMap::new(),
             play_history: HashMap::new(),
+            smart_playlists: Vec::new(),
             audio_analysis: false,
             relay_url: String::new(),
             relay_token: String::new(),
