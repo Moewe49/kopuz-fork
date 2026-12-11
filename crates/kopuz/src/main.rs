@@ -1467,7 +1467,10 @@ fn is_server_queue_track(track: &reader::Track) -> bool {
             .unwrap_or_default()
             .to_ascii_lowercase()
             .as_str(),
-        "jellyfin" | "subsonic" | "custom"
+        // YouTube Music and SoundCloud tracks are resolved to a stream URL when
+        // they are played (`__YT_PENDING` / `__SC_PENDING`), so the saved path
+        // is all a restored queue needs, just like for the self-hosted servers.
+        "jellyfin" | "subsonic" | "custom" | "ytmusic" | "soundcloud"
     )
 }
 
@@ -5013,6 +5016,52 @@ mod queue_state_position_tests {
             artists: Vec::new(),
             replay_gain: config::ReplayGainInfo::default(),
         }
+    }
+
+    fn track_at(path: &str) -> reader::Track {
+        let mut t = track("t");
+        t.path = PathBuf::from(path);
+        t
+    }
+
+    #[test]
+    fn streaming_tracks_survive_a_restart() {
+        for path in [
+            "ytmusic:dQw4w9WgXcQ",
+            "ytmusic:dQw4w9WgXcQ:urlhex_00ff",
+            "soundcloud:68747470733a2f2f736f756e64636c6f75642e636f6d2f61:urlhex_00",
+            "jellyfin:abc",
+            "subsonic:abc",
+        ] {
+            assert!(is_restorable_queue_track(&track_at(path)), "{path}");
+        }
+    }
+
+    #[test]
+    fn missing_local_files_are_still_dropped() {
+        assert!(!is_restorable_queue_track(&track_at(
+            "definitely-not-here/ghost.flac"
+        )));
+    }
+
+    #[test]
+    fn restore_keeps_streaming_tracks_and_the_current_one() {
+        let state = PersistedQueueState {
+            version: 1,
+            queue: vec![
+                track_at("ytmusic:a"),
+                track_at("definitely-not-here/ghost.flac"),
+                track_at("soundcloud:b"),
+            ],
+            current_queue_index: 2,
+            progress_secs: 40,
+            shuffle_order: Vec::new(),
+            shuffle_enabled: false,
+        };
+        let restored = sanitize_queue_state(state).expect("the queue survives");
+        assert_eq!(restored.queue.len(), 2);
+        assert_eq!(restored.current_queue_index, 1);
+        assert_eq!(restored.progress_secs, 40);
     }
 
     #[test]
