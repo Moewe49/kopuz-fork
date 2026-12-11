@@ -3837,6 +3837,17 @@ fn App() -> Element {
     provide_context(download_progress);
     let sleep_timer_state = use_signal(|| None::<hooks::sleep_timer::SleepAfter>);
     provide_context(hooks::sleep_timer::SleepTimerState(sleep_timer_state));
+    let mut ab_repeat_state = use_signal(hooks::ab_repeat::AbRepeat::default);
+    provide_context(hooks::ab_repeat::AbRepeatState(ab_repeat_state));
+    // Reset A–B state when the track changes.
+    let mut ab_last_path = use_signal(|| None::<std::path::PathBuf>);
+    use_effect(move || {
+        let path = ctrl.current_track_snapshot.read().as_ref().map(|t| t.path.clone());
+        if *ab_last_path.peek() != path {
+            ab_last_path.set(path);
+            ab_repeat_state.set(hooks::ab_repeat::AbRepeat::Off);
+        }
+    });
     hooks::sleep_timer::use_sleep_timer_driver(ctrl);
     let add_to_playlist_pending = use_signal(|| None::<reader::models::Track>);
     provide_context(components::add_to_playlist::AddToPlaylistState(

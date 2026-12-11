@@ -154,6 +154,26 @@ fn VolumeControl(
 #[component]
 fn PlaybackControl(mut is_playing: Signal<bool>) -> Element {
     let mut ctrl = use_context::<PlayerController>();
+    let mut state = use_context::<hooks::ab_repeat::AbRepeatState>().0;
+    let ab_active = *state.read() != hooks::ab_repeat::AbRepeat::Off;
+    let ab_button = if cfg!(not(target_os = "android")) {
+        Some(rsx! {
+            button {
+                class: format!("{} transition-all active:scale-95 relative flex-shrink-0",
+                    if ab_active { "text-white" } else { "text-white/50 hover:text-white" }
+                ),
+                title: i18n::t("ab_repeat"),
+                onclick: move |_| {
+                    let ms = ctrl.player.peek().get_position().as_millis() as u64;
+                    let next = state.peek().press(ms);
+                    state.set(next);
+                },
+                "{state.read().label()}"
+            }
+        })
+    } else {
+        None
+    };
 
     rsx! {
         div {
@@ -216,6 +236,7 @@ fn PlaybackControl(mut is_playing: Signal<bool>) -> Element {
                      }
                 }
             }
+            {ab_button}
         }
     }
 }

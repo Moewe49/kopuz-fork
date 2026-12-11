@@ -335,6 +335,7 @@ shuffle_off = Shuffle: Off
 repeat_off = Repeat: Off
 repeat_queue = Repeat: Queue
 repeat_track = Repeat: Track
+ab_repeat = A–B repeat (set A, set B, off)
 rescan_library = Rescan Library
 refresh_music_library = Refresh Music Library
 listenbrainz = ListenBrainz

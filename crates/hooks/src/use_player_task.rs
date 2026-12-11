@@ -828,6 +828,14 @@ pub fn use_player_task(ctrl: PlayerController) {
                     #[cfg(not(target_os = "android"))]
                     let pos_secs = pos.as_secs().min(duration);
                     #[cfg(not(target_os = "android"))]
+                    if let Some(ab) =
+                        try_consume_context::<crate::ab_repeat::AbRepeatState>()
+                        && let Some(target) = ab.0.peek().jump_target(pos.as_millis() as u64)
+                    {
+                        ctrl.player.write().seek(std::time::Duration::from_millis(target));
+                        ctrl.current_song_progress.set(target / 1000);
+                    }
+                    #[cfg(not(target_os = "android"))]
                     let current_gen = *ctrl.play_generation.read();
 
                     // Ahead-of-time autoradio: when the LAST queued track is
