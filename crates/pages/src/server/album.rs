@@ -64,7 +64,10 @@ pub fn JellyfinAlbum(
             if offline && !downloaded_album_ids.contains(&album.id) {
                 continue;
             }
-            if seen_titles.insert(album.title.trim().to_lowercase()) {
+            if seen_titles.insert((
+                album.title.trim().to_lowercase(),
+                album.artist.trim().to_lowercase(),
+            )) {
                 unique_albums.push(album);
             }
         }
@@ -214,12 +217,20 @@ pub fn JellyfinAlbum(
                                                         }
                                                         2 => {
                                                             let mut lib = library.write();
-                                                            let title = lib.jellyfin_albums.iter()
+                                                            let target = lib.jellyfin_albums.iter()
                                                                 .find(|a| a.id == id)
-                                                                .map(|a| a.title.clone());
-                                                            if let Some(t) = title {
-                                                                lib.jellyfin_albums.retain(|a| a.title != t);
-                                                                lib.jellyfin_tracks.retain(|tr| tr.album != t);
+                                                                .map(|a| (a.title.clone(), a.artist.clone()));
+                                                            if let Some((t, artist)) = target {
+                                                                // Same title AND artist: a same-titled album by
+                                                                // someone else must survive.
+                                                                lib.jellyfin_albums.retain(|a| !(a.title == t && a.artist == artist));
+                                                                let other_ids: HashSet<String> = lib
+                                                                    .jellyfin_albums
+                                                                    .iter()
+                                                                    .filter(|a| a.title == t)
+                                                                    .map(|a| a.id.clone())
+                                                                    .collect();
+                                                                lib.jellyfin_tracks.retain(|tr| tr.album != t || other_ids.contains(&tr.album_id));
                                                             }
                                                         }
                                                         _ => {}
@@ -259,9 +270,11 @@ pub fn JellyfinAlbumDetails(
     let download_queue = use_context::<Signal<DownloadQueue>>();
 
     let mut album_id_sig = use_signal(|| album_jellyfin_id.clone());
-    use_effect(move || {
-        album_id_sig.set(album_jellyfin_id.clone());
-    });
+    // Re-run when the prop changes (a plain effect would only capture the
+    // first value of the prop).
+    use_effect(use_reactive((&album_jellyfin_id,), move |(id,)| {
+        album_id_sig.set(id);
+    }));
 
     let scroll_stat = use_signal(|| 0.0_f64);
     let container_height = use_signal(|| 0.0_f64);
@@ -284,11 +297,24 @@ pub fn JellyfinAlbumDetails(
         let offline = *is_offline.read();
         let info = album_info();
         let album_name = info.as_ref().map(|a| a.title.clone()).unwrap_or_default();
+        let album_artist = info
+            .as_ref()
+            .map(|a| a.artist.trim().to_lowercase())
+            .unwrap_or_default();
+        // Tracks are matched by album title; skip those that belong to a
+        // same-titled album by a different artist.
+        let other_album_ids: HashSet<&String> = lib
+            .jellyfin_albums
+            .iter()
+            .filter(|a| a.title == album_name && a.artist.trim().to_lowercase() != album_artist)
+            .map(|a| &a.id)
+            .collect();
 
         let mut tracks: Vec<_> = lib
             .jellyfin_tracks
             .iter()
             .filter(|t| !album_name.is_empty() && t.album == album_name)
+            .filter(|t| !other_album_ids.contains(&t.album_id))
             .filter(|t| {
                 if !offline {
                     return true;

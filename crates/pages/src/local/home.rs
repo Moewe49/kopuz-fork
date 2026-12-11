@@ -112,7 +112,10 @@ pub fn LocalHome(
         let mut unique_albums = Vec::new();
         let mut seen_titles = std::collections::HashSet::new();
         for album in lib.albums.iter().rev() {
-            let title_key = album.title.trim().to_lowercase();
+            let title_key = (
+                album.title.trim().to_lowercase(),
+                album.artist.trim().to_lowercase(),
+            );
             if seen_titles.insert(title_key) {
                 unique_albums.push(album.clone());
             }
@@ -133,7 +136,10 @@ pub fn LocalHome(
             if is_unknown_album(&album.title) || is_unknown_artist(&album.artist) {
                 continue;
             }
-            let title_key = album.title.trim().to_lowercase();
+            let title_key = (
+                album.title.trim().to_lowercase(),
+                album.artist.trim().to_lowercase(),
+            );
             if seen_titles.insert(title_key) {
                 unique_albums.push(album.clone());
             }
@@ -231,7 +237,10 @@ pub fn LocalHome(
         let mut unique_albums = Vec::new();
         let mut seen_titles = std::collections::HashSet::new();
         for album in &lib.albums {
-            let title_key = album.title.trim().to_lowercase();
+            let title_key = (
+                album.title.trim().to_lowercase(),
+                album.artist.trim().to_lowercase(),
+            );
             if seen_titles.insert(title_key) {
                 unique_albums.push(album.clone());
             }

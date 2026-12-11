@@ -96,7 +96,10 @@ pub fn LocalAlbum(
         let mut unique_albums = Vec::new();
         let mut seen_titles = std::collections::HashSet::new();
         for album in albums {
-            let title_key = album.title.trim().to_lowercase();
+            let title_key = (
+                album.title.trim().to_lowercase(),
+                album.artist.trim().to_lowercase(),
+            );
             if seen_titles.insert(title_key) {
                 unique_albums.push(album);
             }

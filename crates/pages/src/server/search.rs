@@ -53,9 +53,6 @@ pub fn JellyfinSearch(
                 .map(|a| &a.id)
                 .collect();
 
-            let album_map: std::collections::HashMap<&String, &reader::models::Album> =
-                lib.jellyfin_albums.iter().map(|a| (&a.id, a)).collect();
-
             let mut matching_tracks = Vec::new();
             for track in &lib.jellyfin_tracks {
                 if valid_album_ids.contains(&track.album_id) {
@@ -72,7 +69,6 @@ pub fn JellyfinSearch(
                             ),
                         )
                     } else {
-                        let _ = album_map;
                         None
                     };
                     matching_tracks.push((track.clone(), cover));

@@ -127,8 +127,6 @@ pub fn queue_downloads_into(
     {
         let mut q = queue.write();
         let conf = config.peek();
-        let queued_ids: std::collections::HashSet<String> =
-            q.items.iter().map(|i| i.id.clone()).collect();
 
         for (id, title, artist) in &requests {
             // Skip only if it's downloaded AND the file is actually still there.
@@ -142,7 +140,22 @@ pub fn queue_downloads_into(
             if on_disk {
                 continue;
             }
-            if queued_ids.contains(id) {
+            // Already in the queue: an active (Queued/Downloading) entry is
+            // left alone, but a Failed or Done one (its file is gone, see the
+            // on_disk check above) is reset so it can be retried.
+            if let Some(existing) = q.items.iter_mut().find(|i| i.id == *id) {
+                if matches!(
+                    existing.status,
+                    DownloadStatus::Failed | DownloadStatus::Done
+                ) {
+                    existing.status = DownloadStatus::Queued;
+                    existing.bytes_done = 0;
+                    existing.bytes_total = 0;
+                    existing.error = None;
+                    existing.subdir = subdir.clone();
+                    existing.requeues = 0;
+                    added = true;
+                }
                 continue;
             }
             q.items.push(DownloadItem {
