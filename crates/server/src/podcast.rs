@@ -238,8 +238,92 @@ pub async fn download_enclosure(
     max_bytes: u64,
     on_progress: &(dyn Fn(u64, Option<u64>) + Send + Sync),
 ) -> Result<u64, FetchError> {
-    let _ = (client, url, dest, max_bytes, on_progress);
-    todo!("SP-S2")
+    use tokio::io::AsyncWriteExt;
+
+    let url = check_media_url(url).map_err(FetchError::InvalidUrl)?;
+    let part = part_path(dest)?;
+
+    let mut response = tokio::time::timeout(IDLE_TIMEOUT, client.get(&url).send())
+        .await
+        .map_err(|_| FetchError::Timeout)?
+        .map_err(map_reqwest_error)?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(FetchError::Status(status.as_u16()));
+    }
+    let total = response.content_length();
+    if total.is_some_and(|n| n > max_bytes) {
+        return Err(FetchError::TooLarge);
+    }
+
+    if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {
+        tokio::fs::create_dir_all(parent).await.map_err(io_error)?;
+    }
+    // Declared before the file so the file is closed before the guard removes it.
+    let mut guard = PartGuard {
+        path: part.clone(),
+        armed: true,
+    };
+    let mut file = tokio::fs::File::create(&part).await.map_err(io_error)?;
+
+    let mut done: u64 = 0;
+    let mut last_reported: u64 = 0;
+    loop {
+        let chunk = tokio::time::timeout(IDLE_TIMEOUT, response.chunk())
+            .await
+            .map_err(|_| FetchError::Timeout)?
+            .map_err(map_reqwest_error)?;
+        let Some(chunk) = chunk else { break };
+        done += chunk.len() as u64;
+        if done > max_bytes {
+            return Err(FetchError::TooLarge);
+        }
+        file.write_all(&chunk).await.map_err(io_error)?;
+        if done - last_reported >= PROGRESS_STEP {
+            last_reported = done;
+            on_progress(done, total);
+        }
+    }
+    file.flush().await.map_err(io_error)?;
+    drop(file);
+    tokio::fs::rename(&part, dest).await.map_err(io_error)?;
+    guard.armed = false;
+    on_progress(done, total);
+    Ok(done)
+}
+
+/// Silence tolerated while connecting and between two chunks of a download.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+/// Progress is reported at most this often (bytes).
+const PROGRESS_STEP: u64 = 256 * 1024;
+
+fn io_error(e: std::io::Error) -> FetchError {
+    FetchError::Network(format!("file error: {e}"))
+}
+
+/// `<dest>.part`, derived only from the caller's destination name (which must be a
+/// plain file name from `reader::podcast::paths`) — never from the server or the URL.
+fn part_path(dest: &Path) -> Result<std::path::PathBuf, FetchError> {
+    let name = dest
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| reader::podcast::paths::is_plain_file_name(n))
+        .ok_or_else(|| FetchError::Network("destination is not a plain file name".into()))?;
+    Ok(dest.with_file_name(format!("{name}.part")))
+}
+
+/// Removes the `.part` file when the download ends early (error or cancelled future).
+struct PartGuard {
+    path: std::path::PathBuf,
+    armed: bool,
+}
+
+impl Drop for PartGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
