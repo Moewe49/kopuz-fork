@@ -100,6 +100,9 @@ pub async fn music_search_tracks(query: &str, cookies: Option<&str>) -> Result<V
             push(v, &mut out, &mut seen);
         }
     }
+    // YT ranks the clean and the explicit upload of a song independently, so
+    // the censored one can come first. Put the preferred variant ahead.
+    super::explicit::prefer_tracks(&mut out);
     Ok(out)
 }
 
@@ -302,6 +305,7 @@ fn parse_card_shelf(card: &Value) -> Option<ParsedRow> {
         .get("videoId")
         .and_then(|v| v.as_str())?
         .to_string();
+    super::explicit::note_row(card, &video_id);
     // Unknown/untagged type → treat as user-generated (no album), same
     // tolerance as parse_row, so a top-result card is never dropped just
     // for lacking a musicVideoType.
@@ -397,6 +401,7 @@ fn parse_row(item: &Value) -> Option<ParsedRow> {
             .and_then(|v| v.as_str())
         })?
         .to_string();
+    super::explicit::note_row(row, &video_id);
     let thumbnail_url = best_thumbnail(row);
     let title = pick_run(row, 0, 0);
     if title.is_empty() {
@@ -897,9 +902,11 @@ pub async fn music_search_sections(
         do_search_raw(http, query, Some(ALBUMS_FILTER), cookies),
         do_search_raw(http, query, Some(ARTISTS_FILTER), cookies),
     );
+    let mut albums = walk_entity_rows(&albums?);
+    super::explicit::prefer_albums(&mut albums);
     Ok(SearchSections {
         playlists: walk_entity_rows(&playlists?),
-        albums: walk_entity_rows(&albums?),
+        albums,
         artists: walk_entity_rows(&artists?),
     })
 }
@@ -988,6 +995,7 @@ fn parse_entity_row(item: &Value) -> Option<super::discover::DiscoverItem> {
             title,
             subtitle,
             thumbnail,
+            explicit: super::explicit::has_explicit_badge(row),
         });
     }
     if browse_id.starts_with("UC") {
@@ -1110,5 +1118,87 @@ mod duration_tests {
     fn missing_duration_is_zero_not_a_panic() {
         let row = json!({ "flexColumns": [] });
         assert_eq!(extract_duration(&row), 0);
+    }
+}
+
+#[cfg(test)]
+mod explicit_row_tests {
+    use super::{parse_entity_row, parse_row, walk_tracks};
+    use crate::ytmusic::discover::DiscoverItem;
+    use crate::ytmusic::explicit::is_explicit_id;
+    use serde_json::{Value, json};
+
+    fn song_row(video_id: &str, badges: Option<Value>) -> Value {
+        let mut row = json!({
+            "playlistItemData": {"videoId": video_id},
+            "flexColumns": [
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Without Me"}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [
+                    {"text": "Eminem"}, {"text": " • "}, {"text": "The Eminem Show"}, {"text": " • "}, {"text": "4:50"}
+                ]}}}
+            ]
+        });
+        if let Some(b) = badges {
+            row["badges"] = b;
+        }
+        json!({ "musicResponsiveListItemRenderer": row })
+    }
+
+    fn explicit_badges() -> Value {
+        json!([{"musicInlineBadgeRenderer": {"icon": {"iconType": "MUSIC_EXPLICIT_BADGE"}}}])
+    }
+
+    #[test]
+    fn search_row_with_badge_is_remembered_explicit() {
+        assert!(parse_row(&song_row("srch_loud_1", Some(explicit_badges()))).is_some());
+        assert!(is_explicit_id("srch_loud_1"));
+    }
+
+    #[test]
+    fn search_row_without_badge_is_not_explicit() {
+        assert!(parse_row(&song_row("srch_clean_1", None)).is_some());
+        assert!(!is_explicit_id("srch_clean_1"));
+        assert!(parse_row(&song_row("srch_clean_2", Some(json!([])))).is_some());
+        assert!(!is_explicit_id("srch_clean_2"));
+    }
+
+    #[test]
+    fn top_result_card_badge_is_remembered() {
+        let card = json!({
+            "title": {"runs": [{"text": "Without Me"}]},
+            "subtitle": {"runs": [{"text": "Song"}, {"text": " • "}, {"text": "Eminem"}]},
+            "subtitleBadges": explicit_badges(),
+            "onTap": {"watchEndpoint": {"videoId": "card_loud_1"}}
+        });
+        let shelf = json!({"musicCardShelfRenderer": card});
+        let resp = json!({"contents": {"tabbedSearchResultsRenderer": {"tabs": [
+            {"tabRenderer": {"content": {"sectionListRenderer": {"contents": [shelf]}}}}
+        ]}}});
+        assert_eq!(walk_tracks(&resp).len(), 1);
+        assert!(is_explicit_id("card_loud_1"));
+    }
+
+    #[test]
+    fn album_search_row_reads_badge() {
+        let album = |badges: Option<Value>| {
+            let mut row = json!({
+                "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_x"}},
+                "flexColumns": [
+                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "The Eminem Show"}]}}}
+                ]
+            });
+            if let Some(b) = badges {
+                row["badges"] = b;
+            }
+            parse_entity_row(&json!({"musicResponsiveListItemRenderer": row}))
+        };
+        assert!(matches!(
+            album(Some(explicit_badges())),
+            Some(DiscoverItem::Album { explicit: true, .. })
+        ));
+        assert!(matches!(
+            album(None),
+            Some(DiscoverItem::Album { explicit: false, .. })
+        ));
     }
 }
