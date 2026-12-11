@@ -69,8 +69,58 @@ pub enum ShortcutAction {
 
 /// Maps one key press to a player action, or `None` to let it through.
 pub fn action_for(key: ShortcutKey<'_>, mods: Mods) -> Option<ShortcutAction> {
-    let _ = (key, mods);
-    todo!("Q2 package K1: implement per the table in the module docs")
+    let primary = mods.ctrl || mods.meta;
+    if mods.alt {
+        return None;
+    }
+    match key {
+        ShortcutKey::Char(c) => {
+            let c = c.to_lowercase();
+            match c.as_str() {
+                " " if !primary => Some(ShortcutAction::TogglePlay),
+                "f" => Some(if primary {
+                    ShortcutAction::FocusSearch
+                } else {
+                    ShortcutAction::ToggleFullscreen
+                }),
+                "/" if !primary => Some(ShortcutAction::FocusSearch),
+                "s" if !primary => Some(ShortcutAction::ToggleShuffle),
+                "r" if !primary => Some(ShortcutAction::CycleRepeat),
+                "l" if !primary => Some(ShortcutAction::ToggleFavorite),
+                _ => None,
+            }
+        }
+        ShortcutKey::Escape => Some(ShortcutAction::CloseFullscreen),
+        ShortcutKey::ArrowRight => Some(if primary {
+            ShortcutAction::Next
+        } else if mods.shift {
+            ShortcutAction::SeekBy(SEEK_STEP_SECS)
+        } else {
+            return None;
+        }),
+        ShortcutKey::ArrowLeft => Some(if primary {
+            ShortcutAction::Previous
+        } else if mods.shift {
+            ShortcutAction::SeekBy(-SEEK_STEP_SECS)
+        } else {
+            return None;
+        }),
+        ShortcutKey::ArrowUp => {
+            if primary {
+                Some(ShortcutAction::VolumeBy(VOLUME_STEP_PERCENT))
+            } else {
+                None
+            }
+        }
+        ShortcutKey::ArrowDown => {
+            if primary {
+                Some(ShortcutAction::VolumeBy(-VOLUME_STEP_PERCENT))
+            } else {
+                None
+            }
+        }
+        ShortcutKey::Other => None,
+    }
 }
 
 #[cfg(test)]
