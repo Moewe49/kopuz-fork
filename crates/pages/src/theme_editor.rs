@@ -190,6 +190,7 @@ pub fn ThemeEditorPage(config: Signal<AppConfig>, #[props(default)] embedded: bo
                         class: "bg-white/5 border border-white/10 rounded px-3 py-1.5 text-sm text-white w-full focus:outline-none focus:border-white/30",
                         placeholder: "{i18n::t(\"my_custom_theme\")}",
                         value: "{editing_name}",
+                        onkeydown: move |e| e.stop_propagation(),
                         oninput: move |e| editing_name.set(e.value()),
                     }
                 }
@@ -240,6 +241,7 @@ pub fn ThemeEditorPage(config: Signal<AppConfig>, #[props(default)] embedded: bo
                                                 aria_label: hex_input_label,
                                                 maxlength: 7,
                                                 placeholder: "#000000",
+                                                onkeydown: move |e| e.stop_propagation(),
                                                 oninput: move |e| {
                                                     let value = sanitize_hex_input(&e.value());
                                                     let current_input = editing_hex_inputs

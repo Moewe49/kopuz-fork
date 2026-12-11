@@ -660,6 +660,7 @@ pub fn YtdlpPage(config: Signal<AppConfig>, mut trigger_rescan: Signal<usize>) -
                         url_input.set(e.value());
                     },
                     onkeydown: move |e| {
+                        e.stop_propagation();
                         if e.key() == dioxus::prelude::Key::Enter { do_download(); }
                     }
                 }
@@ -698,6 +699,7 @@ pub fn YtdlpPage(config: Signal<AppConfig>, mut trigger_rescan: Signal<usize>) -
                     class: "flex-1 bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-white text-sm placeholder-slate-600 focus:outline-none focus:border-white/30 transition-colors",
                     placeholder: "{i18n::t(\"ytdlp_output_dir_placeholder\")}",
                     value: "{out_dir}",
+                    onkeydown: move |e| e.stop_propagation(),
                     oninput: move |e| {
                         preflight_error.set(None);
                         out_dir.set(e.value());
@@ -931,6 +933,7 @@ fn OptionsPanel(config: Signal<AppConfig>) -> Element {
                             class: "w-full bg-black/30 border border-white/10 rounded-lg px-3 py-1.5 text-white text-sm placeholder-slate-700 focus:outline-none focus:border-white/30 transition-colors",
                             placeholder: "{i18n::t(\"ytdlp_unlimited\")}",
                             value: "{opts().rate_limit}",
+                            onkeydown: move |e| e.stop_propagation(),
                             oninput: move |e| config.write().ytdlp_options.rate_limit = e.value(),
                         }
                     }
@@ -966,6 +969,7 @@ fn OptionsPanel(config: Signal<AppConfig>) -> Element {
                             class: "w-full bg-black/30 border border-white/10 rounded-lg px-3 py-1.5 text-white text-sm placeholder-slate-700 focus:outline-none focus:border-white/30 transition-colors",
                             placeholder: "deno, node, bun or quickjs[:/path]",
                             value: "{opts().js_runtimes}",
+                            onkeydown: move |e| e.stop_propagation(),
                             oninput: move |e| config.write().ytdlp_options.js_runtimes = e.value(),
                         }
                     }

@@ -525,6 +525,7 @@ pub fn MusicBrainzSettings(current: String, on_save: EventHandler<String>) -> El
                     class: "bg-transparent w-full px-3 py-2 text-sm text-white placeholder:text-white/50 outline-none",
                     placeholder: "{i18n::t(\"listenbrainz_token_placeholder\")}",
                     value: "{input()}",
+                    onkeydown: move |e| e.stop_propagation(),
                     oninput: move |evt| {
                         input.set(evt.value());
                         on_save.call(evt.value());
@@ -557,6 +558,7 @@ pub fn LastFmSettings(
                     class: "bg-transparent w-full px-3 py-2 text-sm text-white placeholder:text-white/50 outline-none",
                     placeholder: "{i18n::t(\"lastfm_api_key_placeholder\")}",
                     value: "{api_key_input()}",
+                    onkeydown: move |e| e.stop_propagation(),
                     oninput: move |evt| {
                         let value = evt.value();
                         api_key_input.set(value.clone());
@@ -574,6 +576,7 @@ pub fn LastFmSettings(
                     class: "bg-transparent w-full px-3 py-2 text-sm text-white placeholder:text-white/50 outline-none",
                     placeholder: "{i18n::t(\"lastfm_api_secret_placeholder\")}",
                     value: "{api_secret_input()}",
+                    onkeydown: move |e| e.stop_propagation(),
                     oninput: move |evt| {
                         api_secret_input.set(evt.value());
                         on_api_secret_save.call(evt.value());
@@ -1481,6 +1484,7 @@ pub fn RelaySetting(config: Signal<config::AppConfig>) -> Element {
                         class: "bg-transparent w-full px-3 py-2 text-sm text-white placeholder:text-white/50 outline-none",
                         placeholder: "ms-01:8484  or  paste a code",
                         value: "{url()}",
+                        onkeydown: move |e| e.stop_propagation(),
                         oninput: move |evt| take_url_input(evt.value()),
                     }
                 }
@@ -1494,6 +1498,7 @@ pub fn RelaySetting(config: Signal<config::AppConfig>) -> Element {
                         placeholder: "shared secret",
                         value: "{token()}",
                         r#type: if show_token() { "text" } else { "password" },
+                        onkeydown: move |e| e.stop_propagation(),
                         oninput: move |evt| {
                             token.set(evt.value());
                             config.write().relay_token = evt.value().trim().to_string();
