@@ -1,3 +1,4 @@
+use config::spoken::clamp_speed;
 use config::{ReplayGainInfo, ReplayGainSettings};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -96,7 +97,9 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 #[cfg(not(target_arch = "wasm32"))]
 use rb::{RB, RbConsumer, RbInspector, RbProducer, SpscRb};
 #[cfg(not(target_arch = "wasm32"))]
-use crate::gapless::{BoundaryTracker, consumed_samples, samples_to_micros};
+use crate::gapless::{BoundaryTracker, consumed_samples, samples_to_media_micros};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::speed::Stretcher;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 #[cfg(not(target_arch = "wasm32"))]
@@ -220,6 +223,9 @@ impl GaplessShared {
 struct StreamShared {
     active_state_handle: Arc<Mutex<Arc<Mutex<PlaybackState>>>>,
     position_micros: Arc<AtomicU64>,
+    /// Speed (`f32` bits) of the audio currently in the ring: the callback turns played
+    /// output time into media time with it. Only changes together with a ring flush.
+    speed: Arc<AtomicU32>,
     equalizer: Arc<Mutex<Equalizer>>,
     channel_mode: Arc<Mutex<ChannelMode>>,
     active_consumer: Arc<Mutex<Option<Arc<Mutex<rb::Consumer<f32>>>>>>,
@@ -255,6 +261,10 @@ pub struct Player {
     /// Shared with the decoder thread, which swaps it at a gapless track change.
     now_playing: Arc<Mutex<Option<NowPlayingMeta>>>,
     position_micros: Arc<AtomicU64>,
+    /// Requested playback speed (clamped). It reaches the audio (`StreamShared::speed`
+    /// and the decoder's stretcher) only together with a ring flush: a new session or a
+    /// seek, so queued audio and position maths always agree.
+    speed: f32,
     finish_callback: Option<Arc<dyn Fn() + Send + Sync + 'static>>,
     advanced_callback: Option<Arc<dyn Fn() + Send + Sync + 'static>>,
     /// Gapless state of the active session (`None` while idle).
@@ -334,6 +344,7 @@ impl Player {
         let device_sample_rate = stream_config.sample_rate;
         let stream_active_state_handle = shared.active_state_handle.clone();
         let stream_position = shared.position_micros.clone();
+        let stream_speed = shared.speed.clone();
         let stream_equalizer = shared.equalizer.clone();
         let stream_channel_mode = shared.channel_mode.clone();
         let stream_active_consumer = shared.active_consumer.clone();
@@ -475,9 +486,15 @@ impl Player {
                     }
 
                     if channels > 0 && device_sample_rate > 0 {
+                        // The ring holds output-time audio; the position is media time.
+                        let speed = f32::from_bits(stream_speed.load(Ordering::Relaxed));
                         stream_position.fetch_add(
-                            (read as u64 * 1_000_000)
-                                / (channels as u64 * device_sample_rate as u64),
+                            samples_to_media_micros(
+                                read as u64,
+                                channels,
+                                device_sample_rate,
+                                speed,
+                            ),
                             Ordering::Relaxed,
                         );
                     }
@@ -564,6 +581,7 @@ impl Player {
         let stream_shared = StreamShared {
             active_state_handle: active_state_handle.clone(),
             position_micros: position_micros.clone(),
+            speed: Arc::new(AtomicU32::new(1.0f32.to_bits())),
             equalizer: equalizer.clone(),
             channel_mode: channel_mode.clone(),
             active_consumer: active_consumer.clone(),
@@ -601,6 +619,7 @@ impl Player {
             fading_decoder_handle: None,
             now_playing: Arc::new(Mutex::new(None)),
             position_micros,
+            speed: 1.0,
             finish_callback: None,
             advanced_callback: None,
             gapless: None,
@@ -669,6 +688,7 @@ impl Player {
         if let Ok(mut active_state_handle) = self.active_state_handle.lock() {
             *active_state_handle = self.state.clone();
         }
+        self.apply_speed_to_audio();
         self.position_micros.store(0, Ordering::SeqCst);
 
         let channels = self.stream_config.channels as usize;
@@ -760,6 +780,7 @@ impl Player {
         if let Ok(mut active_state_handle) = self.active_state_handle.lock() {
             *active_state_handle = new_state.clone();
         }
+        self.apply_speed_to_audio();
         self.position_micros.store(0, Ordering::SeqCst);
 
         let channels = self.stream_config.channels as usize;
@@ -920,8 +941,41 @@ impl Player {
             gapless,
             ring,
             position_micros: self.position_micros.clone(),
+            speed: self.stream_shared.speed.clone(),
             now_playing: self.now_playing.clone(),
         }
+    }
+
+    /// Makes the requested speed the one the audio callback and the next decoder session
+    /// use. Call it only when the ring is empty or being flushed.
+    fn apply_speed_to_audio(&self) {
+        self.stream_shared
+            .speed
+            .store(self.speed.to_bits(), Ordering::Relaxed);
+    }
+
+    /// Requested playback speed, 0.5..=3.0 (1.0 = normal).
+    pub fn speed(&self) -> f32 {
+        self.speed
+    }
+
+    /// Sets the playback speed (clamped to 0.5..=3.0, pitch preserved). Speed 1.0 is a
+    /// bit-exact passthrough. The current track continues at the same MEDIA position:
+    /// the change re-anchors like a seek (the ring is flushed, so a short break is
+    /// audible). Without a running session, or while a gapless change is pending, the
+    /// new speed takes effect at the next `play`/`seek`. Following tracks use the speed
+    /// set here.
+    pub fn set_speed(&mut self, speed: f32) {
+        let speed = clamp_speed(speed);
+        if speed == self.speed {
+            return;
+        }
+        let anchor = self.get_position();
+        self.speed = speed;
+        #[cfg(not(target_os = "android"))]
+        self.schedule_seek(anchor, false);
+        #[cfg(target_os = "android")]
+        let _ = anchor;
     }
 
     fn set_now_playing(&self, meta: Option<NowPlayingMeta>) {
@@ -1138,6 +1192,14 @@ impl Player {
 
     #[cfg(not(target_os = "android"))]
     fn seek_local(&mut self, time: Duration) {
+        self.schedule_seek(time, true);
+    }
+
+    /// Flushes the ring and asks the decoder to continue at `time` (media time) with the
+    /// requested speed. `end_guard` keeps user seeks 2 s away from the end; a speed
+    /// change re-anchors at the exact position. Returns whether a seek was scheduled.
+    #[cfg(not(target_os = "android"))]
+    fn schedule_seek(&mut self, time: Duration, end_guard: bool) -> bool {
         const END_GUARD: Duration = Duration::from_millis(2000);
         let duration = self
             .now_playing
@@ -1146,9 +1208,9 @@ impl Player {
             .as_ref()
             .map(|meta| meta.duration);
         let time = match duration {
-            Some(duration) if duration > END_GUARD => time.min(duration - END_GUARD),
-            Some(_) => Duration::ZERO,
-            None => time,
+            Some(duration) if end_guard && duration > END_GUARD => time.min(duration - END_GUARD),
+            Some(_) if end_guard => Duration::ZERO,
+            _ => time,
         };
 
         // The decoder thread has already returned (natural end / fatal error): nothing
@@ -1159,7 +1221,7 @@ impl Player {
             .as_ref()
             .is_none_or(std::thread::JoinHandle::is_finished)
         {
-            return;
+            return false;
         }
 
         // The decoder already chained the next track behind this one (up to ~2 s before
@@ -1169,7 +1231,7 @@ impl Player {
             .as_ref()
             .is_some_and(|g| g.boundaries_pending() > 0)
         {
-            return;
+            return false;
         }
         // Seeking flushes the ring; a queued next track is re-queued by the controller
         // once the new position is close to the end again.
@@ -1178,6 +1240,9 @@ impl Player {
         self.stop_fading_session();
         {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            // Speed and flush belong together: everything decoded after the seek is
+            // stretched with, and credited at, the requested speed.
+            self.apply_speed_to_audio();
             st.seek_to = Some(time);
             st.finished = false;
             self.position_micros
@@ -1192,6 +1257,7 @@ impl Player {
         }
 
         self.update_now_playing_system();
+        true
     }
 
     pub fn is_empty(&self) -> bool {
@@ -1373,7 +1439,43 @@ struct DecoderCtx {
     /// Same ring the audio callback drains; only inspected, to count consumed samples.
     ring: Arc<SpscRb<f32>>,
     position_micros: Arc<AtomicU64>,
+    /// Speed (`f32` bits) the audio in the ring was stretched with; see `StreamShared::speed`.
+    speed: Arc<AtomicU32>,
     now_playing: Arc<Mutex<Option<NowPlayingMeta>>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl DecoderCtx {
+    fn live_speed(&self) -> f32 {
+        f32::from_bits(self.speed.load(Ordering::Relaxed))
+    }
+}
+
+/// The speed stage of one decoder session: absent from the path at speed 1.0
+/// (samples go to the ring untouched), a WSOLA stretcher otherwise.
+#[cfg(not(target_arch = "wasm32"))]
+struct SpeedStage {
+    stretcher: Stretcher,
+    /// Stretched output, reused between packets.
+    out: Vec<f32>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl SpeedStage {
+    fn new(channels: usize, sample_rate: u32, speed: f32) -> Self {
+        let mut stretcher = Stretcher::new(channels, sample_rate);
+        stretcher.set_speed(speed);
+        Self {
+            stretcher,
+            out: Vec::new(),
+        }
+    }
+
+    /// After a seek: buffered audio belongs to the old position; continue at `speed`.
+    fn restart(&mut self, speed: f32) {
+        self.stretcher.reset();
+        self.stretcher.set_speed(speed);
+    }
 }
 
 /// One opened track: demuxer plus decoder.
@@ -1482,8 +1584,13 @@ impl DecoderRun {
             }
         };
 
+        let mut stage = SpeedStage::new(
+            self.ctx.target_channels,
+            self.ctx.target_sample_rate,
+            self.ctx.live_speed(),
+        );
         loop {
-            match self.play_track(&mut track) {
+            match self.play_track(&mut track, &mut stage) {
                 TrackEnd::Stopped => return,
                 TrackEnd::Failed => {
                     if self.drain_boundaries() {
@@ -1491,18 +1598,26 @@ impl DecoderRun {
                     }
                     return;
                 }
-                TrackEnd::Eof => match self.chain_next() {
-                    Some(next) => track = next,
-                    None => {
-                        // Natural end of the last track. Wait until playback reached every
-                        // track change already written, or the controller would see the
-                        // end of the old track while the new one is the one that ended.
-                        if self.drain_boundaries() {
-                            self.finish_natural();
-                        }
+                TrackEnd::Eof => {
+                    // The stretcher still holds the end of this track: it goes into the
+                    // ring BEFORE the next track's boundary is recorded.
+                    if !self.flush_stage(&mut stage) {
                         return;
                     }
-                },
+                    match self.chain_next() {
+                        Some(next) => track = next,
+                        None => {
+                            // Natural end of the last track. Wait until playback reached
+                            // every track change already written, or the controller would
+                            // see the end of the old track while the new one is the one
+                            // that ended.
+                            if self.drain_boundaries() {
+                                self.finish_natural();
+                            }
+                            return;
+                        }
+                    }
+                }
             }
         }
     }
@@ -1582,7 +1697,12 @@ impl DecoderRun {
         // Position first: with the new metadata already in place a stale, large position
         // would be clamped to the new track's duration for an instant.
         self.ctx.position_micros.store(
-            samples_to_micros(past, self.ctx.target_channels, self.ctx.target_sample_rate),
+            samples_to_media_micros(
+                past,
+                self.ctx.target_channels,
+                self.ctx.target_sample_rate,
+                self.ctx.live_speed(),
+            ),
             Ordering::Relaxed,
         );
         if let Some(newest) = crossed.into_iter().last() {
@@ -1647,8 +1767,35 @@ impl DecoderRun {
         true
     }
 
+    /// Sends decoded `samples` through the speed stage into the ring. At speed 1.0 the
+    /// samples go straight to the ring. `false` on stop.
+    fn write_through(&mut self, stage: &mut SpeedStage, samples: &[f32]) -> bool {
+        if stage.stretcher.is_passthrough() {
+            return self.write_all(samples);
+        }
+        stage.out.clear();
+        stage.stretcher.process(samples, &mut stage.out);
+        let out = std::mem::take(&mut stage.out);
+        let ok = self.write_all(&out);
+        stage.out = out;
+        ok
+    }
+
+    /// End of a track: writes what the speed stage still holds. `false` on stop.
+    fn flush_stage(&mut self, stage: &mut SpeedStage) -> bool {
+        if stage.stretcher.is_passthrough() {
+            return true;
+        }
+        stage.out.clear();
+        stage.stretcher.flush(&mut stage.out);
+        let out = std::mem::take(&mut stage.out);
+        let ok = self.write_all(&out);
+        stage.out = out;
+        ok
+    }
+
     /// Decodes `track` into the ring until it ends.
-    fn play_track(&mut self, track: &mut TrackDecoder) -> TrackEnd {
+    fn play_track(&mut self, track: &mut TrackDecoder, stage: &mut SpeedStage) -> TrackEnd {
         let state = self.ctx.state.clone();
         loop {
             self.poll_advance();
@@ -1664,6 +1811,11 @@ impl DecoderRun {
                         // This thread already moved on to the next track while the old one
                         // is still audible; a seek aimed at the old one would land in the
                         // new one. `Player::seek` refuses these too; this covers the race.
+                        // A speed change riding on that seek is dropped as well: keep the
+                        // position maths on the speed the ring really holds.
+                        self.ctx
+                            .speed
+                            .store(stage.stretcher.speed().to_bits(), Ordering::Relaxed);
                         continue;
                     }
                     let time = Time::try_from_secs_f64(seek_time.as_secs_f64()).unwrap_or_default();
@@ -1686,6 +1838,8 @@ impl DecoderRun {
                             track.decoder.reset();
                         }
                     }
+                    // Ring flushed, new position: forget buffered audio, take the new speed.
+                    stage.restart(self.ctx.live_speed());
                     continue;
                 }
 
@@ -1748,7 +1902,7 @@ impl DecoderRun {
                 f32::from_bits(self.ctx.replay_gain.load(Ordering::Relaxed)),
             );
 
-            if !self.write_all(&samples) {
+            if !self.write_through(stage, &samples) {
                 return TrackEnd::Stopped;
             }
         }
@@ -2098,6 +2252,7 @@ mod gapless_tests {
             gapless: Arc::new(GaplessShared::new()),
             ring,
             position_micros: Arc::new(AtomicU64::new(0)),
+            speed: Arc::new(AtomicU32::new(1.0f32.to_bits())),
             now_playing: Arc::new(Mutex::new(Some(meta("A")))),
         };
         Harness {
@@ -2348,5 +2503,180 @@ mod gapless_tests {
         shared.detach();
         assert!(!shared.has_pending());
         assert!(shared.is_detached());
+    }
+
+    // ---- playback speed (SP-P2) ----------------------------------------------
+
+    fn drain(consumer: &rb::Consumer<f32>) -> Vec<f32> {
+        let mut out = Vec::new();
+        let mut buf = vec![0.0f32; 4096];
+        while let Ok(n) = consumer.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            out.extend_from_slice(&buf[..n]);
+        }
+        out
+    }
+
+    fn set_live_speed(ctx: &DecoderCtx, speed: f32) {
+        ctx.speed.store(speed.to_bits(), Ordering::Relaxed);
+    }
+
+    #[test]
+    fn double_speed_halves_the_stream_and_keeps_the_level() {
+        let h = harness();
+        set_live_speed(&h.ctx, 2.0);
+        let frames = RATE as usize; // 1 s
+        let thread = std::thread::spawn({
+            let (ctx, producer) = (h.ctx, h.producer);
+            move || {
+                DecoderRun {
+                    ctx,
+                    producer,
+                    written: 0,
+                }
+                .run(source(wav(frames, |_| 1000)), hint());
+            }
+        });
+        thread.join().unwrap();
+        let out = drain(&h.consumer);
+        let out_frames = out.len() / CHANNELS;
+        let expected = crate::speed::expected_output_frames(frames, 2.0);
+        assert!(
+            out_frames.abs_diff(expected) <= 2048,
+            "{out_frames} frames, expected about {expected}"
+        );
+        // A constant signal stays constant (the stretcher keeps the level).
+        assert!(
+            out.iter().all(|s| (s - pcm(1000)).abs() < 1e-3),
+            "level changed"
+        );
+        assert_eq!(h.finished.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn normal_speed_writes_every_sample_untouched() {
+        let h = harness();
+        let frames = 5000;
+        let thread = std::thread::spawn({
+            let (ctx, producer) = (h.ctx, h.producer);
+            move || {
+                DecoderRun {
+                    ctx,
+                    producer,
+                    written: 0,
+                }
+                .run(source(wav(frames, |i| (i % 200) as i16 * 10)), hint());
+            }
+        });
+        thread.join().unwrap();
+        let out = drain(&h.consumer);
+        let want: Vec<f32> = (0..frames)
+            .flat_map(|i| [pcm((i % 200) as i16 * 10); CHANNELS])
+            .collect();
+        assert_eq!(out, want);
+    }
+
+    #[test]
+    fn the_end_of_a_stretched_track_is_written_before_the_next_one_starts() {
+        let h = harness();
+        set_live_speed(&h.ctx, 2.0);
+        let (a, b) = (RATE as usize, RATE as usize / 2);
+        queue(&h.ctx, wav(b, |_| 2000), "B", 1.0);
+        let gapless = h.ctx.gapless.clone();
+        let thread = std::thread::spawn({
+            let (ctx, producer) = (h.ctx, h.producer);
+            move || {
+                DecoderRun {
+                    ctx,
+                    producer,
+                    written: 0,
+                }
+                .run(source(wav(a, |_| 1000)), hint());
+            }
+        });
+        // The ring is big enough for both tracks; play it all out, then let the
+        // boundary commit so the thread can finish.
+        wait_for("the chain to be written", || {
+            gapless.boundaries_pending() == 1
+        });
+        let mut out = drain(&h.consumer);
+        thread.join().unwrap();
+        out.extend(drain(&h.consumer));
+        let a_out = crate::speed::expected_output_frames(a, 2.0);
+        let b_out = crate::speed::expected_output_frames(b, 2.0);
+        let total = out.len() / CHANNELS;
+        assert!(
+            total.abs_diff(a_out + b_out) <= 4096,
+            "{total} frames, expected about {}",
+            a_out + b_out
+        );
+        // Track A, then track B, never mixed: one switch near A's stretched end.
+        let first_b = out
+            .iter()
+            .position(|s| (s - pcm(2000)).abs() < 1e-3)
+            .unwrap_or(out.len())
+            / CHANNELS;
+        assert!(first_b.abs_diff(a_out) <= 2048, "B starts at {first_b}");
+        let guard = 2048 * CHANNELS;
+        assert!(
+            out[..first_b * CHANNELS - guard.min(first_b * CHANNELS)]
+                .iter()
+                .all(|s| (s - pcm(1000)).abs() < 1e-3)
+        );
+        assert!(
+            out[first_b * CHANNELS..]
+                .iter()
+                .all(|s| (s - pcm(2000)).abs() < 1e-3)
+        );
+    }
+
+    #[test]
+    fn a_seek_restarts_the_stage_with_the_live_speed() {
+        let h = harness();
+        let frames = RATE as usize;
+        let mut run = DecoderRun {
+            ctx: h.ctx,
+            producer: h.producer,
+            written: 0,
+        };
+        let mut track = open_track(source(wav(frames, |_| 1000)), hint(), RATE).unwrap();
+        let mut stage = SpeedStage::new(CHANNELS, RATE, 1.0);
+        assert!(stage.stretcher.is_passthrough());
+        // A speed change is "set the speed, then seek to where we are".
+        set_live_speed(&run.ctx, 2.0);
+        run.ctx.state.lock().unwrap().seek_to = Some(Duration::ZERO);
+        assert!(matches!(
+            run.play_track(&mut track, &mut stage),
+            TrackEnd::Eof
+        ));
+        assert!(run.flush_stage(&mut stage));
+        assert_eq!(stage.stretcher.speed(), 2.0);
+        let out_frames = drain(&h.consumer).len() / CHANNELS;
+        let expected = crate::speed::expected_output_frames(frames, 2.0);
+        assert!(
+            out_frames.abs_diff(expected) <= 2048,
+            "{out_frames} frames, expected about {expected}"
+        );
+    }
+
+    #[test]
+    fn a_seek_dropped_for_a_pending_boundary_keeps_the_ring_speed() {
+        let h = harness();
+        let mut run = DecoderRun {
+            ctx: h.ctx,
+            producer: h.producer,
+            written: 0,
+        };
+        run.ctx.gapless.boundaries.lock().unwrap().push(1, meta("B"));
+        let mut track = open_track(source(wav(1000, |_| 1000)), hint(), RATE).unwrap();
+        let mut stage = SpeedStage::new(CHANNELS, RATE, 1.0);
+        set_live_speed(&run.ctx, 2.0);
+        run.ctx.state.lock().unwrap().seek_to = Some(Duration::ZERO);
+        let _ = run.play_track(&mut track, &mut stage);
+        // The seek was not carried out, so the live speed goes back to what the ring holds.
+        assert_eq!(run.ctx.live_speed(), 1.0);
+        assert!(stage.stretcher.is_passthrough());
     }
 }
