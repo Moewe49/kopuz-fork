@@ -8,7 +8,7 @@ Reihenfolge danach (je ein Thread, Vorlage §9 in docs/podcasts-audiobooks-plan.
 8. SP-R11 group → 9. SP-R13 mp4 → 10. SP-R14 scan → 11. SP-R15/R16 spoken → 12. SP-H1 policy (SP-P1+P2 laufen bei Sonnet)
 14. SP-R5 feed parser (2 Fehlversuche → Sonnet) → 15. SP-S1..S3 server
 Danach Sonnet-Pakete (P2, P4, H2, H4–H6, U1–U6, X1) – erst bei Budget GRUEN.
-Betrieb 2026-12-11 21:25: PC-llama-server stuerzte 2x beim ersten Request ab (Log endet bei "processing task", kein Fehlertext; vermutl. MTP-CUDA-Bug). Laeuft jetzt OHNE `--spec-type draft-mtp` (eigener Prozess, Logs F:\ai\logs\llama-pc-restart2*.log). FW-Server seit 19:16 unerreichbar. 21:47 dritter Absturz: Ursache = Valorant + OBS laufen (VRAM-Konkurrenz, nur 17 t/s). PC-Server bewusst AUS gelassen, bis der User fertig ist; danach SP-R8 neu starten (Auftrag identisch, Thread "SP-R8 ... (retry)").
+Betrieb 2026-12-11 21:25: PC-llama-server stuerzte 2x beim ersten Request ab (Log endet bei "processing task", kein Fehlertext; vermutl. MTP-CUDA-Bug). Laeuft jetzt OHNE `--spec-type draft-mtp` (eigener Prozess, Logs F:\ai\logs\llama-pc-restart2*.log). FW-Server seit 19:16 unerreichbar. 21:47 dritter Absturz: Ursache = Valorant + OBS laufen (VRAM-Konkurrenz, nur 17 t/s). PC-Server bewusst AUS (Spiel laeuft weiter). Budget GRUEN -> 22:xx umverteilt an Sonnet: A = R8, R5, R10 (Branch r15/podcast-reader), B = R12, R13, R11, R14 (Branch r15/audiobook-reader, ersetzt Worktree kopuz-r15-fw). Danach mergen; Rest (R15/R16, H1, S1-S3) wieder Qwen, sobald PC frei.
 
 # HANDOFF – feat/player-features-r14 (Runde 14): Player-Features
 
