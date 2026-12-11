@@ -13,6 +13,7 @@
 //! without a virtual DOM or an audio device.
 
 use super::{LoopMode, PlayerController, QueuedGapless};
+use crate::spoken_policy::gapless_allowed_for;
 use dioxus::{logger::tracing, prelude::*};
 use player::decoder;
 use player::player::NowPlayingMeta;
@@ -31,6 +32,9 @@ pub(super) enum NextSource {
     Server { id: String },
     /// Live radio: never chained.
     Radio,
+    /// Podcast episode (`podcast:<feed>:<episode>`): resolved to a file or a stream when it
+    /// starts, never chained.
+    Podcast,
 }
 
 /// Mirrors the scheme handling of `play_track_local_engine`.
@@ -39,6 +43,7 @@ pub(super) fn classify_source(path: &str) -> NextSource {
     let scheme = parts.next().unwrap_or_default().to_ascii_lowercase();
     match scheme.as_str() {
         "radio" => NextSource::Radio,
+        "podcast" => NextSource::Podcast,
         "jellyfin" | "subsonic" | "custom" | "ytmusic" | "soundcloud" => NextSource::Server {
             id: parts.next().unwrap_or("").to_string(),
         },
@@ -125,7 +130,6 @@ impl PlayerController {
             (config.gapless, config.crossfade_seconds)
         };
         let loop_mode = *self.loop_mode.peek();
-        let wanted = !sleep_eot && gapless_wanted(enabled, crossfade, loop_mode);
         let generation = *self.play_generation.peek();
         let current = *self.current_queue_index.peek();
         let queue_len = self.queue.peek().len();
@@ -133,6 +137,15 @@ impl PlayerController {
         let expected_path = expected_next
             .and_then(|idx| self.get_track_at(idx))
             .map(|t| Self::track_key(&t));
+        // Never chain into or out of a podcast / audiobook (progress, speed and resume are
+        // set up per item when it starts).
+        let wanted = !sleep_eot
+            && gapless_wanted(enabled, crossfade, loop_mode)
+            && gapless_allowed_for(
+                enabled,
+                self.spoken_kind_at(current),
+                expected_next.and_then(|idx| self.spoken_kind_at(idx)),
+            );
 
         let recorded = self.gapless_queued.peek().clone();
         if let Some(queued) = recorded {
@@ -199,7 +212,7 @@ impl PlayerController {
         };
 
         let (file, artwork) = match classify_source(path) {
-            NextSource::Radio => return record(true),
+            NextSource::Radio | NextSource::Podcast => return record(true),
             NextSource::Local => (Some(track.path.clone()), self.album_cover_path(track)),
             NextSource::Server { id } => (
                 self.offline_path_for(&id),
@@ -357,6 +370,12 @@ mod tests {
             classify_source("custom:7"),
             NextSource::Server { id: "7".into() }
         );
+    }
+
+    #[test]
+    fn podcasts_are_never_chained() {
+        assert_eq!(classify_source("podcast:feed1:ep1"), NextSource::Podcast);
+        assert_eq!(classify_source("Podcast:feed1:ep1"), NextSource::Podcast);
     }
 
     #[test]
