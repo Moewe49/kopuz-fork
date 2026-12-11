@@ -12,7 +12,12 @@
 //! claimed size, and a truncated box yields the chapters read so far.
 
 use super::FileChapter;
-use std::io::{Read, Seek};
+use std::io::{Read, Seek, SeekFrom};
+
+/// Ticks of the `chpl` start field per second (100 ns units).
+const CHPL_TICKS_PER_SEC: u64 = 10_000_000;
+/// Bytes of a plain box header (`size: u32` + `type: [u8; 4]`).
+const BOX_HEADER_LEN: u64 = 8;
 
 /// `moov` boxes larger than this are not read (16 MiB).
 pub const MAX_MOOV_BYTES: u64 = 16 * 1024 * 1024;
@@ -22,8 +27,35 @@ pub const MAX_MOOV_BYTES: u64 = 16 * 1024 * 1024;
 /// returned in file order, truncated payloads give the entries before the cut,
 /// and a `count` larger than the data that follows is not an error.
 pub fn parse_chpl(payload: &[u8]) -> Vec<FileChapter> {
-    let _ = payload;
-    todo!("SP-R13")
+    let mut out = Vec::new();
+    let Some(&version) = payload.first() else {
+        return out;
+    };
+    // version/flags (4 bytes), then 4 reserved bytes for version 1.
+    let count_at = if version == 1 { 8 } else { 4 };
+    let Some(&count) = payload.get(count_at) else {
+        return out;
+    };
+    let mut rest = payload.get(count_at + 1..).unwrap_or_default();
+    for _ in 0..count {
+        let Some((start_bytes, after_start)) = rest.split_first_chunk::<8>() else {
+            break;
+        };
+        let Some((&title_len, after_len)) = after_start.split_first() else {
+            break;
+        };
+        let Some((title_bytes, after_title)) = after_len.split_at_checked(usize::from(title_len))
+        else {
+            break;
+        };
+        let start = u64::from_be_bytes(*start_bytes) / CHPL_TICKS_PER_SEC;
+        out.push(FileChapter {
+            title: String::from_utf8_lossy(title_bytes).trim().to_string(),
+            start_secs: u32::try_from(start).unwrap_or(u32::MAX),
+        });
+        rest = after_title;
+    }
+    out
 }
 
 /// Finds the payload of the box at `path` (e.g. `[b"moov", b"udta", b"chpl"]`) inside
@@ -32,8 +64,42 @@ pub fn parse_chpl(payload: &[u8]) -> Vec<FileChapter> {
 /// "to the end of `data`". Boxes with a size smaller than their header or larger than
 /// the remaining data end the search (`None`). The first matching box at each level wins.
 pub fn find_box<'a>(data: &'a [u8], path: &[&[u8; 4]]) -> Option<&'a [u8]> {
-    let _ = (data, path);
-    todo!("SP-R13")
+    let (first, deeper) = path.split_first()?;
+    let mut rest = data;
+    loop {
+        let (kind, payload, after) = split_box(rest)?;
+        if kind == **first {
+            return if deeper.is_empty() {
+                Some(payload)
+            } else {
+                find_box(payload, deeper)
+            };
+        }
+        rest = after;
+    }
+}
+
+/// Splits the first box off `data`: `(type, payload, bytes after the box)`. `None` for a
+/// missing/short header or a size that is smaller than the header or larger than `data`.
+fn split_box(data: &[u8]) -> Option<([u8; 4], &[u8], &[u8])> {
+    let (header, after_header) = data.split_first_chunk::<8>()?;
+    let [s0, s1, s2, s3, k0, k1, k2, k3] = *header;
+    let size32 = u32::from_be_bytes([s0, s1, s2, s3]);
+    let kind = [k0, k1, k2, k3];
+    let (header_len, size) = match size32 {
+        0 => (8usize, data.len()),
+        1 => {
+            let (big, _) = after_header.split_first_chunk::<8>()?;
+            (16usize, usize::try_from(u64::from_be_bytes(*big)).ok()?)
+        }
+        n => (8usize, usize::try_from(n).ok()?),
+    };
+    if size < header_len || size > data.len() {
+        return None;
+    }
+    let payload = data.get(header_len..size)?;
+    let after = data.get(size..)?;
+    Some((kind, payload, after))
 }
 
 /// Reads the `moov` box of an MP4 stream by walking its top-level boxes (seeking over
@@ -41,15 +107,59 @@ pub fn find_box<'a>(data: &'a [u8], path: &[&[u8; 4]]) -> Option<&'a [u8]> {
 /// [`MAX_MOOV_BYTES`]. The returned bytes are the `moov` PAYLOAD (header removed), so
 /// `find_box(&payload, &[b"udta", b"chpl"])` continues from there.
 pub fn read_moov<R: Read + Seek>(r: &mut R) -> std::io::Result<Option<Vec<u8>>> {
-    let _ = r;
-    todo!("SP-R13")
+    let end = r.seek(SeekFrom::End(0))?;
+    let mut pos: u64 = 0;
+    loop {
+        if end.saturating_sub(pos) < BOX_HEADER_LEN {
+            return Ok(None);
+        }
+        r.seek(SeekFrom::Start(pos))?;
+        let mut header = [0u8; 8];
+        r.read_exact(&mut header)?;
+        let [s0, s1, s2, s3, k0, k1, k2, k3] = header;
+        let size32 = u32::from_be_bytes([s0, s1, s2, s3]);
+        let kind = [k0, k1, k2, k3];
+        let (header_len, size) = match size32 {
+            0 => (BOX_HEADER_LEN, end - pos),
+            1 => {
+                if end - pos < 16 {
+                    return Ok(None);
+                }
+                let mut big = [0u8; 8];
+                r.read_exact(&mut big)?;
+                (16, u64::from_be_bytes(big))
+            }
+            n => (BOX_HEADER_LEN, u64::from(n)),
+        };
+        if size < header_len || size > end - pos {
+            return Ok(None);
+        }
+        if &kind == b"moov" {
+            let payload_len = size - header_len;
+            if payload_len > MAX_MOOV_BYTES {
+                return Ok(None);
+            }
+            let mut buf = Vec::new();
+            r.by_ref().take(payload_len).read_to_end(&mut buf)?;
+            return Ok((buf.len() as u64 == payload_len).then_some(buf));
+        }
+        pos += size;
+    }
 }
 
 /// Embedded chapters of the file at `path`; empty on any error or when there are none.
 /// (`read_moov` + `find_box(["udta","chpl"])` + `parse_chpl`.)
 pub fn read_mp4_chapters(path: &std::path::Path) -> Vec<FileChapter> {
-    let _ = path;
-    todo!("SP-R13")
+    let Ok(file) = std::fs::File::open(path) else {
+        return Vec::new();
+    };
+    let mut reader = std::io::BufReader::new(file);
+    let Ok(Some(moov)) = read_moov(&mut reader) else {
+        return Vec::new();
+    };
+    find_box(&moov, &[b"udta", b"chpl"])
+        .map(parse_chpl)
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
