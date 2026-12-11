@@ -70,6 +70,11 @@ const TOP_MENU: &[SidebarItem] = &[
         icon: "fa-solid fa-podcast",
     },
     SidebarItem {
+        key: "audiobooks-title",
+        route: Route::Audiobooks,
+        icon: "fa-solid fa-book-open",
+    },
+    SidebarItem {
         key: "activity",
         route: Route::Activity,
         icon: "fa-solid fa-chart-simple",
@@ -134,6 +139,11 @@ const TOP_MENU: &[SidebarItem] = &[
         icon: "fa-solid fa-podcast",
     },
     SidebarItem {
+        key: "audiobooks-title",
+        route: Route::Audiobooks,
+        icon: "fa-solid fa-book-open",
+    },
+    SidebarItem {
         key: "activity",
         route: Route::Activity,
         icon: "fa-solid fa-chart-simple",
@@ -191,6 +201,11 @@ const TOP_MENU: &[SidebarItem] = &[
         key: "podcasts-title",
         route: Route::Podcasts,
         icon: "fa-solid fa-podcast",
+    },
+    SidebarItem {
+        key: "audiobooks-title",
+        route: Route::Audiobooks,
+        icon: "fa-solid fa-book-open",
     },
     SidebarItem {
         key: "activity",

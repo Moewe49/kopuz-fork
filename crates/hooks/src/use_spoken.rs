@@ -141,6 +141,70 @@ pub fn without_feed_progress(progress: &SpokenProgress, feed_id: &str) -> Spoken
     next
 }
 
+/// The catalogue after a scan: `scanned` books in scan order. A book that was already
+/// known (same id) keeps its `added_at`; new ones get `now`; books that are not in
+/// `scanned` any more are dropped. Listening progress lives in `SpokenProgress::books`
+/// (keyed by book id) and is deliberately not touched, so a book that comes back
+/// (drive plugged in again) continues where it was.
+pub fn merge_scan(previous: &BookLibrary, scanned: Vec<Book>, now: u64) -> BookLibrary {
+    let known: HashMap<&str, u64> = previous
+        .books
+        .iter()
+        .map(|b| (b.id.as_str(), b.added_at))
+        .collect();
+    let books = scanned
+        .into_iter()
+        .map(|mut book| {
+            book.added_at = known
+                .get(book.id.as_str())
+                .copied()
+                .filter(|t| *t > 0)
+                .unwrap_or(now);
+            book
+        })
+        .collect();
+    BookLibrary {
+        version: STORE_VERSION,
+        books,
+    }
+}
+
+/// Folder art of a book: the first cover found in the folders of its files (in play order).
+#[cfg(not(target_arch = "wasm32"))]
+fn find_book_cover(book: &Book, cache: &mut HashMap<PathBuf, Option<PathBuf>>) -> Option<PathBuf> {
+    let mut tried: Vec<&Path> = Vec::new();
+    for file in &book.files {
+        let Some(dir) = file.path.parent() else {
+            continue;
+        };
+        if tried.contains(&dir) {
+            continue;
+        }
+        tried.push(dir);
+        let found = cache
+            .entry(dir.to_path_buf())
+            .or_insert_with(|| reader::audiobook::scan::find_cover(dir))
+            .clone();
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
+}
+
+/// Scans the audiobook `roots` and merges the result into `previous`. Blocking (reads
+/// every file's tags); call it off the UI thread.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn scan_audiobooks(roots: &[PathBuf], previous: &BookLibrary, now: u64) -> BookLibrary {
+    let files = reader::audiobook::scan::scan_roots(roots);
+    let mut books = reader::audiobook::group_books(&files);
+    let mut covers = HashMap::new();
+    for book in &mut books {
+        book.cover_path = find_book_cover(book, &mut covers);
+    }
+    merge_scan(previous, books, now)
+}
+
 /// One queued disk operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Job {
@@ -275,6 +339,8 @@ struct StoreCtx {
     target: Option<(String, PathBuf)>,
     /// Profile ids seen last time (to notice deleted profiles).
     known_profiles: Vec<String>,
+    /// Audiobook roots of the last started scan (`None` = never scanned this run).
+    scanned_roots: Option<Vec<PathBuf>>,
 }
 
 #[derive(Clone, Copy)]
@@ -286,6 +352,8 @@ pub struct SpokenStore {
     pub books: Signal<BookLibrary>,
     /// `false` until the active profile's files are loaded (also while switching).
     pub loaded: Signal<bool>,
+    /// An audiobook scan is running.
+    pub scanning: Signal<bool>,
     config: Signal<AppConfig>,
     ctx: Signal<StoreCtx>,
 }
@@ -612,6 +680,55 @@ impl SpokenStore {
         self.save_json_job(&path, &data);
     }
 
+    // ---- audiobook scan ----------------------------------------------------
+
+    /// Scans the configured audiobook folders on a background thread and replaces the
+    /// catalogue (see [`merge_scan`]). Does nothing while a scan runs or the store is
+    /// not loaded yet; if the folders change meanwhile, it scans again afterwards.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn rescan_audiobooks(&self) {
+        if *self.scanning.peek() || !self.writable() {
+            return;
+        }
+        let roots = self.settings().audiobook_roots;
+        let mut ctx = self.ctx;
+        ctx.write().scanned_roots = Some(roots.clone());
+        let mut scanning = self.scanning;
+        scanning.set(true);
+        let store = *self;
+        let previous = self.books.peek().clone();
+        dioxus::core::spawn_forever(async move {
+            let scan_roots = roots.clone();
+            let scanned = tokio::task::spawn_blocking(move || {
+                scan_audiobooks(&scan_roots, &previous, config::plays::now_secs())
+            })
+            .await;
+            let mut scanning = store.scanning;
+            scanning.set(false);
+            match scanned {
+                // Another scan input (profile switch) may have unloaded the store: set_books checks.
+                Ok(library) => store.set_books(library),
+                Err(e) => tracing::error!("audiobook scan task failed: {e}"),
+            }
+            if store.settings().audiobook_roots != roots {
+                store.rescan_audiobooks();
+            }
+        });
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn rescan_audiobooks(&self) {}
+
+    /// Scans when the store is loaded and the audiobook folders differ from the last scan
+    /// (first call after start, or the folders setting changed).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn scan_if_roots_changed(&self, roots: &[PathBuf]) {
+        if !*self.loaded.peek() || self.ctx.peek().scanned_roots.as_deref() == Some(roots) {
+            return;
+        }
+        self.rescan_audiobooks();
+    }
+
     // ---- profile activation ------------------------------------------------
 
     /// Switches the store to another profile: queue the outgoing progress, load the
@@ -708,6 +825,7 @@ pub fn use_spoken(
         progress: use_signal(SpokenProgress::default),
         books: use_signal(BookLibrary::default),
         loaded: use_signal(|| false),
+        scanning: use_signal(|| false),
         config,
         ctx: use_signal(StoreCtx::default),
     };
@@ -737,6 +855,15 @@ pub fn use_spoken(
         store.forget_profiles(&profile_ids);
     });
 
+    // Audiobook scan: after the first load and whenever the folders setting changes.
+    use_effect(move || {
+        let loaded = *store.loaded.read();
+        let roots = config.read().spoken.audiobook_roots.clone();
+        if loaded {
+            store.scan_if_roots_changed(&roots);
+        }
+    });
+
     store
 }
 
@@ -749,6 +876,7 @@ pub fn use_spoken_web(config: Signal<AppConfig>) -> SpokenStore {
         progress: use_signal(SpokenProgress::default),
         books: use_signal(BookLibrary::default),
         loaded: use_signal(|| false),
+        scanning: use_signal(|| false),
         config,
         ctx: use_signal(StoreCtx::default),
     }
@@ -970,6 +1098,119 @@ mod tests {
         assert!(next.episodes.contains_key(&progress_key("feed10", "e1")));
         assert!(next.episodes.contains_key(&progress_key("feed2", "e1")));
         assert!(next.books.contains_key("book1"));
+    }
+
+    fn book(id: &str, added_at: u64) -> Book {
+        Book {
+            id: id.into(),
+            title: id.into(),
+            added_at,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn merge_scan_keeps_added_at_of_known_books_and_stamps_new_ones() {
+        let previous = BookLibrary {
+            version: STORE_VERSION,
+            books: vec![book("a", 100), book("zero", 0)],
+        };
+        let merged = merge_scan(
+            &previous,
+            vec![book("a", 0), book("zero", 0), book("new", 0)],
+            500,
+        );
+        let stamps: Vec<(String, u64)> = merged
+            .books
+            .iter()
+            .map(|b| (b.id.clone(), b.added_at))
+            .collect();
+        // known with a timestamp keeps it; known without one and new ones get `now`
+        assert_eq!(
+            stamps,
+            [("a".into(), 100), ("zero".into(), 500), ("new".into(), 500)]
+        );
+        assert_eq!(merged.version, STORE_VERSION);
+    }
+
+    #[test]
+    fn merge_scan_drops_books_that_disappeared_in_scan_order() {
+        let previous = BookLibrary {
+            version: STORE_VERSION,
+            books: vec![book("a", 1), book("b", 2), book("c", 3)],
+        };
+        let merged = merge_scan(&previous, vec![book("c", 0), book("a", 0)], 9);
+        let ids: Vec<&str> = merged.books.iter().map(|b| b.id.as_str()).collect();
+        assert_eq!(ids, ["c", "a"]);
+        assert!(merge_scan(&previous, Vec::new(), 9).books.is_empty());
+    }
+
+    /// A valid PCM WAV: 8 kHz, mono, 8 bit, `secs` seconds of silence, no tags.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn wav(secs: u32) -> Vec<u8> {
+        let data_len = 8000 * secs;
+        let mut v = Vec::new();
+        v.extend_from_slice(b"RIFF");
+        v.extend_from_slice(&(36 + data_len).to_le_bytes());
+        v.extend_from_slice(b"WAVEfmt ");
+        v.extend_from_slice(&16u32.to_le_bytes());
+        v.extend_from_slice(&1u16.to_le_bytes());
+        v.extend_from_slice(&1u16.to_le_bytes());
+        v.extend_from_slice(&8000u32.to_le_bytes());
+        v.extend_from_slice(&8000u32.to_le_bytes());
+        v.extend_from_slice(&1u16.to_le_bytes());
+        v.extend_from_slice(&8u16.to_le_bytes());
+        v.extend_from_slice(b"data");
+        v.extend_from_slice(&data_len.to_le_bytes());
+        v.extend(std::iter::repeat_n(0x80u8, data_len as usize));
+        v
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn scan_audiobooks_groups_folder_attaches_cover_and_follows_changes() {
+        let dir = temp_dir("scan");
+        let book_dir = dir.join("My Book");
+        std::fs::create_dir_all(&book_dir).unwrap();
+        std::fs::write(book_dir.join("01.wav"), wav(2)).unwrap();
+        std::fs::write(book_dir.join("02.wav"), wav(3)).unwrap();
+        std::fs::write(book_dir.join("cover.jpg"), b"x").unwrap();
+        let roots = vec![dir.clone()];
+
+        let first = scan_audiobooks(&roots, &BookLibrary::default(), 1000);
+        assert_eq!(first.books.len(), 1);
+        let one = &first.books[0];
+        assert_eq!(one.files.len(), 2);
+        assert_eq!(one.total_secs, 5);
+        assert_eq!(one.added_at, 1000);
+        assert_eq!(
+            one.cover_path.as_deref(),
+            Some(book_dir.join("cover.jpg").as_path())
+        );
+
+        // Second scan: same id, `added_at` kept; progress (separate map) is not touched.
+        let mut progress = SpokenProgress::default();
+        progress.books.insert(
+            one.id.clone(),
+            BookProgress {
+                file_index: 1,
+                offset_secs: 2,
+                ..Default::default()
+            },
+        );
+        let second = scan_audiobooks(&roots, &first, 2000);
+        assert_eq!(second.books.len(), 1);
+        assert_eq!(second.books[0].id, one.id);
+        assert_eq!(second.books[0].added_at, 1000);
+        assert_eq!(progress.books[&one.id].offset_secs, 2);
+
+        // Folder removed: the book disappears, its progress entry survives for later.
+        std::fs::remove_dir_all(&book_dir).unwrap();
+        let third = scan_audiobooks(&roots, &second, 3000);
+        assert!(third.books.is_empty());
+        assert!(progress.books.contains_key(&one.id));
+        // No roots at all: nothing to scan.
+        assert!(scan_audiobooks(&[], &second, 3000).books.is_empty());
     }
 
     #[test]

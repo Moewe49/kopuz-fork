@@ -852,3 +852,20 @@ spoken-chapters = Kapitel
 spoken-chapter-prev = Vorheriges Kapitel
 spoken-chapter-next = Nächstes Kapitel
 audiobook-chapter-n = Kapitel { $n }
+
+# Hörbücher (SP-U3)
+audiobooks-title = Hörbücher
+audiobooks-empty = Noch keine Hörbücher. Füge in den Einstellungen unter „Podcasts & Hörbücher“ > „Hörbuchordner“ einen Ordner mit Hörbüchern hinzu.
+audiobooks-none-found = In deinen Hörbuchordnern wurden keine Hörbücher gefunden.
+audiobooks-open-settings = Einstellungen öffnen
+audiobooks-rescan = Neu einlesen
+audiobooks-scanning = Wird eingelesen…
+audiobook-not-found = Dieses Hörbuch ist nicht mehr in deiner Bibliothek.
+audiobook-start = Anhören
+audiobook-play-again = Noch einmal anhören
+audiobook-resume = Fortsetzen bei { $time } · { $chapter }
+audiobook-time-left = noch { $time }
+audiobook-finished = Beendet
+audiobook-mark-finished = Als beendet markieren
+audiobook-reset = Fortschritt zurücksetzen
+audiobook-no-chapters = Dieses Buch hat keine abspielbaren Dateien.

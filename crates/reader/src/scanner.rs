@@ -1,5 +1,6 @@
 use super::metadata::read;
 use super::models::Library;
+use super::spoken::is_in_spoken_root;
 use super::utils::is_artist_image_file;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -29,10 +30,14 @@ fn path_key(path: &Path) -> PathBuf {
     }
 }
 
+/// Scans `dir` into `library`. Files inside one of `excluded_roots` (the audiobook
+/// folders, `config::spoken::SpokenSettings::audiobook_roots`) are skipped: audiobooks
+/// never enter the music library.
 pub async fn scan_directory(
     dir: PathBuf,
     cover_cache: PathBuf,
     library: &mut Library,
+    excluded_roots: &[PathBuf],
     on_progress: Arc<dyn Fn(String) + Send + Sync>,
 ) -> std::io::Result<()> {
     let dir_key = path_key(&dir);
@@ -43,7 +48,9 @@ pub async fn scan_directory(
     let existing_paths: Arc<HashSet<PathBuf>> =
         Arc::new(library.tracks.iter().map(|t| path_key(&t.path)).collect());
 
-    let (all_audio, artist_image_dirs) = collect_audio_files(&dir, &existing_paths).await;
+    let excluded: Vec<PathBuf> = excluded_roots.iter().map(|r| path_key(r)).collect();
+    let (all_audio, artist_image_dirs) =
+        collect_audio_files(&dir, &existing_paths, &excluded).await;
 
     let lib_arc = Arc::new(Mutex::new(std::mem::take(library)));
 
@@ -111,9 +118,11 @@ pub async fn scan_directory(
     Ok(())
 }
 
+/// `excluded` holds [`path_key`]s of folders that are not walked (see [`scan_directory`]).
 async fn collect_audio_files(
     root: &Path,
     existing_paths: &HashSet<PathBuf>,
+    excluded: &[PathBuf],
 ) -> (Vec<PathBuf>, Vec<(PathBuf, PathBuf)>) {
     let mut audio_files = Vec::new();
     let mut artist_image_dirs = Vec::new();
@@ -135,6 +144,9 @@ async fn collect_audio_files(
 
         while let Ok(Some(entry)) = entries.next_entry().await {
             let path = entry.path();
+            if is_in_spoken_root(&path_key(&path), excluded) {
+                continue;
+            }
             let is_dir = tokio::fs::metadata(&path)
                 .await
                 .map(|t| t.is_dir())
@@ -202,4 +214,73 @@ pub fn is_audio_file(path: &Path) -> bool {
     path.extension()
         .and_then(|s| s.to_str())
         .is_some_and(|s| extensions.iter().any(|e| s.eq_ignore_ascii_case(e)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "kopuz-music-scan-{tag}-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    fn touch(path: &Path) {
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("dirs");
+        std::fs::write(path, b"x").expect("file");
+    }
+
+    fn names(files: &[PathBuf], root: &Path) -> Vec<String> {
+        let mut out: Vec<String> = files
+            .iter()
+            .filter_map(|p| p.strip_prefix(root).ok())
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .collect();
+        out.sort();
+        out
+    }
+
+    #[tokio::test]
+    async fn audiobook_roots_are_not_collected() {
+        let root = temp_dir("excl");
+        touch(&root.join("music/a.mp3"));
+        touch(&root.join("books/b.mp3"));
+        touch(&root.join("books/deep/c.m4b"));
+        touch(&root.join("books2/d.mp3"));
+        let excluded = vec![path_key(&root.join("books"))];
+
+        let (files, _) = collect_audio_files(&root, &HashSet::new(), &excluded).await;
+        // `books2` only shares a name prefix with the excluded folder.
+        assert_eq!(names(&files, &root), ["books2/d.mp3", "music/a.mp3"]);
+    }
+
+    #[tokio::test]
+    async fn nested_excluded_root_inside_music_root_is_skipped() {
+        let root = temp_dir("nested");
+        touch(&root.join("a.mp3"));
+        touch(&root.join("sub/books/x.mp3"));
+        let excluded = vec![path_key(&root.join("sub").join("books"))];
+        let (files, _) = collect_audio_files(&root, &HashSet::new(), &excluded).await;
+        assert_eq!(names(&files, &root), ["a.mp3"]);
+    }
+
+    #[tokio::test]
+    async fn no_excluded_roots_collects_everything() {
+        let root = temp_dir("none");
+        touch(&root.join("a.mp3"));
+        touch(&root.join("books/b.mp3"));
+        let (files, _) = collect_audio_files(&root, &HashSet::new(), &[]).await;
+        assert_eq!(names(&files, &root), ["a.mp3", "books/b.mp3"]);
+        // An empty root entry must not exclude everything.
+        let (files, _) = collect_audio_files(&root, &HashSet::new(), &[PathBuf::new()]).await;
+        assert_eq!(files.len(), 2);
+    }
 }

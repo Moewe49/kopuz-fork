@@ -2660,6 +2660,7 @@ fn App() -> Element {
 
     let mut selected_album_id = use_signal(String::new);
     let mut selected_podcast_id = use_signal(|| None::<String>);
+    let mut selected_audiobook_id = use_signal(|| None::<String>);
     let mut selected_playlist_id = use_signal(|| None::<String>);
     let mut discover_selected_playlist_id = use_signal(|| None::<String>);
     // Which route opened the playlist detail view — Discover, Artist or
@@ -3640,6 +3641,8 @@ fn App() -> Element {
         let trigger = *trigger_rescan.read();
         let fetch_covers = config.peek().auto_fetch_covers;
         let fetch_strategy = config.peek().cover_fetch_strategy;
+        // Audiobook folders never enter the music library.
+        let audiobook_roots = config.peek().spoken.audiobook_roots.clone();
         let lastfm_key = {
             let key = config.peek().lastfm_api_key.trim().to_owned();
             (!key.is_empty()).then_some(key)
@@ -3700,6 +3703,7 @@ fn App() -> Element {
                         dir.clone(),
                         cover_cache(),
                         &mut current_lib,
+                        &audiobook_roots,
                         progress_cb.clone(),
                     )
                     .await;
@@ -3708,9 +3712,13 @@ fn App() -> Element {
                 // One `exists()` stat per track: off the UI thread.
                 let prune_dirs = configured_dirs.clone();
                 let prune_scannable = scannable_dirs.clone();
+                let prune_spoken = audiobook_roots.clone();
                 let Ok(pruned) = tokio::task::spawn_blocking(move || {
                     let mut lib = current_lib;
                     lib.tracks.retain(|t| {
+                        if reader::spoken::is_in_spoken_root(&t.path, &prune_spoken) {
+                            return false;
+                        }
                         let in_configured_root = prune_dirs.iter().any(|d| t.path.starts_with(d));
                         let in_scannable_root =
                             prune_scannable.iter().any(|d| t.path.starts_with(d));
@@ -4381,6 +4389,9 @@ fn App() -> Element {
                         if route == Route::Podcasts {
                             selected_podcast_id.set(None);
                         }
+                        if route == Route::Audiobooks {
+                            selected_audiobook_id.set(None);
+                        }
                         if route == Route::Artist {
                             selected_artist_name.set(String::new());
                             selected_artist_channel_id.set(None);
@@ -4431,7 +4442,7 @@ fn App() -> Element {
                                 Route::Artist => !selected_artist_name.read().is_empty(),
                                 Route::Playlists => selected_playlist_id.read().is_some(),
                                 Route::MixDetail => true,
-                                Route::Podcast => true,
+                                Route::Podcast | Route::Audiobook => true,
                                 _ => false,
                             };
                             let page_title = match *current_route.read() {
@@ -4443,6 +4454,7 @@ fn App() -> Element {
                                 Route::Playlists => i18n::t("playlists"),
                                 Route::Favorites => i18n::t("favorites"),
                                 Route::Podcasts | Route::Podcast => i18n::t("podcasts-title"),
+                                Route::Audiobooks | Route::Audiobook => i18n::t("audiobooks-title"),
                                 Route::Settings => i18n::t("settings"),
                                 _ => i18n::t("home"),
                             };
@@ -4464,6 +4476,10 @@ fn App() -> Element {
                                                     Route::Podcast => {
                                                         selected_podcast_id.set(None);
                                                         current_route.set(Route::Podcasts);
+                                                    }
+                                                    Route::Audiobook => {
+                                                        selected_audiobook_id.set(None);
+                                                        current_route.set(Route::Audiobooks);
                                                     }
                                                     _ => {}
                                                 }
@@ -4785,6 +4801,20 @@ fn App() -> Element {
                             pages::podcast_show::PodcastShowPage {
                                 config,
                                 selected_podcast_id,
+                                current_route,
+                            }
+                        },
+                        Route::Audiobooks => rsx! {
+                            pages::audiobooks::AudiobooksPage {
+                                config,
+                                selected_audiobook_id,
+                                current_route,
+                            }
+                        },
+                        Route::Audiobook => rsx! {
+                            pages::audiobook_detail::AudiobookDetailPage {
+                                config,
+                                selected_audiobook_id,
                                 current_route,
                             }
                         },

@@ -1,5 +1,7 @@
 pub mod activity;
 pub mod album;
+pub mod audiobook_detail;
+pub mod audiobooks;
 pub mod artist;
 pub mod favorites;
 pub mod for_you_view;
