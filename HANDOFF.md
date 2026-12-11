@@ -1,3 +1,14 @@
+# Naechste Schritte fuer Qwen (Stand 2026-12-11 19:32, Budget ROT)
+
+Branch feat/podcasts-r15, Worktree C:/Users/nikla/kopuz-r15 (nur Qwen-pc; FW-Server war instabil: APIError/flappend).
+Fertig: SP-C1..C4 (899c8af9), SP-R1 (0ad03e01), SP-R2 (4ff1781d). Laeuft: SP-R3 (Qwen-pc, Thread "SP-R3 Qwen-PC: plain_text").
+Reihenfolge danach (je ein Thread, Vorlage §9 in docs/podcasts-audiobooks-plan.md, Ergebnis per Diff + Testbefehl pruefen):
+1. SP-R4 url_policy → 2. SP-R6 opml → 3. SP-R7 chapters → 4. SP-R9 paths → 5. SP-R8 merge → 6. SP-R10 state
+7. SP-R12 audiobook chapters (Worktree C:/Users/nikla/kopuz-r15-fw, Branch r15/fw-audiobook-chapters, noch unberuehrt; danach in feat/podcasts-r15 mergen)
+8. SP-R11 group → 9. SP-R13 mp4 → 10. SP-R14 scan → 11. SP-R15/R16 spoken → 12. SP-H1 policy → 13. SP-P1 stretcher (2 Fehlversuche → Sonnet)
+14. SP-R5 feed parser (2 Fehlversuche → Sonnet) → 15. SP-S1..S3 server
+Danach Sonnet-Pakete (P2, P4, H2, H4–H6, U1–U6, X1) – erst bei Budget GRUEN.
+
 # HANDOFF – feat/player-features-r14 (Runde 14): Player-Features
 
 Start 2026-12-11. Ziele (User): Shortcuts (Qwen zuerst), Gapless, Smart Playlists, zensierte YT-Versionen (Eminem → Clean statt
