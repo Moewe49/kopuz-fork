@@ -8,7 +8,7 @@ Reihenfolge danach (je ein Thread, Vorlage §9 in docs/podcasts-audiobooks-plan.
 8. SP-R11 group → 9. SP-R13 mp4 → 10. SP-R14 scan → 11. SP-R15/R16 spoken → 12. SP-H1 policy (SP-P1+P2 laufen bei Sonnet)
 14. SP-R5 feed parser (2 Fehlversuche → Sonnet) → 15. SP-S1..S3 server
 Danach Sonnet-Pakete (P2, P4, H2, H4–H6, U1–U6, X1) – erst bei Budget GRUEN.
-Betrieb 2026-12-11 21:25: PC-llama-server stuerzte 2x beim ersten Request ab (Log endet bei "processing task", kein Fehlertext; vermutl. MTP-CUDA-Bug). Laeuft jetzt OHNE `--spec-type draft-mtp` (eigener Prozess, Logs F:\ai\logs\llama-pc-restart2*.log). FW-Server seit 19:16 unerreichbar. 21:47 dritter Absturz: Ursache = Valorant + OBS laufen (VRAM-Konkurrenz, nur 17 t/s). PC-Server bewusst AUS (Spiel laeuft weiter). Budget GRUEN -> 22:xx umverteilt an Sonnet: A = R8, R5, R10 (Branch r15/podcast-reader), B = R12, R13, R11, R14 (Branch r15/audiobook-reader, ersetzt Worktree kopuz-r15-fw). Danach mergen; Rest (R15/R16, H1, S1-S3) wieder Qwen, sobald PC frei.
+Betrieb 2026-12-11 21:25: PC-llama-server stuerzte 2x beim ersten Request ab (Log endet bei "processing task", kein Fehlertext; vermutl. MTP-CUDA-Bug). Laeuft jetzt OHNE `--spec-type draft-mtp` (eigener Prozess, Logs F:\ai\logs\llama-pc-restart2*.log). FW-Server seit 19:16 unerreichbar. 21:47 dritter Absturz: Ursache = Valorant + OBS laufen (VRAM-Konkurrenz, nur 17 t/s). PC-Server bewusst AUS (Spiel laeuft weiter). Budget GRUEN -> 22:xx umverteilt an Sonnet: A = R8, R5, R10 (Branch r15/podcast-reader), B = R12, R13, R11, R14 (Branch r15/audiobook-reader, ersetzt Worktree kopuz-r15-fw). Beide gemergt (00d7dd00, c95d75bd); reader 408 gruen, offen nur R15/R16-Stubs. Rest an Sonnet C (R15, R16, H1; Branch r15/spoken) und Sonnet D (S1-S3; Branch r15/podcast-server).
 
 # HANDOFF – feat/player-features-r14 (Runde 14): Player-Features
 
@@ -356,8 +356,8 @@ Qwen-Pakete aendern nie die Tests; widerspricht ein Test der Moduldoku -> `escal
 |----|------|-----|--------|
 | SP-C1..C4 | config/spoken.rs: Speed-Helfer, SpokenRef, SpokenPaths, Store-I/O (23 Tests, 20 rot) | Qwen-pc (ein Lauf) | offen |
 | SP-R1..R4 | ids, date, text, url_policy (44 Tests) | Qwen-pc | offen |
-| SP-R5 | parse_feed RSS+Atom (31) | Qwen-pc, nach 2 Fehlversuchen Sonnet | offen (nach R1-R4) |
-| SP-R6..R10 | opml, chapters-json, merge, paths, state (65) | Qwen-pc | R6 fertig (75a1dfdf, 11 Tests), R7 fertig (62eecf16, 7 Tests), R9 fertig (5e616098 + Bidi-Fix 5b3d964d, 12 Tests), R8 in Arbeit (Qwen-pc), R10 offen |
+| SP-R5 | parse_feed RSS+Atom (31) | Qwen-pc, nach 2 Fehlversuchen Sonnet | fertig (Sonnet A, 7956808d + 34cbdd1e), gemergt c95d75bd, 31 Tests |
+| SP-R6..R10 | opml, chapters-json, merge, paths, state (65) | Qwen-pc | fertig: R6 75a1dfdf, R7 62eecf16, R9 5e616098+5b3d964d (Qwen-pc); R8 80795411, R10 fc766006 (Sonnet A); gemergt c95d75bd |
 | SP-R11..R14 | audiobook group, chapters, mp4, scan (59) | Sonnet B | fertig: R12 944adf52, R13 bdf71b90, R11 570dc0f8, R14 00d0a7dc; gemergt 00d7dd00, 59 Tests gruen. Worktree kopuz-r15-fw ungenutzt -> kann weg |
 | SP-R15/R16 | spoken.rs: Track-Bau, Gate, Weiterhoeren-Regal (15) | Qwen-fw | offen (nach C2) |
 | SP-P1 | player/speed.rs WSOLA-Stretcher (16) | Qwen-pc, nach 2 Fehlversuchen Sonnet | fertig (Sonnet, a2054055), gemergt cef149fd; Handtest Klangqualitaet offen |
