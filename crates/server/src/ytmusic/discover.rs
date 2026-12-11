@@ -846,6 +846,7 @@ fn parse_mm_ss(s: &str) -> Option<u64> {
 
 pub async fn fetch_continuation(token: &str, cookies: &str) -> Result<DiscoverHome, String> {
     let body = build_browse_body(None);
+    let token = super::innertube::encode_continuation_token(token);
     let url = format!(
         "{ORIGIN_YOUTUBE_MUSIC}/youtubei/v1/browse?ctoken={token}&continuation={token}&prettyPrint=false"
     );

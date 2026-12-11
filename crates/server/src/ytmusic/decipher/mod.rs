@@ -535,14 +535,51 @@ impl JsEngine for SubprocessEngine {
                     .await
                     .map_err(|e| format!("write solver temp: {e}"))?;
             }
-            let child = match tokio::process::Command::new(rt.bin)
-                .args(rt.args)
+            // SECURITY: the program embeds YouTube-supplied player JS, so treat
+            // it as untrusted code. Restrictions applied here:
+            //  - deno: sandboxed by default (no net/env/fs/run permissions are
+            //    granted; `--no-prompt` makes any attempt fail instead of ask).
+            //  - node/bun/qjs: no portable permission flags exist across the
+            //    versions we may find on PATH (node's `--permission` is
+            //    version-dependent), so we don't pass any rather than risk
+            //    breaking the solver. Instead the child gets a scrubbed
+            //    environment (no tokens, proxy credentials, or cookies from the
+            //    parent) and no stdin. This does NOT block network or file
+            //    access by node/bun; the WebView engine is the preferred path.
+            let mut cmd = tokio::process::Command::new(rt.bin);
+            cmd.args(rt.args)
                 .arg(&path)
+                .env_clear()
+                .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped())
-                .kill_on_drop(true)
-                .spawn()
-            {
+                .kill_on_drop(true);
+            // Only what a JS runtime needs to start (locate itself, temp/cache
+            // dirs); everything else is withheld.
+            for key in [
+                "PATH",
+                "SystemRoot",
+                "windir",
+                "TEMP",
+                "TMP",
+                "TMPDIR",
+                "HOME",
+                "USERPROFILE",
+                "APPDATA",
+                "LOCALAPPDATA",
+                "XDG_CACHE_HOME",
+                "XDG_CONFIG_HOME",
+                "XDG_DATA_HOME",
+                "DENO_DIR",
+                "BUN_INSTALL",
+                "LANG",
+                "LC_ALL",
+            ] {
+                if let Some(v) = std::env::var_os(key) {
+                    cmd.env(key, v);
+                }
+            }
+            let child = match cmd.spawn() {
                 Ok(c) => c,
                 Err(e) => {
                     let _ = tokio::fs::remove_file(&path).await;
