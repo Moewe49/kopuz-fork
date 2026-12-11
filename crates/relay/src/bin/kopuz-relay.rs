@@ -68,7 +68,13 @@ async fn main() {
     };
     eprintln!("[relay] listening on {bind}");
     eprintln!("[relay] put this behind TLS before exposing it to the internet");
-    if let Err(e) = axum::serve(listener, app).await {
+    // Connect info lets the relay rate limit failed jam attempts per client.
+    if let Err(e) = axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .await
+    {
         eprintln!("[relay] stopped: {e}");
         std::process::exit(1);
     }

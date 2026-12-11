@@ -149,6 +149,10 @@ struct AvailableUpdate {
     /// `None` when the release has no matching asset — the banner then only
     /// offers the "View release" page link.
     installer_url: Option<String>,
+    /// Lower-case hex SHA-256 of that asset, when the GitHub API reported one.
+    /// The API-free redirect fallback has no digest source, so it is `None`
+    /// there and the download cannot be verified.
+    installer_sha256: Option<String>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -156,6 +160,9 @@ struct AvailableUpdate {
 struct GithubReleaseAsset {
     name: String,
     browser_download_url: String,
+    /// `"sha256:<hex>"`, as the GitHub releases API reports it for new assets.
+    #[serde(default)]
+    digest: Option<String>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -271,6 +278,7 @@ async fn fetch_available_update_via_redirect() -> Option<AvailableUpdate> {
         installer_url: platform_asset_name().map(|name| {
             format!("https://github.com/Moewe49/kopuz-fork/releases/download/{tag}/{name}")
         }),
+        installer_sha256: None,
     })
 }
 
@@ -314,14 +322,56 @@ async fn fetch_available_update() -> Option<AvailableUpdate> {
     };
 
     if is_newer_version(env!("CARGO_PKG_VERSION"), &release.tag_name) {
+        let installer_url = pick_installer_asset(&release.assets);
+        let installer_sha256 = installer_url
+            .as_deref()
+            .and_then(|url| asset_sha256(&release.assets, url));
         Some(AvailableUpdate {
             version: release.tag_name.trim_start_matches(['v', 'V']).to_string(),
             release_url: release.html_url,
-            installer_url: pick_installer_asset(&release.assets),
+            installer_url,
+            installer_sha256,
         })
     } else {
         None
     }
+}
+
+/// The SHA-256 the API reported for the asset downloaded from `url`, as
+/// lower-case hex. `None` if the asset carries no (or a non-SHA-256) digest.
+#[cfg(not(target_arch = "wasm32"))]
+fn asset_sha256(assets: &[GithubReleaseAsset], url: &str) -> Option<String> {
+    let digest = assets
+        .iter()
+        .find(|a| a.browser_download_url == url)?
+        .digest
+        .as_deref()?;
+    let hex = digest.strip_prefix("sha256:")?;
+    (hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| hex.to_ascii_lowercase())
+}
+
+/// SHA-256 of a file as lower-case hex, streamed so a large package is never
+/// held in memory a second time.
+#[cfg(not(target_arch = "wasm32"))]
+fn sha256_file_hex(path: &std::path::Path) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
 }
 
 /// Pick the release asset that installs the current platform's build, matched by
@@ -380,7 +430,12 @@ fn pick_installer_asset(assets: &[GithubReleaseAsset]) -> Option<String> {
 /// still show the OS's own confirmation — a sideloaded / self-updating app can't
 /// swap itself silently. Progress/errors surface via `on_status`.
 #[cfg(not(target_arch = "wasm32"))]
-fn start_update(installer_url: String, version: String, mut on_status: Signal<Option<String>>) {
+fn start_update(
+    installer_url: String,
+    expected_sha256: Option<String>,
+    version: String,
+    mut on_status: Signal<Option<String>>,
+) {
     on_status.set(Some("downloading".to_string()));
     spawn(async move {
         let dest = update_dest_path(&installer_url);
@@ -422,6 +477,32 @@ fn start_update(installer_url: String, version: String, mut on_status: Signal<Op
             }
             downloaded
         };
+        // Verify the package against the digest the release API reported, also
+        // for a staged file from an earlier attempt. A mismatch means a corrupt
+        // or tampered download: discard it and refuse to install.
+        let ok = ok
+            && match expected_sha256 {
+                Some(expected) => {
+                    let path = dest.clone();
+                    let verified = tokio::task::spawn_blocking(move || {
+                        sha256_file_hex(&path)
+                            .map(|actual| actual.eq_ignore_ascii_case(&expected))
+                            .unwrap_or(false)
+                    })
+                    .await
+                    .unwrap_or(false);
+                    if !verified {
+                        tracing::error!("[update] SHA-256 mismatch for the downloaded package");
+                        let _ = std::fs::remove_file(&dest);
+                        let _ = std::fs::remove_file(staged_marker_path(&dest));
+                    }
+                    verified
+                }
+                None => {
+                    tracing::warn!("[update] no digest available; installing unverified");
+                    true
+                }
+            };
         if ok {
             on_status.set(Some("installing".to_string()));
             match launch_update(&dest) {
@@ -642,25 +723,76 @@ fn apply_zip_update_into(
         return Err("the archive contains no kopuz.exe".into());
     }
 
+    // Every file replaced so far, so a failure part-way can undo ALL of them
+    // rather than leave a mix of old and new files behind.
+    let mut installed: Vec<(std::path::PathBuf, bool)> = Vec::new();
     for rel in &staged {
-        let dest = install_dir.join(rel);
-        if let Some(parent) = dest.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| format!("install dir: {e}"))?;
+        match install_staged_file(&staging, &install_dir, rel) {
+            Ok(entry) => installed.push(entry),
+            Err(e) => {
+                roll_back_installed(&installed);
+                let _ = std::fs::remove_dir_all(&staging);
+                return Err(format!("{e} — restored the previous version"));
+            }
         }
-        if dest.exists() {
-            let aside = parked_path(&dest);
-            let _ = std::fs::remove_file(&aside);
-            std::fs::rename(&dest, &aside)
-                .map_err(|e| format!("cannot move {} aside: {e}", dest.display()))?;
-        }
-        std::fs::rename(staging.join(rel), &dest)
-            .map_err(|e| format!("cannot install {}: {e}", dest.display()))?;
     }
     let _ = std::fs::remove_dir_all(&staging);
 
     let exe = install_dir.join("kopuz.exe");
-    verify_or_roll_back(&exe)?;
+    if let Err(e) = verify_or_roll_back(&exe) {
+        // `verify_or_roll_back` already put the previous exe back; undo the
+        // rest of the files too, but leave the exe entry alone or the restored
+        // binary would be deleted.
+        let others: Vec<(std::path::PathBuf, bool)> = installed
+            .iter()
+            .filter(|(dest, _)| dest != &exe)
+            .cloned()
+            .collect();
+        roll_back_installed(&others);
+        return Err(e);
+    }
     Ok(exe)
+}
+
+/// Move one staged file into the install directory, parking the file it
+/// replaces. Returns the destination and whether a previous file was parked.
+/// On failure this file is left as it was; the caller undoes the earlier ones.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+fn install_staged_file(
+    staging: &std::path::Path,
+    install_dir: &std::path::Path,
+    rel: &std::path::Path,
+) -> Result<(std::path::PathBuf, bool), String> {
+    let dest = install_dir.join(rel);
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("install dir: {e}"))?;
+    }
+    let had_previous = dest.exists();
+    if had_previous {
+        let aside = parked_path(&dest);
+        let _ = std::fs::remove_file(&aside);
+        std::fs::rename(&dest, &aside)
+            .map_err(|e| format!("cannot move {} aside: {e}", dest.display()))?;
+    }
+    if let Err(e) = std::fs::rename(staging.join(rel), &dest) {
+        if had_previous {
+            let _ = std::fs::rename(parked_path(&dest), &dest);
+        }
+        return Err(format!("cannot install {}: {e}", dest.display()));
+    }
+    Ok((dest, had_previous))
+}
+
+/// Undo [`install_staged_file`] for every entry, newest first: drop the new file
+/// and move the parked previous one back.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+fn roll_back_installed(installed: &[(std::path::PathBuf, bool)]) {
+    for (dest, had_previous) in installed.iter().rev() {
+        let _ = std::fs::remove_file(dest);
+        if *had_previous {
+            let _ = std::fs::rename(parked_path(dest), dest);
+        }
+    }
 }
 
 /// Start the freshly installed binary so it outlives this process.
@@ -954,6 +1086,7 @@ fn acquire_single_instance() -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 fn update_button(
     installer_url: Option<String>,
+    installer_sha256: Option<String>,
     version: String,
     update_status: Signal<Option<String>>,
 ) -> Element {
@@ -977,7 +1110,12 @@ fn update_button(
     rsx! {
         button {
             class: "ml-2 px-2 py-0.5 text-xs rounded bg-sky-500/30 hover:bg-sky-500/50 transition-colors",
-            onclick: move |_| start_update(url.clone(), version.clone(), update_status),
+            onclick: move |_| start_update(
+                url.clone(),
+                installer_sha256.clone(),
+                version.clone(),
+                update_status,
+            ),
             "{label}"
         }
     }
@@ -2509,7 +2647,6 @@ fn App() -> Element {
     let mut selected_artist_name = use_signal(String::new);
     let fetched_artist_images: Signal<std::collections::HashMap<String, String>> =
         use_signal(std::collections::HashMap::new);
-    let is_fetching_artist_images = use_signal(|| false);
     let mut search_query = use_signal(String::new);
     let mut last_server_playlist_key = use_signal(|| None::<String>);
     let mut server_playlist_key_initialized = use_signal(|| false);
@@ -3804,7 +3941,6 @@ fn App() -> Element {
     });
     provide_context(scroll_positions);
     provide_context(fetched_artist_images);
-    provide_context(is_fetching_artist_images);
     provide_context(components::NavigationController {
         current_route,
         selected_artist_name,
@@ -4053,7 +4189,7 @@ fn App() -> Element {
                             }
                             {
                                 #[cfg(not(target_arch = "wasm32"))]
-                                { update_button(update.installer_url.clone(), update.version.clone(), update_status) }
+                                { update_button(update.installer_url.clone(), update.installer_sha256.clone(), update.version.clone(), update_status) }
                                 #[cfg(target_arch = "wasm32")]
                                 { rsx! {} }
                             }
@@ -4819,6 +4955,22 @@ mod rollback_tests {
             !parked_path(&exe).exists(),
             "the parked copy was moved back"
         );
+    }
+
+    #[test]
+    fn rolling_back_restores_every_replaced_file_and_drops_new_ones() {
+        let dir = scratch("all-files");
+        let replaced = dir.join("kopuz.exe");
+        let added = dir.join("extra.dll");
+        std::fs::write(&replaced, b"NEW").unwrap();
+        std::fs::write(parked_path(&replaced), b"PREVIOUS").unwrap();
+        std::fs::write(&added, b"NEW-ONLY").unwrap();
+
+        roll_back_installed(&[(replaced.clone(), true), (added.clone(), false)]);
+
+        assert_eq!(std::fs::read(&replaced).unwrap(), b"PREVIOUS");
+        assert!(!added.exists());
+        assert!(!parked_path(&replaced).exists());
     }
 
     #[test]

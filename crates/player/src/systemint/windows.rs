@@ -126,6 +126,12 @@ unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
 }
 
 fn create_message_window() -> Option<HWND> {
+    // Reuse the window created by an earlier call instead of leaking a new
+    // message-only window every time `find_main_hwnd` finds no real window.
+    let cached = MESSAGE_ONLY_HWND.load(Ordering::Acquire);
+    if cached != 0 {
+        return Some(HWND(cached as *mut std::ffi::c_void));
+    }
     // SAFETY:
     // - CreateWindowExW with HWND_MESSAGE creates a message-only window,
     //   which does not require a parent window or a window procedure.
