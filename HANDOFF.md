@@ -25,8 +25,9 @@ Schnittstellen + Abnahmetests: 10efb6c5. NIE `cargo fmt` crate-weit (master ist 
 | S1b | Smart-Playlist-Evaluator (Qwen-pc) + Index-Lookups (Claude) | reader/src/smart_playlist.rs | Qwen-pc | fertig 2878398a; S2 gemergt d6a31610 | 15 Tests |
 | SD1 | Dauer-Regel als m:ss | components/src/smart_playlist_model.rs | Qwen-pc | fertig 5a7c2a5a | 5 Tests |
 | Q8a | 71 Keys in es/fr/it/pt-BR/ro/ru/uk/pl/tr/gr | locales | Qwen-pc | fertig 779f5257 | Checker OK |
-| Q8b | 71 Keys in ar/he/hu/id/ja/ko/zh-CN/tok/tok-SP | locales | Qwen-fw abgebrochen (>35 min in einem Generierungsschritt) → Qwen-pc (Q8b2) in Arbeit; danach smart_rule_duration auf (m:ss) | Checker (scratchpad/check_r14_locales.py) |
+| Q8b | 71 Keys in ar/he/hu/id/ja/ko/zh-CN/tok/tok-SP | locales | Qwen-pc (Q8b2) fertig 9bd9ff72; alle 21 Sprachen vollstaendig | Checker (scratchpad/check_r14_locales.py) |
 | r15 | Podcasts: SP-C1..C4 (899c8af9), SP-R1 (0ad03e01), SP-R2 (4ff1781d) fertig (Qwen-pc). SP-R12 auf FW abgebrochen: FW-Server 19:16 nicht erreichbar (APIError) → offen, Worktree C:/Users/nikla/kopuz-r15-fw | feat/podcasts-r15 | Qwen | laufend | docs/podcasts-audiobooks-plan.md §9 |
+| OFFEN r14 | Ausgabegeraet/Exclusive-Modus, Visualizer/Waveform, Track.explicit-Feld (statt globaler ID-Menge), Gapless fuer Streams, Adversariales Gesamtreview (Sonnet, X1-Stil) vor PR, manuelle Testpfade (s. Abschlussbericht) | – | Sonnet bei GRUEN | offen | – |
 | (Welle 2) | Podcasts/Hoerbuecher (erst Design), Ausgabegeraet/Exclusive (nach G1), Visualizer/Waveform | – | Planung | offen | – |
 
 ---
