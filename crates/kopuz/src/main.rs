@@ -4051,12 +4051,61 @@ fn App() -> Element {
             autofocus: true,
             onkeydown: move |evt| {
                 use dioxus::prelude::Key;
+                use hooks::shortcuts::{Mods, ShortcutAction, ShortcutKey, action_for};
                 let key = evt.key();
-                if key == Key::Escape {
-                    is_fullscreen.set(false);
-                } else if key == Key::Character(" ".into()) {
-                    ctrl.toggle();
-                    evt.prevent_default();
+                let shortcut_key = match &key {
+                    Key::Character(c) => ShortcutKey::Char(c.as_str()),
+                    Key::ArrowLeft => ShortcutKey::ArrowLeft,
+                    Key::ArrowRight => ShortcutKey::ArrowRight,
+                    Key::ArrowUp => ShortcutKey::ArrowUp,
+                    Key::ArrowDown => ShortcutKey::ArrowDown,
+                    Key::Escape => ShortcutKey::Escape,
+                    _ => ShortcutKey::Other,
+                };
+                let m = evt.modifiers();
+                let mods = Mods {
+                    ctrl: m.ctrl(),
+                    shift: m.shift(),
+                    alt: m.alt(),
+                    meta: m.meta(),
+                };
+                let Some(action) = action_for(shortcut_key, mods) else {
+                    return;
+                };
+                evt.prevent_default();
+                match action {
+                    ShortcutAction::TogglePlay => ctrl.toggle(),
+                    ShortcutAction::Next => ctrl.play_next(),
+                    ShortcutAction::Previous => ctrl.play_prev(),
+                    ShortcutAction::SeekBy(delta) => {
+                        let duration = *ctrl.current_song_duration.peek();
+                        if duration > 0 {
+                            let current = *ctrl.current_song_progress.peek() as i64;
+                            let pos = (current + delta).clamp(0, duration as i64) as u64;
+                            player.write().seek(std::time::Duration::from_secs(pos));
+                            ctrl.current_song_progress.set(pos);
+                        }
+                    }
+                    ShortcutAction::VolumeBy(step) => {
+                        let current = *ctrl.volume.peek();
+                        let v = (current + f32::from(step) / 100.0).clamp(0.0, 1.0);
+                        player.write().set_volume(v);
+                        ctrl.volume.set(v);
+                        persisted_volume.set(v);
+                    }
+                    ShortcutAction::ToggleShuffle => ctrl.toggle_shuffle(),
+                    ShortcutAction::CycleRepeat => ctrl.toggle_loop(),
+                    ShortcutAction::ToggleFavorite => components::shared::toggle_favorite(
+                        ctrl.current_track_snapshot.peek().clone(),
+                        favorites_store,
+                        config,
+                    ),
+                    ShortcutAction::ToggleFullscreen => {
+                        let open = *is_fullscreen.peek();
+                        is_fullscreen.set(!open);
+                    }
+                    ShortcutAction::CloseFullscreen => is_fullscreen.set(false),
+                    ShortcutAction::FocusSearch => current_route.set(Route::Search),
                 }
             },
             if cfg!(any(target_os = "linux", target_os = "windows")) {
