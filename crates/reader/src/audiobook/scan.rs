@@ -2,9 +2,21 @@
 //! Reading uses `lofty` (tags, duration) and `mp4::read_mp4_chapters`. The result
 //! feeds `group::group_books`. Nothing here touches the music `Library`.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use lofty::file::TaggedFileExt;
+use lofty::prelude::*;
+use lofty::probe::Probe;
+use lofty::tag::ItemKey;
+
 use super::ScannedFile;
+use super::mp4::read_mp4_chapters;
+
+/// Cover file base names, best first.
+const COVER_STEMS: [&str; 5] = ["cover", "folder", "front", "album", "artwork"];
+/// Cover file extensions, best first.
+const COVER_EXTENSIONS: [&str; 3] = ["jpg", "jpeg", "png"];
 
 /// Extensions treated as audiobook audio (lower-case, without dot).
 pub const AUDIO_EXTENSIONS: [&str; 8] = ["m4b", "m4a", "mp3", "ogg", "opus", "flac", "aac", "wav"];
@@ -17,8 +29,50 @@ pub const MAX_SCAN_FILES: usize = 20_000;
 /// [`AUDIO_EXTENSIONS`], case-insensitive. Hidden files (leading `.`, including macOS
 /// `._foo.mp3` resource forks) and names without a real extension are not.
 pub fn is_audiobook_file_name(name: &str) -> bool {
-    let _ = name;
-    todo!("SP-R14")
+    if name.starts_with('.') {
+        return false;
+    }
+    let Some((stem, ext)) = name.rsplit_once('.') else {
+        return false;
+    };
+    !stem.is_empty()
+        && AUDIO_EXTENSIONS
+            .iter()
+            .any(|known| ext.eq_ignore_ascii_case(known))
+}
+
+/// Is the file (or symlink to a file) at `path` a regular file?
+fn is_file(entry: &std::fs::DirEntry) -> bool {
+    match entry.file_type() {
+        Ok(t) if t.is_file() => true,
+        Ok(t) if t.is_symlink() => std::fs::metadata(entry.path()).is_ok_and(|m| m.is_file()),
+        _ => false,
+    }
+}
+
+/// Depth-first walk of `dir` (entries in name order, so hitting the file limit is
+/// deterministic). `depth` is 0 for a root.
+fn walk(dir: &Path, depth: usize, out: &mut BTreeSet<PathBuf>) {
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<std::fs::DirEntry> = read.filter_map(Result::ok).collect();
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        if out.len() >= MAX_SCAN_FILES {
+            return;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // `DirEntry::file_type` does not follow symlinks, so linked directories are skipped.
+        let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+        if is_dir {
+            if depth < MAX_SCAN_DEPTH && !name.starts_with('.') {
+                walk(&entry.path(), depth + 1, out);
+            }
+        } else if is_audiobook_file_name(&name) && is_file(&entry) {
+            out.insert(entry.path());
+        }
+    }
 }
 
 /// Audio files below `roots`, recursively, sorted by path (deterministic), without
@@ -27,8 +81,11 @@ pub fn is_audiobook_file_name(name: &str) -> bool {
 /// stops descending at [`MAX_SCAN_DEPTH`] and collecting at [`MAX_SCAN_FILES`].
 /// Missing/unreadable roots and folders are skipped silently.
 pub fn collect_audio_files(roots: &[PathBuf]) -> Vec<PathBuf> {
-    let _ = roots;
-    todo!("SP-R14")
+    let mut found = BTreeSet::new();
+    for root in roots {
+        walk(root, 0, &mut found);
+    }
+    found.into_iter().collect()
 }
 
 /// Reads one file with lofty. `None` when it cannot be opened or probed (junk file).
@@ -37,22 +94,67 @@ pub fn collect_audio_files(roots: &[PathBuf]) -> Vec<PathBuf> {
 /// nearest second, `chapters` = `mp4::read_mp4_chapters(path)` for `.m4b`/`.m4a`
 /// (empty for other formats).
 pub fn read_file(path: &Path) -> Option<ScannedFile> {
-    let _ = path;
-    todo!("SP-R14")
+    let tagged = Probe::open(path).ok()?.read().ok()?;
+    let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
+    let text = |value: Option<std::borrow::Cow<'_, str>>| value.map(|v| v.into_owned());
+    let duration = tagged.properties().duration();
+    let secs = duration.as_secs() + u64::from(duration.subsec_millis() >= 500);
+    let is_mp4 = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("m4b") || e.eq_ignore_ascii_case("m4a"));
+    Some(ScannedFile {
+        path: path.to_path_buf(),
+        title: tag.and_then(|t| text(t.title())).unwrap_or_default(),
+        album: tag.and_then(|t| text(t.album())).unwrap_or_default(),
+        artist: tag.and_then(|t| text(t.artist())).unwrap_or_default(),
+        album_artist: tag
+            .and_then(|t| t.get_string(ItemKey::AlbumArtist))
+            .map(str::to_string)
+            .unwrap_or_default(),
+        duration_secs: u32::try_from(secs).unwrap_or(u32::MAX),
+        track_number: tag.and_then(|t| t.track()),
+        disc_number: tag.and_then(|t| t.disk()),
+        chapters: if is_mp4 {
+            read_mp4_chapters(path)
+        } else {
+            Vec::new()
+        },
+    })
 }
 
 /// Folder art: the first existing FILE (not a directory) in `dir`, by priority
 /// `cover`, `folder`, `front`, `album`, `artwork`, each with extension `jpg`, `jpeg`
 /// or `png`; names and extensions are matched case-insensitively. Not recursive.
 pub fn find_cover(dir: &Path) -> Option<PathBuf> {
-    let _ = dir;
-    todo!("SP-R14")
+    let mut files: Vec<(String, PathBuf)> = std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter(|e| std::fs::metadata(e.path()).is_ok_and(|m| m.is_file()))
+        .map(|e| (e.file_name().to_string_lossy().to_lowercase(), e.path()))
+        .collect();
+    files.sort();
+    COVER_STEMS
+        .iter()
+        .flat_map(|stem| {
+            COVER_EXTENSIONS
+                .iter()
+                .map(move |ext| format!("{stem}.{ext}"))
+        })
+        .find_map(|wanted| {
+            files
+                .iter()
+                .find(|(name, _)| *name == wanted)
+                .map(|(_, path)| path.clone())
+        })
 }
 
 /// `collect_audio_files` + `read_file` (unreadable files dropped), same order.
 pub fn scan_roots(roots: &[PathBuf]) -> Vec<ScannedFile> {
-    let _ = roots;
-    todo!("SP-R14")
+    collect_audio_files(roots)
+        .iter()
+        .filter_map(|p| read_file(p))
+        .collect()
 }
 
 #[cfg(test)]
