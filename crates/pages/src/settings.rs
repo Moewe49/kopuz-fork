@@ -810,6 +810,16 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                             }
                         }
                         SettingItem {
+                            title: i18n::t("prefer_explicit"),
+                            control: rsx! {
+                                ToggleSetting {
+                                    enabled: config.read().prefer_explicit,
+                                    on_change: move |val| config.write().prefer_explicit = val,
+                                }
+                            }
+                        }
+                        p { class: "text-xs text-white/50 -mt-2", "{i18n::t(\"prefer_explicit_description\")}" }
+                        SettingItem {
                             title: i18n::t("autoradio_setting"),
                             control: rsx! {
                                 ToggleSetting {

@@ -786,6 +786,10 @@ pub struct AppConfig {
     /// Show a Latin reading under lyric lines written in other scripts.
     #[serde(default)]
     pub romanize_lyrics: bool,
+    /// YouTube Music: when a clean and an explicit version of the same song or
+    /// album exist, pick the explicit one. `false` prefers the clean version.
+    #[serde(default = "default_prefer_explicit")]
+    pub prefer_explicit: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
@@ -946,6 +950,7 @@ impl std::fmt::Debug for AppConfig {
             .field("lyrics_track_offsets_len", &self.lyrics_track_offsets.len())
             .field("prefer_word_synced_lyrics", &self.prefer_word_synced_lyrics)
             .field("romanize_lyrics", &self.romanize_lyrics)
+            .field("prefer_explicit", &self.prefer_explicit)
             .finish()
     }
 }
@@ -1113,6 +1118,10 @@ fn default_auto_check_updates() -> bool {
     true
 }
 
+fn default_prefer_explicit() -> bool {
+    true
+}
+
 pub fn default_sidebar_order() -> Vec<String> {
     vec![
         "home".to_string(),
@@ -1241,6 +1250,7 @@ impl Default for AppConfig {
             lyrics_track_offsets: HashMap::new(),
             prefer_word_synced_lyrics: false,
             romanize_lyrics: false,
+            prefer_explicit: true,
         }
     }
 }
@@ -1685,6 +1695,20 @@ mod tests {
             config.music_directory,
             vec![PathBuf::from("/music"), PathBuf::from("/archive")]
         );
+    }
+
+    #[test]
+    fn prefer_explicit_defaults_to_true() {
+        assert!(AppConfig::default().prefer_explicit);
+        // Old config files without the key keep the new default.
+        let config: AppConfig = serde_json::from_str("{}").unwrap();
+        assert!(config.prefer_explicit);
+    }
+
+    #[test]
+    fn prefer_explicit_can_be_turned_off() {
+        let config: AppConfig = serde_json::from_str(r#"{"prefer_explicit": false}"#).unwrap();
+        assert!(!config.prefer_explicit);
     }
 
     fn keys(c: &AppConfig) -> Vec<&str> {
