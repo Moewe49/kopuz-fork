@@ -11,7 +11,7 @@
     <img src="https://img.shields.io/badge/Discord-5865F2?style=flat&logo=discord&logoColor=white" alt="Discord">
   </a>
   <img src="https://img.shields.io/badge/Rust-000000?style=flat&logo=rust&logoColor=white" alt="Rust">
-  <img src="https://github.com/Kopuz-org/kopuz/actions/workflows/build.yml/badge.svg" alt="Build">
+  <img src="https://github.com/Moewe49/kopuz-fork/actions/workflows/build.yml/badge.svg" alt="Build">
   <img src="https://github.com/user-attachments/assets/2b12ec40-2fcb-45e9-969e-ef99b4654957" alt="Kopuz">
 
 </div>
@@ -19,7 +19,7 @@
 ## Download
 
 Grab the latest build for your platform from the
-[**Releases**](https://github.com/Moewe49/kopuz/releases/latest) page:
+[**Releases**](https://github.com/Moewe49/kopuz-fork/releases/latest) page:
 
 | Platform                 | File                         | Notes                                                                                                                                                           |
 | ------------------------ | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -167,13 +167,13 @@ utilizing the power of Rust.
 **Run directly without installing:**
 
 ```bash
-nix run github:temidaradev/kopuz
+nix run github:Moewe49/kopuz-fork
 ```
 
 **Install to your profile:**
 
 ```bash
-nix profile add github:temidaradev/kopuz
+nix profile add github:Moewe49/kopuz-fork
 ```
 
 **On NixOS, using the flake:**
@@ -186,7 +186,7 @@ Add Kopuz to your `flake.nix` inputs:
 
 ```nix
 {
-  inputs.kopuz.url = "github:temidaradev/kopuz";
+  inputs.kopuz.url = "github:Moewe49/kopuz-fork";
 }
 ```
 
@@ -235,8 +235,8 @@ paru -S kopuz
 Kopuz is soon available on Flathub. To install from source manifest:
 
 ```bash
-git clone https://github.com/temidaradev/kopuz
-cd kopuz
+git clone https://github.com/Moewe49/kopuz-fork
+cd kopuz-fork
 flatpak-builder --user --install --force-clean build-dir packaging/flatpak/com.temidaradev.kopuz.json
 flatpak run com.temidaradev.kopuz
 ```
@@ -358,10 +358,10 @@ cargo install --locked dioxus-cli
 
 ```bash
 # Clone the repository
-$ git clone https://github.com/Kopuz-org/kopuz
+$ git clone https://github.com/Moewe49/kopuz-fork
 
 # Move to the cloned directory
-cd kopuz
+cd kopuz-fork
 
 # Install npm dependencies
 npm install
@@ -549,4 +549,4 @@ longer than needed.
 
 ## Star History
 
-[![Star History Chart](https://api.star-history.com/chart?repos=Kopuz-org/kopuz&type=date&legend=top-left)](https://www.star-history.com/?repos=Kopuz-org%2Fkopuz&type=date&legend=top-left)
+[![Star History Chart](https://api.star-history.com/chart?repos=Moewe49/kopuz-fork&type=date&legend=top-left)](https://www.star-history.com/?repos=Moewe49%2Fkopuz-fork&type=date&legend=top-left)
