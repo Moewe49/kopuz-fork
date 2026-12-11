@@ -846,3 +846,20 @@ spoken-chapters = Chapters
 spoken-chapter-prev = Previous chapter
 spoken-chapter-next = Next chapter
 audiobook-chapter-n = Chapter { $n }
+
+# Audiobooks (SP-U3)
+audiobooks-title = Audiobooks
+audiobooks-empty = No audiobooks yet. Add a folder with audiobooks in the settings under "Podcasts & Audiobooks" > "Audiobook folders".
+audiobooks-none-found = No audiobooks found in your audiobook folders.
+audiobooks-open-settings = Open settings
+audiobooks-rescan = Rescan
+audiobooks-scanning = Scanning…
+audiobook-not-found = This audiobook is no longer in your library.
+audiobook-start = Start listening
+audiobook-play-again = Listen again
+audiobook-resume = Resume at { $time } · { $chapter }
+audiobook-time-left = { $time } left
+audiobook-finished = Finished
+audiobook-mark-finished = Mark as finished
+audiobook-reset = Reset progress
+audiobook-no-chapters = This book has no playable files.
