@@ -110,6 +110,24 @@ impl<T: Read + Seek + Send + Sync> MediaSource for SeekableSource<T> {
     }
 }
 
+/// Run blocking work from async code without stalling the other tasks where
+/// that can be avoided.
+///
+/// `block_in_place` hands the worker's queue to another thread, but it panics
+/// on a current-thread runtime, which has no other worker to hand it to. There
+/// (or outside a runtime) the work simply runs inline. The closure borrows
+/// local state, so `spawn_blocking`, which needs `'static`, does not fit.
+fn run_blocking<R>(f: impl FnOnce() -> R) -> R {
+    use tokio::runtime::{Handle, RuntimeFlavor};
+
+    match Handle::try_current() {
+        Ok(handle) if handle.runtime_flavor() == RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(f)
+        }
+        _ => f(),
+    }
+}
+
 /// Analyse one stream URL. Blocking: it downloads and decodes.
 fn analyse_url(embedder: &mut crate::Embedder, url: &str) -> Result<Vec<f32>, String> {
     let source = utils::range_source::RangeStreamSource::new(url.to_string(), None, None)
@@ -139,10 +157,10 @@ pub async fn analyse(ids: &[String], paths: &Paths, budget: usize) -> Result<Pro
     // Reading the store and the labels is synchronous file I/O, and both files
     // grow with the library, so neither belongs on the async executor — same
     // reasoning as the download/decode below.
-    let mut store = tokio::task::block_in_place(|| VectorStore::load(&paths.store, N_STYLES))
+    let mut store = run_blocking(|| VectorStore::load(&paths.store, N_STYLES))
         .map_err(|e| format!("vector store: {e}"))?;
     let mut labels =
-        tokio::task::block_in_place(|| server::mixes::load_labels(&paths.labels));
+        run_blocking(|| server::mixes::load_labels(&paths.labels));
     let todo: Vec<&String> = ids.iter().filter(|id| !store.contains(id)).collect();
     let mut progress = Progress {
         remaining: todo.len(),
@@ -192,7 +210,7 @@ pub async fn analyse(ids: &[String], paths: &Paths, budget: usize) -> Result<Pro
         // Downloading and decoding are both blocking and neither belongs on
         // the async executor, which on desktop also drives the UI.
         let id_owned = id.clone();
-        let result = tokio::task::block_in_place(|| analyse_url(&mut embedder, &url));
+        let result = run_blocking(|| analyse_url(&mut embedder, &url));
         match result {
             Ok(style) => {
                 match store.insert(id_owned.clone(), style) {

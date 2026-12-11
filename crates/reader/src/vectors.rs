@@ -68,6 +68,10 @@ pub enum StoreError {
     Truncated,
     /// A vector of a different width than the rest of the store.
     WrongWidth { expected: usize, got: usize },
+    /// The file exists but could not be read (permissions, a locked file, a
+    /// failing disk). Distinct from a missing file: treating it as empty would
+    /// let the next save overwrite a store that may be perfectly good.
+    Io(String),
 }
 
 impl std::fmt::Display for StoreError {
@@ -82,6 +86,7 @@ impl std::fmt::Display for StoreError {
             StoreError::WrongWidth { expected, got } => {
                 write!(f, "vector has {got} dimensions, store has {expected}")
             }
+            StoreError::Io(m) => write!(f, "vector store could not be read: {m}"),
         }
     }
 }
@@ -256,9 +261,21 @@ impl VectorStore {
 
     /// Read a store, treating a missing file as an empty one — the normal
     /// state before anything has been analysed.
+    ///
+    /// A file whose vectors are not `dim` wide (`dim` of 0 skips the check) is
+    /// discarded with a warning, as a stale one is, rather than mixed with
+    /// vectors of the width the caller works in. Any other read failure is an
+    /// error, not an empty store.
     pub fn load(path: &Path, dim: usize) -> Result<Self, StoreError> {
         match std::fs::read(path) {
             Ok(bytes) => match Self::from_bytes(&bytes) {
+                Ok(store) if dim != 0 && store.dim != dim => {
+                    tracing::warn!(
+                        "vector store has {}-dimensional vectors, expected {dim}; discarding it",
+                        store.dim
+                    );
+                    Ok(Self::new(dim))
+                }
                 // Stale, not broken: start again rather than refuse. The work
                 // to rebuild is real but it is work the machine can do on its
                 // own, and serving recommendations from vectors that mean
@@ -271,7 +288,11 @@ impl VectorStore {
                 }
                 other => other,
             },
-            Err(_) => Ok(Self::new(dim)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::new(dim)),
+            Err(e) => {
+                tracing::warn!("could not read vector store {}: {e}", path.display());
+                Err(StoreError::Io(e.to_string()))
+            }
         }
     }
 
@@ -454,6 +475,31 @@ mod tests {
         let loaded = VectorStore::load(&path, 4).expect("stale is not an error");
         assert!(loaded.is_empty(), "stale vectors were kept");
         assert_eq!(loaded.dim(), 4);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_store_of_another_width_is_discarded_not_mixed() {
+        let dir = std::env::temp_dir().join("kopuz-vectors-width-test");
+        let path = dir.join("vectors.bin");
+        let _ = std::fs::create_dir_all(&dir);
+        std::fs::write(&path, store_of(5, 4).to_bytes()).unwrap();
+
+        let loaded = VectorStore::load(&path, 8).expect("a width mismatch is not an error");
+        assert!(loaded.is_empty(), "vectors of the wrong width were kept");
+        assert_eq!(loaded.dim(), 8);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unreadable_path_is_an_error_not_an_empty_store() {
+        // A directory exists but cannot be read as a file.
+        let dir = std::env::temp_dir().join("kopuz-vectors-unreadable-test");
+        let _ = std::fs::create_dir_all(&dir);
+        assert!(matches!(
+            VectorStore::load(&dir, 4),
+            Err(StoreError::Io(_))
+        ));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

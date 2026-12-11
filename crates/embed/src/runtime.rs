@@ -54,6 +54,29 @@ pub fn download_url() -> Option<String> {
     })
 }
 
+/// SHA-256 of the archive [`asset_name`] names, as lowercase hex.
+///
+/// The archive is unpacked into a native library the app then loads, so it must
+/// be checked before extraction. These were computed from the downloaded
+/// 1.28.0 release assets and match the digests GitHub publishes for them.
+/// Bumping [`VERSION`] means replacing every value here.
+pub fn asset_sha256() -> Option<&'static str> {
+    let hash = if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+        "abef733dacbe2f571547a7150b479b5cb9cc0df22f96c24983a42cadb1b4f8bc"
+    } else if cfg!(all(target_os = "windows", target_arch = "aarch64")) {
+        "cbe4547463ece092b505c3581376ed5896d22b5429f39d5e645e425ecdd369ad"
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        "a3e1b79d7bb1bf09696ce675f49e4064e6c81f6202b8225624fff0e93f8d6407"
+    } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        "e15ff8b5d85afe6c144d97c6fd432254bf76a219daaf17658087d6ecb3e8f0bb"
+    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        "1268b359718099bde2cedb55787f182a130067bc4f31e8c88478c445b850d3d8"
+    } else {
+        return None;
+    };
+    Some(hash)
+}
+
 /// File name of the shared library inside that archive.
 pub fn library_name() -> &'static str {
     if cfg!(target_os = "windows") {
@@ -85,6 +108,15 @@ mod tests {
         );
         assert!(url.ends_with(".zip") || url.ends_with(".tgz"), "{url}");
         assert!(url.contains(VERSION));
+    }
+
+    #[test]
+    fn every_published_platform_has_a_pinned_hash() {
+        assert_eq!(asset_name().is_some(), asset_sha256().is_some());
+        if let Some(hash) = asset_sha256() {
+            assert_eq!(hash.len(), 64);
+            assert!(hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+        }
     }
 
     #[test]

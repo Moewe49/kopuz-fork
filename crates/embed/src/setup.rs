@@ -299,6 +299,25 @@ pub async fn ensure(progress: Arc<Mutex<SetupProgress>>) -> Result<(), String> {
             finish(&progress, Some(e.clone()));
             return Err(e);
         }
+        // The archive yields a native library the app then loads, so it is
+        // checked against the pinned hash before anything is unpacked. A
+        // missing pin counts as a mismatch: unverified code is never loaded.
+        let expected = crate::runtime::asset_sha256();
+        let archive_for_hash = archive.clone();
+        let verified = tokio::task::spawn_blocking(move || {
+            crate::model::sha256_file(&archive_for_hash)
+                .ok()
+                .zip(expected)
+                .is_some_and(|(got, want)| got == want)
+        })
+        .await
+        .unwrap_or(false);
+        if !verified {
+            let _ = tokio::fs::remove_file(&archive).await;
+            let msg = "the downloaded ONNX Runtime did not match its checksum".to_string();
+            finish(&progress, Some(msg.clone()));
+            return Err(msg);
+        }
         // Archive parsing is blocking CPU work and must not sit on the
         // executor that also drives the UI.
         let archive_for_task = archive.clone();
