@@ -1,6 +1,12 @@
 //! OPML import and export of podcast subscriptions.
 
+use std::collections::HashSet;
+
 use config::podcast::Subscription;
+use quick_xml::Reader;
+use quick_xml::events::{BytesStart, Event};
+
+use super::url_policy::{check_media_url, host_of, normalize_feed_url};
 
 /// Larger files are rejected unread (4 MiB).
 pub const MAX_OPML_BYTES: usize = 4 * 1024 * 1024;
@@ -36,8 +42,101 @@ pub enum OpmlError {
 /// * Attribute values are XML-unescaped (`&amp;` in a URL becomes `&`).
 /// * At most [`MAX_OPML_FEEDS`] feeds are returned.
 pub fn parse_opml(xml: &[u8]) -> Result<Vec<OpmlFeed>, OpmlError> {
-    let _ = xml;
-    todo!("SP-R6")
+    if xml.len() > MAX_OPML_BYTES {
+        return Err(OpmlError::TooLarge);
+    }
+    let text = std::str::from_utf8(xml)
+        .map_err(|e| OpmlError::Malformed(format!("invalid UTF-8: {e}")))?;
+    let mut reader = Reader::from_str(text);
+    let mut feeds: Vec<OpmlFeed> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut root_seen = false;
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
+                let local = e.local_name();
+                let name: &[u8] = local.as_ref();
+                if !root_seen {
+                    root_seen = true;
+                    if name != b"opml" {
+                        return Err(OpmlError::NotOpml);
+                    }
+                    continue;
+                }
+                if name != b"outline" || feeds.len() >= MAX_OPML_FEEDS {
+                    continue;
+                }
+                let attrs = outline_attrs(&e);
+                // Outlines without `xmlUrl` are folders, not feeds.
+                let Some(xml_url) = attrs.xml_url else {
+                    continue;
+                };
+                let Ok(xml_url) = normalize_feed_url(&xml_url) else {
+                    continue;
+                };
+                if !seen.insert(xml_url.clone()) {
+                    continue; // duplicate after normalisation: first wins
+                }
+                let title = [attrs.title, attrs.text]
+                    .into_iter()
+                    .flatten()
+                    .find(|t| !t.is_empty())
+                    .or_else(|| host_of(&xml_url))
+                    .unwrap_or_else(|| xml_url.clone());
+                let html_url = attrs.html_url.and_then(|h| check_media_url(&h).ok());
+                feeds.push(OpmlFeed {
+                    title,
+                    xml_url,
+                    html_url,
+                });
+            }
+            Ok(Event::Eof) => break,
+            Err(e) => return Err(OpmlError::Malformed(e.to_string())),
+            _ => {}
+        }
+    }
+    if !root_seen {
+        return Err(OpmlError::NotOpml);
+    }
+    Ok(feeds)
+}
+
+/// Relevant attributes of an `<outline>` element, XML-unescaped. An attribute
+/// that fails to unescape counts as absent.
+struct OutlineAttrs {
+    xml_url: Option<String>,
+    title: Option<String>,
+    text: Option<String>,
+    html_url: Option<String>,
+}
+
+fn outline_attrs(e: &BytesStart<'_>) -> OutlineAttrs {
+    let mut attrs = OutlineAttrs {
+        xml_url: None,
+        title: None,
+        text: None,
+        html_url: None,
+    };
+    for attr in e.attributes() {
+        let Ok(attr) = attr else { continue };
+        // Attribute names are matched case-insensitively on their local part.
+        let local = attr.key.local_name();
+        let key: &[u8] = local.as_ref();
+        let Ok(value) = attr.unescape_value() else {
+            continue;
+        };
+        if key.eq_ignore_ascii_case(b"xmlurl") {
+            attrs.xml_url = Some(value.into_owned());
+        } else if key.eq_ignore_ascii_case(b"title") {
+            attrs.title = Some(value.into_owned());
+        } else if key.eq_ignore_ascii_case(b"text") {
+            attrs.text = Some(value.into_owned());
+        } else if key.eq_ignore_ascii_case(b"htmlurl") {
+            attrs.html_url = Some(value.into_owned());
+        }
+    }
+    attrs
 }
 
 /// OPML 2.0 document for `feeds`: XML declaration, `<opml version="2.0">`,
@@ -47,8 +146,43 @@ pub fn parse_opml(xml: &[u8]) -> Result<Vec<OpmlFeed>, OpmlError> {
 /// XML-escaped (`& < > " '`). Output is deterministic (no timestamps), indented
 /// with two spaces per level, ends with a newline.
 pub fn write_opml(title: &str, feeds: &[OpmlFeed]) -> String {
-    let _ = (title, feeds);
-    todo!("SP-R6")
+    let mut out = String::with_capacity(128 + feeds.len() * 160);
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<opml version=\"2.0\">\n");
+    out.push_str("  <head>\n    <title>");
+    push_escaped(&mut out, title);
+    out.push_str("</title>\n  </head>\n  <body>\n");
+    for feed in feeds {
+        out.push_str("    <outline type=\"rss\" text=\"");
+        push_escaped(&mut out, &feed.title);
+        out.push_str("\" title=\"");
+        push_escaped(&mut out, &feed.title);
+        out.push_str("\" xmlUrl=\"");
+        push_escaped(&mut out, &feed.xml_url);
+        out.push('"');
+        if let Some(html) = &feed.html_url {
+            out.push_str(" htmlUrl=\"");
+            push_escaped(&mut out, html);
+            out.push('"');
+        }
+        out.push_str("/>\n");
+    }
+    out.push_str("  </body>\n</opml>\n");
+    out
+}
+
+/// Appends `s` with the five predefined XML entities escaped (`& < > " '`).
+/// Any other character (including non-ASCII) is written as-is.
+fn push_escaped(out: &mut String, s: &str) {
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(c),
+        }
+    }
 }
 
 /// Export helper: the feed as OPML sees it.
