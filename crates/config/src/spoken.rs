@@ -88,29 +88,46 @@ impl Default for SpokenSettings {
 /// `speed` rounded to the nearest [`SPEED_STEP`] and clamped to
 /// [`MIN_SPEED`]..=[`MAX_SPEED`]. NaN gives 1.0; ±infinity clamps.
 pub fn clamp_speed(speed: f32) -> f32 {
-    let _ = speed;
-    todo!("SP-C1: round to the 0.05 grid, clamp, NaN -> 1.0")
+    if speed.is_nan() {
+        return 1.0;
+    }
+    let rounded = (speed / SPEED_STEP).round() * SPEED_STEP;
+    rounded.clamp(MIN_SPEED, MAX_SPEED)
 }
 
 /// Label for the speed chip: `"1×"`, `"1.25×"`, `"1.5×"`, `"0.5×"`, `"3×"`.
 /// Shortest form without trailing zeros; the sign is U+00D7.
 pub fn format_speed(speed: f32) -> String {
-    let _ = speed;
-    todo!("SP-C1")
+    // Speeds live on the 0.05 grid, so two decimals is the exact shortest form.
+    let s = format!("{:.2}", speed);
+    let s = s.trim_end_matches('0');
+    let s = s.trim_end_matches('.');
+    format!("{s}\u{d7}")
 }
 
 /// The first preset strictly above `current`; after the last one, wraps to the first.
 pub fn next_speed_preset(current: f32) -> f32 {
-    let _ = current;
-    todo!("SP-C1")
+    for preset in SPEED_PRESETS {
+        if preset > current {
+            return preset;
+        }
+    }
+    SPEED_PRESETS[0]
 }
 
 /// Position after a skip button: `position + delta`, never below 0 and, when the
 /// duration is known (`> 0`), never beyond `duration - 1` (so a long skip does
 /// not silently finish the item).
 pub fn skip_target(position_secs: u64, delta_secs: i64, duration_secs: Option<u64>) -> u64 {
-    let _ = (position_secs, delta_secs, duration_secs);
-    todo!("SP-C1")
+    let moved = if delta_secs >= 0 {
+        position_secs.saturating_add(delta_secs as u64)
+    } else {
+        position_secs.saturating_sub(delta_secs.unsigned_abs())
+    };
+    match duration_secs {
+        Some(duration) if duration > 0 => moved.min(duration - 1),
+        _ => moved,
+    }
 }
 
 // --- naming one spoken item --------------------------------------------------
@@ -155,22 +172,57 @@ impl SpokenRef {
 
     /// Canonical string form, see the table above.
     pub fn to_key(&self) -> String {
-        todo!("SP-C2")
+        let kind = match self.kind {
+            SpokenKind::Podcast => "podcast",
+            SpokenKind::Audiobook => "book",
+        };
+        format!("spoken:{kind}:{}:{}", self.container, self.item)
     }
 
     /// Inverse of [`to_key`](Self::to_key). `None` for anything that is not exactly
     /// that shape: wrong prefix, wrong number of parts, invalid ids, non-numeric
     /// audiobook file index, trailing text.
     pub fn parse(s: &str) -> Option<SpokenRef> {
-        let _ = s;
-        todo!("SP-C2")
+        let mut parts = s.split(':');
+        let (Some(prefix), Some(kind), Some(container), Some(item)) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            return None;
+        };
+        if parts.next().is_some() || prefix != "spoken" {
+            return None;
+        }
+        if !is_valid_spoken_id(container) || !is_valid_spoken_id(item) {
+            return None;
+        }
+        match kind {
+            "podcast" => Some(SpokenRef {
+                kind: SpokenKind::Podcast,
+                container: container.to_string(),
+                item: item.to_string(),
+            }),
+            "book" => {
+                if !item.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                Some(SpokenRef {
+                    kind: SpokenKind::Audiobook,
+                    container: container.to_string(),
+                    item: item.to_string(),
+                })
+            }
+            _ => None,
+        }
     }
 }
 
 /// `[A-Za-z0-9_-]{1,64}`: safe as a file-name component and inside a [`SpokenRef`].
 pub fn is_valid_spoken_id(id: &str) -> bool {
-    let _ = id;
-    todo!("SP-C2")
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 // --- on-disk layout ----------------------------------------------------------
@@ -195,27 +247,35 @@ pub struct SpokenPaths {
 impl SpokenPaths {
     /// `profile_dir` is `ProfilePaths::dir`.
     pub fn new(profile_dir: &Path) -> Self {
-        let _ = profile_dir;
-        todo!("SP-C3")
+        let dir = profile_dir.join("spoken");
+        Self {
+            dir: dir.clone(),
+            subscriptions: dir.join("subscriptions.json"),
+            progress: dir.join("progress.json"),
+            episodes_dir: dir.join("episodes"),
+        }
     }
 
     /// `episodes/<feed_id>.json`; `None` when `feed_id` is not a valid id.
     pub fn episodes_file(&self, feed_id: &str) -> Option<PathBuf> {
-        let _ = feed_id;
-        todo!("SP-C3")
+        if !is_valid_spoken_id(feed_id) {
+            return None;
+        }
+        Some(self.episodes_dir.join(format!("{feed_id}.json")))
     }
 
     /// The shared audiobook library file: `<config_dir>/audiobooks.json`.
     pub fn audiobook_library(config_dir: &Path) -> PathBuf {
-        let _ = config_dir;
-        todo!("SP-C3")
+        config_dir.join("audiobooks.json")
     }
 
     /// Where `episode_file_name` output for one feed goes:
     /// `<root>/<profile_id>/<feed_id>`. `None` unless both ids are valid.
     pub fn download_dir(root: &Path, profile_id: &str, feed_id: &str) -> Option<PathBuf> {
-        let _ = (root, profile_id, feed_id);
-        todo!("SP-C3")
+        if !is_valid_spoken_id(profile_id) || !is_valid_spoken_id(feed_id) {
+            return None;
+        }
+        Some(root.join(profile_id).join(feed_id))
     }
 }
 
@@ -275,15 +335,29 @@ pub enum StoreError {
 /// into a `serde_json::Value` first: a top-level `"version"` number greater than
 /// [`STORE_VERSION`] is `TooNew(version)` whatever `T` is.
 pub fn load_or_default<T: DeserializeOwned + Default>(path: &Path) -> Result<T, StoreError> {
-    let _ = path;
-    todo!("SP-C4")
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(T::default()),
+        Err(e) => return Err(StoreError::Io(e)),
+    };
+    let value: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| StoreError::Corrupt(e.to_string()))?;
+    if let Some(version) = value.get("version").and_then(serde_json::Value::as_u64) {
+        if version > u64::from(STORE_VERSION) {
+            return Err(StoreError::TooNew(version as u32));
+        }
+    }
+    serde_json::from_value(value).map_err(|e| StoreError::Corrupt(e.to_string()))
 }
 
 /// Pretty-prints `value` to `path` with `atomic::write_atomic`, creating parent
 /// directories first.
 pub fn save_json<T: Serialize>(path: &Path, value: &T) -> Result<(), StoreError> {
-    let _ = (path, value);
-    todo!("SP-C4")
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(StoreError::Io)?;
+    }
+    let data = serde_json::to_vec_pretty(value).map_err(|e| StoreError::Corrupt(e.to_string()))?;
+    crate::atomic::write_atomic(path, data).map_err(StoreError::Io)
 }
 
 #[cfg(test)]
