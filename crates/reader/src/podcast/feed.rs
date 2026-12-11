@@ -316,11 +316,11 @@ impl State {
             return Ok(());
         }
         self.on_attributes(e);
-        if self.capture.is_none() {
-            if let Some(field) = self.classify() {
-                self.capture = Some((depth, field));
-                self.text.clear();
-            }
+        if self.capture.is_none()
+            && let Some(field) = self.classify()
+        {
+            self.capture = Some((depth, field));
+            self.text.clear();
         }
         Ok(())
     }
@@ -410,10 +410,10 @@ impl State {
             }
             "link" if self.is_atom => {
                 let rel = attr(e, "rel").unwrap_or_default();
-                if rel.is_empty() || rel.eq_ignore_ascii_case("alternate") {
-                    if let Some(href) = attr(e, "href").and_then(|h| check_media_url(&h).ok()) {
-                        set_once(&mut self.channel.link, href);
-                    }
+                if (rel.is_empty() || rel.eq_ignore_ascii_case("alternate"))
+                    && let Some(href) = attr(e, "href").and_then(|h| check_media_url(&h).ok())
+                {
+                    set_once(&mut self.channel.link, href);
                 }
             }
             _ => {}
@@ -450,10 +450,10 @@ impl State {
             if let Some(img) = attr(e, "href").and_then(|h| check_image_url(&h)) {
                 set_once(&mut item.image, img);
             }
-        } else if name == "podcast:chapters" {
-            if let Some(url) = attr(e, "url").and_then(|u| check_media_url(&u).ok()) {
-                set_once(&mut item.chapters_url, url);
-            }
+        } else if name == "podcast:chapters"
+            && let Some(url) = attr(e, "url").and_then(|u| check_media_url(&u).ok())
+        {
+            set_once(&mut item.chapters_url, url);
         }
     }
 
@@ -486,12 +486,12 @@ impl State {
 
     fn end(&mut self) {
         let depth = self.stack.len();
-        if let Some((d, field)) = self.capture {
-            if d == depth {
-                self.capture = None;
-                let raw = std::mem::take(&mut self.text);
-                self.commit(field, &raw);
-            }
+        if let Some((d, field)) = self.capture
+            && d == depth
+        {
+            self.capture = None;
+            let raw = std::mem::take(&mut self.text);
+            self.commit(field, &raw);
         }
         if self.item_depth == Some(depth) {
             self.item_depth = None;
@@ -531,41 +531,23 @@ impl State {
         let Some(item) = self.item.as_mut() else {
             return;
         };
-        let number = || raw.trim().parse::<u32>().ok();
+        let number = raw.trim().parse::<u32>().ok();
         match field {
             Field::ItTitle => set_once(&mut item.title, plain_text(raw, MAX_TITLE_CHARS)),
             Field::ItGuid => {
                 let guid: String = raw.trim().chars().take(MAX_GUID_CHARS).collect();
                 set_once(&mut item.guid, guid);
             }
-            Field::ItPubDate => {
-                if item.published.is_none() {
-                    item.published = parse_feed_date(raw);
-                }
-            }
-            Field::ItUpdated => {
-                if item.updated.is_none() {
-                    item.updated = parse_feed_date(raw);
-                }
-            }
+            Field::ItPubDate => item.published = item.published.or_else(|| parse_feed_date(raw)),
+            Field::ItUpdated => item.updated = item.updated.or_else(|| parse_feed_date(raw)),
             Field::ItDescription => set_once(&mut item.descriptions[0], long_text(raw)),
             Field::ItItunesSummary => set_once(&mut item.descriptions[1], long_text(raw)),
             Field::ItContentEncoded => set_once(&mut item.descriptions[2], long_text(raw)),
             Field::ItDuration => {
-                if item.duration.is_none() {
-                    item.duration = parse_itunes_duration(raw);
-                }
+                item.duration = item.duration.or_else(|| parse_itunes_duration(raw))
             }
-            Field::ItEpisode => {
-                if item.episode.is_none() {
-                    item.episode = number();
-                }
-            }
-            Field::ItSeason => {
-                if item.season.is_none() {
-                    item.season = number();
-                }
-            }
+            Field::ItEpisode => item.episode = item.episode.or(number),
+            Field::ItSeason => item.season = item.season.or(number),
             Field::ItExplicit => item.explicit = item.explicit || is_truthy_explicit(raw),
             _ => {}
         }
