@@ -23,8 +23,246 @@
 ///
 /// Linear time; never panics.
 pub fn plain_text(input: &str, max_chars: usize) -> String {
-    let _ = (input, max_chars);
-    todo!("SP-R3")
+    if max_chars == 0 {
+        return String::new();
+    }
+    let raw = strip_markup(input);
+    let body = normalise_whitespace(&raw);
+    let chars = body.chars().count();
+    if chars <= max_chars {
+        return body;
+    }
+    let mut out: String = body.chars().take(max_chars - 1).collect();
+    out.push('\u{2026}');
+    out
+}
+
+/// Removes tags, comments and `<script>`/`<style>` content; decodes entities.
+/// Returns raw text (whitespace and control characters not yet normalised).
+fn strip_markup(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let len = bytes.len();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0usize;
+    while i < len {
+        let b = bytes[i];
+        if b == b'<' && i + 1 < len {
+            let c = bytes[i + 1];
+            if c.is_ascii_alphabetic() || c == b'/' || c == b'!' || c == b'?' {
+                i = consume_tag(input, i, &mut out);
+                continue;
+            }
+        }
+        if b == b'&' {
+            match decode_entity(input, i) {
+                Some((Entity::Named(text), next)) => {
+                    out.push_str(text);
+                    i = next;
+                }
+                Some((Entity::Char(ch), next)) => {
+                    out.push(ch);
+                    i = next;
+                }
+                None => {
+                    out.push('&');
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        // Copy one UTF-8 char (the branches above only match ASCII lead bytes).
+        let ch = input[i..].chars().next().unwrap_or('\u{fffd}');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// Consumes the tag (or comment / script element) starting at `start`;
+/// appends the newline it produces, if any, and returns the new index.
+fn consume_tag(input: &str, start: usize, out: &mut String) -> usize {
+    let rest = &input[start..];
+    let bytes = rest.as_bytes();
+    // Comment: ends at `-->` (or at the end of the input).
+    if rest.starts_with("<!--") {
+        return match rest.find("-->") {
+            Some(p) => start + p + 3,
+            None => input.len(),
+        };
+    }
+    // Tag end: the first `>` outside quotes.
+    let mut j = 1usize;
+    let mut quote: Option<u8> = None;
+    while j < bytes.len() {
+        let b = bytes[j];
+        match quote {
+            Some(q) => {
+                if b == q {
+                    quote = None;
+                }
+            }
+            None => {
+                if b == b'\'' || b == b'"' {
+                    quote = Some(b);
+                } else if b == b'>' {
+                    break;
+                }
+            }
+        }
+        j += 1;
+    }
+    if j >= bytes.len() {
+        return input.len(); // unterminated tag: consume the rest
+    }
+    let inner = &rest[1..j]; // between `<` and `>`
+    let closing = inner.starts_with('/');
+    // Tag name: alphanumerics (plus `-`/`_`), lowercased; stops at whitespace,
+    // `/` or quotes, so `<a title="x">` yields "a" and `<h1>` yields "h1".
+    let name_src = if closing { &inner[1..] } else { inner };
+    let mut k = 0usize;
+    while k < name_src.len() {
+        let c = name_src.as_bytes()[k];
+        if c.is_ascii_alphanumeric() || c == b'-' || c == b'_' {
+            k += 1;
+        } else {
+            break;
+        }
+    }
+    let name = name_src[..k].to_ascii_lowercase();
+    if closing {
+        match name.as_str() {
+            "div" | "li" | "tr" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => out.push('\n'),
+            "p" => out.push_str("\n\n"),
+            _ => {}
+        }
+    } else if name == "script" || name == "style" {
+        // Drop the element content up to and including its closing tag.
+        let search_from = start + j + 1;
+        return match find_close_tag(&input[search_from..], &name) {
+            Some(close) => search_from + close,
+            None => input.len(),
+        };
+    } else if name == "br" {
+        out.push('\n');
+    }
+    start + j + 1
+}
+
+/// Finds `</name` (case-insensitive) in `hay`; returns the index just past
+/// the tag's `>` (or the end of `hay` if that closing tag is unterminated).
+fn find_close_tag(hay: &str, name: &str) -> Option<usize> {
+    let lower = hay.to_ascii_lowercase();
+    let mut from = 0usize;
+    while let Some(p) = lower[from..].find("</") {
+        let at = from + p;
+        let after = &lower[at + 2..];
+        if after.starts_with(name) {
+            let end = after[name.len()..]
+                .find('>')
+                .map_or(hay.len(), |q| at + 2 + name.len() + q + 1);
+            return Some(end);
+        }
+        from = at + 2;
+    }
+    None
+}
+
+enum Entity {
+    Named(&'static str),
+    Char(char),
+}
+
+const NAMED_ENTITIES: [(&str, &str); 6] = [
+    ("amp;", "&"),
+    ("lt;", "<"),
+    ("gt;", ">"),
+    ("quot;", "\""),
+    ("apos;", "'"),
+    ("nbsp;", " "),
+];
+
+/// Decodes the entity at `start` (`&…`) and returns it plus the index just
+/// past it. `None` means "keep the `&` as written" (unknown name, bare `&`,
+/// invalid numeric reference). Decoded text is never parsed again, so
+/// `&lt;script&gt;` stays literal.
+fn decode_entity(input: &str, start: usize) -> Option<(Entity, usize)> {
+    let rest = input.get(start + 1..)?;
+    if let Some(r) = rest.strip_prefix('#') {
+        let (hex, digits) = match r.as_bytes().first() {
+            Some(b'x') | Some(b'X') => (true, &r[1..]),
+            _ => (false, r),
+        };
+        let mut value: u32 = 0;
+        let mut n = 0usize;
+        while n < digits.len() {
+            let b = digits.as_bytes()[n];
+            let d = if hex {
+                (b as char).to_digit(16)
+            } else if b.is_ascii_digit() {
+                Some((b - b'0') as u32)
+            } else {
+                None
+            };
+            let Some(d) = d else { break }; // first non-digit ends the digits
+            value = value
+                .checked_mul(if hex { 16 } else { 10 })?
+                .checked_add(d)?;
+            n += 1;
+        }
+        // Needs digits and a closing `;`; 0 and surrogates are invalid.
+        if n == 0 || digits.as_bytes().get(n) != Some(&b';') || value == 0 {
+            return None;
+        }
+        let ch = char::from_u32(value)?;
+        let next = start + 2 + usize::from(hex) + n + 1;
+        return Some((Entity::Char(ch), next));
+    }
+    for (name, text) in NAMED_ENTITIES {
+        if rest.starts_with(name) {
+            return Some((Entity::Named(text), start + 1 + name.len()));
+        }
+    }
+    None
+}
+
+/// Drops control characters (except `\n`), collapses space/tab runs to one
+/// space, trims every line, collapses runs of blank lines to one and trims
+/// the whole result.
+fn normalise_whitespace(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut nl_pending = 0usize; // newlines seen, capped at 2 (one blank line)
+    let mut space_pending = false;
+    let mut at_line_start = true;
+    for ch in raw.chars() {
+        if ch == '\n' {
+            nl_pending = (nl_pending + 1).min(2);
+            space_pending = false;
+            at_line_start = true;
+            continue;
+        }
+        if ch == ' ' || ch == '\t' {
+            if !at_line_start {
+                space_pending = true;
+            }
+            continue;
+        }
+        if ch.is_control() {
+            continue;
+        }
+        if nl_pending > 0 && !out.is_empty() {
+            for _ in 0..nl_pending {
+                out.push('\n');
+            }
+        }
+        nl_pending = 0;
+        at_line_start = false;
+        if space_pending {
+            out.push(' ');
+            space_pending = false;
+        }
+        out.push(ch);
+    }
+    out
 }
 
 #[cfg(test)]
