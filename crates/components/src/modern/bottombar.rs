@@ -54,6 +54,9 @@ pub fn BottombarModern(
     let volume_percent = *volume.read() * 100.0;
     let mut ctrl = use_context::<PlayerController>();
     let nav_ctrl = use_context::<NavigationController>();
+    // `Some` only while a podcast / audiobook plays: the bar then swaps its music controls.
+    let spoken_bar = crate::spoken_bar::spoken_bar_data(&ctrl);
+    let is_spoken = spoken_bar.is_some();
     if cfg!(target_os = "android") {
         let pct = if *current_song_duration.read() > 0 {
             ((*current_song_progress.read() as f64 / *current_song_duration.read() as f64) * 100.0)
@@ -82,15 +85,25 @@ pub fn BottombarModern(
                 div { class: "flex-1 min-w-0 flex flex-col justify-center gap-0.5",
                     span { class: "text-[13px] font-semibold text-white/90 truncate leading-tight", "{current_song_title}" }
                     span { class: "text-[11px] text-slate-400 truncate leading-tight", "{current_song_artist}" }
-                    if !quality_text.is_empty() {
+                    if let Some(bar) = &spoken_bar {
+                        crate::spoken_bar::ChapterLine {
+                            chapters: bar.chapters.clone(),
+                            class: "text-[10px] text-white/40 truncate leading-tight",
+                        }
+                    } else if !quality_text.is_empty() {
                         span { class: "text-[10px] text-white/40 truncate leading-tight", "{quality_text}" }
                     }
                 }
                 div { class: "flex items-center gap-0.5 pr-1",
+                    if let Some(bar) = &spoken_bar {
+                        crate::spoken_bar::SpeedChip { speed: bar.speed }
+                        crate::spoken_bar::SkipButton { forward: false, secs: bar.skip_back_secs }
+                    } else {
                     button {
                         class: if fav { "w-10 h-10 flex items-center justify-center text-red-400 active:scale-90 transition-transform" } else { "w-10 h-10 flex items-center justify-center text-slate-400 active:scale-90 transition-transform" },
                         onclick: move |evt| { evt.stop_propagation(); toggle_favorite(ctrl.current_track_snapshot.read().clone(), favorites_store, config); },
                         i { class: if fav { "fa-solid fa-heart text-sm" } else { "fa-regular fa-heart text-sm" } }
+                    }
                     }
                     button {
                         class: "w-11 h-11 flex items-center justify-center text-white text-xl active:scale-90 transition-transform",
@@ -98,11 +111,15 @@ pub fn BottombarModern(
                         onclick: move |evt| { evt.stop_propagation(); ctrl.toggle(); },
                         i { class: if *is_playing.read() { "fa-solid fa-pause" } else { "fa-solid fa-play ml-1" } }
                     }
+                    if let Some(bar) = &spoken_bar {
+                        crate::spoken_bar::SkipButton { forward: true, secs: bar.skip_forward_secs }
+                    } else {
                     button {
                         class: "w-11 h-11 flex items-center justify-center text-white text-lg active:scale-90 transition-transform",
                         "aria-label": i18n::t("player_next"),
                         onclick: move |evt| { evt.stop_propagation(); ctrl.play_next(); },
                         i { class: "fa-solid fa-forward-step" }
+                    }
                     }
                 }
             }
@@ -137,6 +154,16 @@ pub fn BottombarModern(
 
             div {
                 class: "flex items-center gap-2 shrink-0",
+                if let Some(bar) = &spoken_bar {
+                    crate::spoken_bar::SkipButton { forward: false, secs: bar.skip_back_secs }
+                    button {
+                        class: "w-8 h-8 flex items-center justify-center rounded-full bg-white/10 hover:bg-white/20 text-white transition-all active:scale-95",
+                        "aria-label": if *is_playing.read() { i18n::t("player_pause") } else { i18n::t("play") },
+                        onclick: move |_| ctrl.toggle(),
+                        i { class: if *is_playing.read() { "fa-solid fa-pause text-xs" } else { "fa-solid fa-play text-xs ml-0.5" } }
+                    }
+                    crate::spoken_bar::SkipButton { forward: true, secs: bar.skip_forward_secs }
+                } else {
                 button {
                     class: format!("w-7 h-7 flex items-center justify-center transition-all active:scale-90 {}",
                         if *ctrl.shuffle.read() { "text-white" } else { "text-slate-500 hover:text-white" }
@@ -181,6 +208,7 @@ pub fn BottombarModern(
                         span { class: "absolute -bottom-1.5 left-1/2 -translate-x-1/2 text-[8px] font-bold leading-none", "1" }
                     }
                 }
+                }
             }
 
             div { class: "w-px h-5 bg-white/10 shrink-0" }
@@ -212,8 +240,11 @@ pub fn BottombarModern(
                 div {
                     class: "flex items-baseline gap-1.5 min-w-0",
                     span {
-                        class: "text-xs font-semibold text-white/90 truncate hover:underline cursor-pointer shrink-0 max-w-[40%]",
+                        class: if is_spoken { "text-xs font-semibold text-white/90 truncate shrink-0 max-w-[40%]" } else { "text-xs font-semibold text-white/90 truncate hover:underline cursor-pointer shrink-0 max-w-[40%]" },
                         onclick: move |_| {
+                            if is_spoken {
+                                return;
+                            }
                             let album_id = current_track_snapshot
                                 .as_ref()
                                 .map(|track| track.album_id.clone())
@@ -224,14 +255,22 @@ pub fn BottombarModern(
                     }
                     span { class: "text-white/20 text-[10px] shrink-0", "—" }
                     span {
-                        class: "text-[11px] text-slate-400 truncate min-w-0 cursor-pointer hover:underline hover:text-slate-300",
+                        class: if is_spoken { "text-[11px] text-slate-400 truncate min-w-0" } else { "text-[11px] text-slate-400 truncate min-w-0 cursor-pointer hover:underline hover:text-slate-300" },
                         onclick: move |_| {
+                            if is_spoken {
+                                return;
+                            }
                             let artist = current_song_artist.read().clone();
                             nav_ctrl.navigate_to_artist(artist);
                         },
                         "{current_song_artist}"
                     }
-                    if !quality_text.is_empty() {
+                    if let Some(bar) = &spoken_bar {
+                        crate::spoken_bar::ChapterLine {
+                            chapters: bar.chapters.clone(),
+                            class: "hidden min-[900px]:inline text-[10px] text-white/40 truncate min-w-0",
+                        }
+                    } else if !quality_text.is_empty() {
                         span {
                             class: "hidden min-[1100px]:inline text-[10px] text-white/40 whitespace-nowrap shrink-0",
                             "{quality_text}"
@@ -283,11 +322,15 @@ pub fn BottombarModern(
 
             div {
                 class: "flex items-center gap-2 shrink-0",
-                button {
-                    class: "{heart_class} w-7 h-7 flex items-center justify-center",
-                    title: if is_favorite { i18n::t("remove_from_favorites") } else { i18n::t("add_to_favorites") },
-                    onclick: move |_| toggle_favorite(ctrl.current_track_snapshot.read().clone(), favorites_store, config),
-                    i { class: "{heart_icon} text-xs" }
+                if let Some(bar) = &spoken_bar {
+                    crate::spoken_bar::SpeedChip { speed: bar.speed, down: position == PlayerBarPosition::Top }
+                } else {
+                    button {
+                        class: "{heart_class} w-7 h-7 flex items-center justify-center",
+                        title: if is_favorite { i18n::t("remove_from_favorites") } else { i18n::t("add_to_favorites") },
+                        onclick: move |_| toggle_favorite(ctrl.current_track_snapshot.read().clone(), favorites_store, config),
+                        i { class: "{heart_icon} text-xs" }
+                    }
                 }
                 div {
                     class: "flex items-center gap-1.5",
@@ -374,6 +417,7 @@ pub fn BottombarModern(
                     onclick: move |_| { let c = *is_rightbar_open.read(); is_rightbar_open.set(!c); },
                     i { class: "fa-solid fa-list text-[10px]" }
                 }
+                if !is_spoken {
                 button {
                     class: "w-7 h-7 flex items-center justify-center text-slate-500 hover:text-white transition-colors",
                     title: i18n::t("share_musicbrainz"),
@@ -395,6 +439,7 @@ pub fn BottombarModern(
                         }
                     },
                     i { class: "fa-solid fa-share-nodes text-[10px]" }
+                }
                 }
                 crate::mini_player_button::MiniPlayerButton {}
                 button {
