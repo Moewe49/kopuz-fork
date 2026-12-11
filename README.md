@@ -21,12 +21,12 @@
 Grab the latest build for your platform from the
 [**Releases**](https://github.com/Moewe49/kopuz/releases/latest) page:
 
-| Platform | File | Notes |
-|----------|------|-------|
-| **Windows** | `Kopuz-windows-portable.zip` | Unzip and run `kopuz.exe`. Kopuz fetches yt-dlp + ffmpeg itself on first launch — no extra steps. |
-| **Linux** | `Kopuz-x86_64.AppImage` | `chmod +x` then run. `install-linux.sh` pulls ffmpeg/WebKitGTK (yt-dlp is self-managed). |
-| **Android / GrapheneOS** | `Kopuz-android.apk` | Sideload it. No Google Play Services needed — works on GrapheneOS. |
-| **iOS** | — | Not yet available: the codebase has no iOS port (its mobile paths are Android-specific). The `just ios-ipa-*` recipes exist for anyone who wants to take it on. |
+| Platform                 | File                         | Notes                                                                                                                                                           |
+| ------------------------ | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Windows**              | `Kopuz-windows-portable.zip` | Unzip and run `kopuz.exe`. Kopuz fetches yt-dlp + ffmpeg itself on first launch — no extra steps.                                                               |
+| **Linux**                | `Kopuz-x86_64.AppImage`      | `chmod +x` then run. `install-linux.sh` pulls ffmpeg/WebKitGTK (yt-dlp is self-managed).                                                                        |
+| **Android / GrapheneOS** | `Kopuz-android.apk`          | Sideload it. No Google Play Services needed — works on GrapheneOS.                                                                                              |
+| **iOS**                  | —                            | Not yet available: the codebase has no iOS port (its mobile paths are Android-specific). The `just ios-ipa-*` recipes exist for anyone who wants to take it on. |
 
 > **Dependencies:** Kopuz uses **yt-dlp** (playback bot-check fallback +
 > SoundCloud search/download) and **ffmpeg** (download remux). On Windows/macOS
@@ -34,8 +34,9 @@ Grab the latest build for your platform from the
 > install. On Linux, yt-dlp is self-managed and `install-linux.sh` adds ffmpeg.
 > On mobile neither is required for normal YouTube Music / local playback.
 
-A release is produced automatically by the [`release`](.github/workflows/release.yml)
-workflow whenever a `v*` tag is pushed.
+A release is produced automatically by the
+[`release`](.github/workflows/release.yml) workflow whenever a `v*` tag is
+pushed.
 
 ## About the Name
 
@@ -98,35 +99,36 @@ utilizing the power of Rust.
   including Liked Songs and >100-track playlists — in full and fast. Pasting a
   bare public link without connecting still works but Spotify now rate-limits
   anonymous access (≈first 100 tracks). Tracks are matched on YT Music by
-  title/artist/duration; the result is a real playlist in your YT Music
-  library — playable, editable and syncable like any other. Unmatched tracks
-  are listed so nothing silently disappears. Find it under **Playlists →
-  Import from Spotify** when the YouTube Music backend is active.
-  **Setup guide:** [English](docs/spotify-import-setup.md) ·
+  title/artist/duration; the result is a real playlist in your YT Music library
+  — playable, editable and syncable like any other. Unmatched tracks are listed
+  so nothing silently disappears. Find it under **Playlists → Import from
+  Spotify** when the YouTube Music backend is active. **Setup guide:**
+  [English](docs/spotify-import-setup.md) ·
   [Deutsch](docs/spotify-import-einrichten.md) (the one field that must be
   exact: Redirect URI `http://127.0.0.1:8898/callback`).
-- **Sleep Timer**: Moon button in the player bar — pause playback
-  automatically after 15–90 minutes.
+- **Sleep Timer**: Moon button in the player bar — pause playback automatically
+  after 15–90 minutes.
 - **SoundCloud Search**: On the search page, a SoundCloud section (powered by
   `yt-dlp`) finds tracks SoundCloud-side; play them in-app, add them to any
-  playlist, or send them to the Downloads page with one click. Requires
-  `yt-dlp` on your PATH (the section hides itself otherwise).
+  playlist, or send them to the Downloads page with one click. Requires `yt-dlp`
+  on your PATH (the section hides itself otherwise).
 - **Add-to-Playlist Everywhere**: Right-click the now-playing track in the
-  player bar (or use the + on a SoundCloud row) to add it to a playlist —
-  local or server (Jellyfin / Subsonic / YouTube Music).
-- **Robust Playback**: When YouTube escalates a signed-in session to a
-  "confirm you're not a bot" check and the native stream paths fail, kopuz
-  automatically falls back to a local `yt-dlp` resolve (using your cookies) so
-  playback keeps working. yt-dlp is only used as a fallback — binary-free
-  installs are unaffected.
+  player bar (or use the + on a SoundCloud row) to add it to a playlist — local
+  or server (Jellyfin / Subsonic / YouTube Music).
+- **Robust Playback**: When YouTube escalates a signed-in session to a "confirm
+  you're not a bot" check and the native stream paths fail, kopuz automatically
+  falls back to a local `yt-dlp` resolve (using your cookies) so playback keeps
+  working. yt-dlp is only used as a fallback — binary-free installs are
+  unaffected.
 - **Listening Logs**: Tracks play counts locally so you can see what you
   actually listen to most.
 - **Scrobbling**: Scrobble to ListenBrainz. For Jellyfin users,
   [jellyfin-plugin-listenbrainz] is recommended if you use multiple clients.
 - **Language Support**: UI available in English, Russian, German, French,
-  Spanish, Italian, Turkish, Ukrainian, Polish, Arabic, Greek, Hebrew, Hungarian,
-  Indonesian, Japanese, Korean, Romanian, Brazilian Portuguese, Toki Pona, and
-  Simplified Chinese with a streamlined experience for adding new languages.
+  Spanish, Italian, Turkish, Ukrainian, Polish, Arabic, Greek, Hebrew,
+  Hungarian, Indonesian, Japanese, Korean, Romanian, Brazilian Portuguese, Toki
+  Pona, and Simplified Chinese with a streamlined experience for adding new
+  languages.
 - **High Performance**: Heavy background processing and an optimized library
   scanner ensure the app opens instantly, runs smoothly, and skips previously
   indexed files quickly.
@@ -269,8 +271,8 @@ sudo ln -s /usr/lib/webkit2gtk-4.1/WebKitGPUProcess /usr/libexec/webkit2gtk-4.1/
 
 ### Android / GrapheneOS
 
-CI builds a sideloadable APK on every push (GitHub Actions → **mobile**
-workflow → `kopuz-android-apk` artifact), or build locally:
+CI builds a sideloadable APK on every push (GitHub Actions → **mobile** workflow
+→ `kopuz-android-apk` artifact), or build locally:
 
 ```bash
 # Needs: Android SDK + NDK, JDK 17, rustup target aarch64-linux-android,
@@ -279,12 +281,11 @@ just android-patch
 # APK lands in target/dx/kopuz/release/android/app/app/build/outputs/apk/debug/
 ```
 
-Install by sideloading (`adb install kopuz.apk` or open the APK on the
-device). **GrapheneOS works out of the box**: Kopuz uses plain AOSP
-media APIs (MediaSession, foreground media service, system WebView) and
-has **no Google Play Services dependency** — no sandboxed Play services
-needed. Sign-in for YouTube Music on mobile uses the same cookie-based
-session as desktop.
+Install by sideloading (`adb install kopuz.apk` or open the APK on the device).
+**GrapheneOS works out of the box**: Kopuz uses plain AOSP media APIs
+(MediaSession, foreground media service, system WebView) and has **no Google
+Play Services dependency** — no sandboxed Play services needed. Sign-in for
+YouTube Music on mobile uses the same cookie-based session as desktop.
 
 ### iOS
 
@@ -461,13 +462,13 @@ The setup dialog offers these methods:
 - **Paste cookies** (all platforms — **the signed-in path on Windows**) — copy
   the `Cookie` request header from a signed-in music.youtube.com tab (F12 →
   Network → click any request → Request Headers → Cookie) and paste it into the
-  dialog; a Netscape `cookies.txt` export (yt-dlp style) works too. There's
-  also a one-click **Import from Firefox** button that reads your signed-in
-  YouTube session straight from Firefox/LibreWolf. Cookies are validated
-  against YT before the server is saved, and the session is then kept alive
-  over HTTP like any other sign-in. This route sidesteps both Windows blockers
-  (Google's blank ServiceLogin page in fresh profiles, and Chrome 127+
-  App-Bound Encryption) because your browser already decrypted the cookies.
+  dialog; a Netscape `cookies.txt` export (yt-dlp style) works too. There's also
+  a one-click **Import from Firefox** button that reads your signed-in YouTube
+  session straight from Firefox/LibreWolf. Cookies are validated against YT
+  before the server is saved, and the session is then kept alive over HTTP like
+  any other sign-in. This route sidesteps both Windows blockers (Google's blank
+  ServiceLogin page in fresh profiles, and Chrome 127+ App-Bound Encryption)
+  because your browser already decrypted the cookies.
 
 - **Continue without signing in (anonymous)** — no sign-in, no cookies. You can
   **browse, search, open artist/album/playlist pages, start mix radio, and play
