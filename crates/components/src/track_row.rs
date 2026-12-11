@@ -703,7 +703,7 @@ pub fn TrackRow(
                         } else {
                             "w-4 h-4 rounded border border-white/20 bg-white/5 hover:border-white/50 transition-colors"
                         },
-                        aria_label: if is_selected { "Deselect track" } else { "Select track" },
+                        aria_label: if is_selected { i18n::t("deselect_track") } else { i18n::t("select_track") },
                         onclick: move |evt| {
                             evt.stop_propagation();
                             handle_select_click(is_selected, is_selection_mode, on_select);

@@ -688,3 +688,12 @@ profile_switch_to = Wechseln zu
 profile_name_empty = Der Name darf nicht leer sein.
 profile_action_failed = Profil konnte nicht geändert werden: { $error }
 profile_busy = Bitte warte, bis der Profilwechsel abgeschlossen ist.
+
+# Player controls (accessible labels)
+player_previous = Zurück
+player_pause = Pause
+player_next = Weiter
+player_fullscreen = Vollbild
+deselect_all_tracks = Alle Titel abwählen
+select_track = Titel auswählen
+deselect_track = Titel abwählen
