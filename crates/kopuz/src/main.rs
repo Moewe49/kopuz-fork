@@ -151,7 +151,7 @@ struct AvailableUpdate {
     installer_url: Option<String>,
     /// Lower-case hex SHA-256 of that asset, when the GitHub API reported one.
     /// The API-free redirect fallback has no digest source, so it is `None`
-    /// there and the download cannot be verified.
+    /// there and the update is refused (never installed unverified).
     installer_sha256: Option<String>,
 }
 
@@ -499,8 +499,13 @@ fn start_update(
                     verified
                 }
                 None => {
-                    tracing::warn!("[update] no digest available; installing unverified");
-                    true
+                    // The API-free redirect fallback has no checksum source.
+                    // Refuse rather than install code that was never verified;
+                    // the next check through the API will carry a digest.
+                    tracing::error!("[update] no digest available; refusing to install");
+                    let _ = std::fs::remove_file(&dest);
+                    let _ = std::fs::remove_file(staged_marker_path(&dest));
+                    false
                 }
             };
         if ok {
