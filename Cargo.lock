@@ -3251,6 +3251,7 @@ dependencies = [
  "reader",
  "reqwest 0.13.4",
  "scrobble",
+ "serde",
  "serde_json",
  "server",
  "tokio",

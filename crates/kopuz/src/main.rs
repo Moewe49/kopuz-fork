@@ -2688,6 +2688,14 @@ fn App() -> Element {
     #[cfg(not(target_arch = "wasm32"))]
     let mut did_check_updates = use_signal(|| false);
     let mut auto_switched_to_offline = use_signal(|| false);
+    // Podcast / audiobook state of the active profile (subscriptions, episodes,
+    // progress, books). The player controller reads it from context, so it must
+    // exist before the controller is built.
+    #[cfg(not(target_arch = "wasm32"))]
+    let spoken_store = hooks::use_spoken::use_spoken(profile_store, config_dir, config);
+    #[cfg(target_arch = "wasm32")]
+    let spoken_store = hooks::use_spoken::use_spoken_web(config);
+    use_context_provider(move || spoken_store);
     let mut ctrl = hooks::use_player_controller(
         player,
         is_playing,
