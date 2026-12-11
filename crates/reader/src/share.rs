@@ -429,7 +429,10 @@ fn decode_v1(bytes: &[u8]) -> Result<SharedPlaylist, String> {
         if line.trim().is_empty() {
             continue;
         }
-        let (tag, rest) = line.split_at(1);
+        // Split after the first *character*: `split_at(1)` panics when a pasted
+        // (untrusted) line starts with a multi-byte character.
+        let tag_len = line.chars().next().map_or(0, char::len_utf8);
+        let (tag, rest) = line.split_at(tag_len);
         match tag {
             "y" => tracks.push(portable(format!("ytmusic:{}", unescape_v1(rest)))),
             "s" => tracks.push(portable(format!("soundcloud:{}", unescape_v1(rest)))),

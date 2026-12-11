@@ -7,6 +7,15 @@ use std::sync::Arc;
 use std::time::Duration;
 use tracing;
 
+/// Upper bound for a single downloaded cover image.
+const MAX_COVER_BYTES: u64 = 20 * 1024 * 1024;
+
+/// A MusicBrainz id comes from file tags (untrusted) and is spliced into a URL
+/// path, so only accept UUID-shaped values (hex digits and dashes).
+fn is_valid_mbid(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+}
+
 #[derive(Debug, Default)]
 pub struct FetchReport {
     pub found: usize,
@@ -159,7 +168,7 @@ impl CoverFetcher {
         album: &str,
         artist: &str,
     ) -> Option<Vec<u8>> {
-        let mbid = match release_id {
+        let mbid = match release_id.map(str::trim).filter(|id| is_valid_mbid(id)) {
             Some(id) => {
                 tracing::info!(
                     "Cover fetcher: using provided MusicBrainz Release ID: {}",
@@ -214,17 +223,7 @@ impl CoverFetcher {
             .find(|i| i.front || i.types.iter().any(|t| t == "Front"))
             .or_else(|| body.images.first())?;
 
-        self.client
-            .get(&url.image)
-            .send()
-            .await
-            .ok()?
-            .error_for_status()
-            .ok()?
-            .bytes()
-            .await
-            .ok()
-            .map(|b| b.to_vec())
+        self.download_image(&url.image).await
     }
 
     async fn search_musicbrainz_release(&self, album: &str, artist: &str) -> Option<String> {
@@ -303,27 +302,39 @@ impl CoverFetcher {
         let body: LastfmResponse = resp.json().await.ok()?;
         let image = body.album?.image;
 
-        let url = image
-            .iter()
-            .find(|i| i.size == "mega")
-            .or_else(|| image.iter().find(|i| i.size == "extralarge"))
-            .or_else(|| image.iter().find(|i| i.size == "large"))?;
+        // Skip sizes whose URL is empty so a blank "mega" entry doesn't hide a
+        // usable "extralarge"/"large" one.
+        let url = ["mega", "extralarge", "large"].iter().find_map(|size| {
+            image
+                .iter()
+                .find(|i| i.size == *size && !i.url.trim().is_empty())
+        })?;
 
-        if url.url.is_empty() {
-            return None;
-        }
+        self.download_image(url.url.trim()).await
+    }
 
-        self.client
-            .get(&url.url)
+    /// Download an image, refusing anything larger than `MAX_COVER_BYTES`
+    /// (the URL comes from a remote JSON response, so it is untrusted).
+    async fn download_image(&self, url: &str) -> Option<Vec<u8>> {
+        let mut resp = self
+            .client
+            .get(url)
             .send()
             .await
             .ok()?
             .error_for_status()
-            .ok()?
-            .bytes()
-            .await
-            .ok()
-            .map(|b| b.to_vec())
+            .ok()?;
+        if resp.content_length().is_some_and(|l| l > MAX_COVER_BYTES) {
+            return None;
+        }
+        let mut data = Vec::new();
+        while let Some(chunk) = resp.chunk().await.ok()? {
+            if data.len() as u64 + chunk.len() as u64 > MAX_COVER_BYTES {
+                return None;
+            }
+            data.extend_from_slice(&chunk);
+        }
+        Some(data)
     }
 
     async fn sleep_rate_limit(&self) {
