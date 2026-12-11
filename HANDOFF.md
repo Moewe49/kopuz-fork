@@ -8,6 +8,7 @@ Reihenfolge danach (je ein Thread, Vorlage §9 in docs/podcasts-audiobooks-plan.
 8. SP-R11 group → 9. SP-R13 mp4 → 10. SP-R14 scan → 11. SP-R15/R16 spoken → 12. SP-H1 policy (SP-P1+P2 laufen bei Sonnet)
 14. SP-R5 feed parser (2 Fehlversuche → Sonnet) → 15. SP-S1..S3 server
 Danach Sonnet-Pakete (P2, P4, H2, H4–H6, U1–U6, X1) – erst bei Budget GRUEN.
+Betrieb 2026-12-11 21:25: PC-llama-server stuerzte 2x beim ersten Request ab (Log endet bei "processing task", kein Fehlertext; vermutl. MTP-CUDA-Bug). Laeuft jetzt OHNE `--spec-type draft-mtp` (eigener Prozess, Logs F:\ai\logs\llama-pc-restart2*.log). FW-Server seit 19:16 unerreichbar.
 
 # HANDOFF – feat/player-features-r14 (Runde 14): Player-Features
 
