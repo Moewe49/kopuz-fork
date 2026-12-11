@@ -4,6 +4,7 @@
 
 use super::Book;
 use config::audiobook::BookProgress;
+use config::spoken::PLAYED_TAIL_SECS;
 
 /// A chapter in book-wide coordinates.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,58 +32,140 @@ pub const RESTART_THRESHOLD_SECS: u64 = 3;
 /// * Sorted by start; `end_secs` of each = next start (the last one: `total end`).
 /// * A book with no files -> empty.
 pub fn chapters_of(book: &Book) -> Vec<GlobalChapter> {
-    let _ = book;
-    todo!("SP-R12")
+    let mut out: Vec<GlobalChapter> = Vec::new();
+    let mut base: u64 = 0;
+    for (file_index, file) in book.files.iter().enumerate() {
+        let dur = file.duration_secs;
+        let mut embedded: Vec<&super::FileChapter> =
+            file.chapters.iter().filter(|c| c.start_secs < dur).collect();
+        embedded.sort_by_key(|c| c.start_secs);
+        if embedded.is_empty() {
+            out.push(GlobalChapter {
+                title: file.title.clone(),
+                start_secs: base,
+                end_secs: 0,
+                file_index,
+                offset_in_file_secs: 0,
+            });
+        } else {
+            if embedded.first().is_some_and(|c| c.start_secs > 0) {
+                out.push(GlobalChapter {
+                    title: String::new(),
+                    start_secs: base,
+                    end_secs: 0,
+                    file_index,
+                    offset_in_file_secs: 0,
+                });
+            }
+            for c in embedded {
+                out.push(GlobalChapter {
+                    title: c.title.clone(),
+                    start_secs: base.saturating_add(u64::from(c.start_secs)),
+                    end_secs: 0,
+                    file_index,
+                    offset_in_file_secs: c.start_secs,
+                });
+            }
+        }
+        base = base.saturating_add(u64::from(dur));
+    }
+    let total_end = base;
+    let starts: Vec<u64> = out.iter().map(|c| c.start_secs).collect();
+    for (i, c) in out.iter_mut().enumerate() {
+        c.end_secs = starts.get(i + 1).copied().unwrap_or(total_end);
+    }
+    out
 }
 
 /// `(file_index, offset)` for a global position; positions at or beyond the end clamp
 /// to the last file's duration. `None` for a book without files.
 /// A position exactly on a file boundary belongs to the NEXT file (offset 0).
 pub fn locate(book: &Book, global_secs: u64) -> Option<(usize, u32)> {
-    let _ = (book, global_secs);
-    todo!("SP-R12")
+    let last = book.files.last()?;
+    let mut base: u64 = 0;
+    for (i, f) in book.files.iter().enumerate() {
+        let end = base.saturating_add(u64::from(f.duration_secs));
+        if global_secs < end {
+            let offset = u32::try_from(global_secs - base).unwrap_or(f.duration_secs);
+            return Some((i, offset));
+        }
+        base = end;
+    }
+    Some((book.files.len() - 1, last.duration_secs))
 }
 
 /// Global position of `offset_secs` in file `file_index` (offset clamped to the file
 /// duration; an out-of-range index clamps to the last file).
 pub fn global_position(book: &Book, file_index: usize, offset_secs: u32) -> u64 {
-    let _ = (book, file_index, offset_secs);
-    todo!("SP-R12")
+    let Some(last_index) = book.files.len().checked_sub(1) else {
+        return 0;
+    };
+    let idx = file_index.min(last_index);
+    let before: u64 = book
+        .files
+        .iter()
+        .take(idx)
+        .map(|f| u64::from(f.duration_secs))
+        .sum();
+    let dur = book.files.get(idx).map_or(0, |f| f.duration_secs);
+    before.saturating_add(u64::from(offset_secs.min(dur)))
 }
 
 /// Index of the chapter containing `global_secs` (`start <= pos < end`); the last chapter
 /// for a position at/after the end; `None` for an empty list.
 pub fn chapter_index_at(chapters: &[GlobalChapter], global_secs: u64) -> Option<usize> {
-    let _ = (chapters, global_secs);
-    todo!("SP-R12")
+    if chapters.is_empty() {
+        return None;
+    }
+    let after = chapters.partition_point(|c| c.start_secs <= global_secs);
+    Some(after.saturating_sub(1))
 }
 
 /// Start of the next chapter after `global_secs`; `None` in the last chapter.
 pub fn next_chapter_start(chapters: &[GlobalChapter], global_secs: u64) -> Option<u64> {
-    let _ = (chapters, global_secs);
-    todo!("SP-R12")
+    chapters
+        .iter()
+        .map(|c| c.start_secs)
+        .find(|&s| s > global_secs)
 }
 
 /// Where "previous chapter" goes: more than [`RESTART_THRESHOLD_SECS`] into the current
 /// chapter -> its start; otherwise the start of the chapter before it (the first
 /// chapter -> 0). Empty list -> 0.
 pub fn prev_chapter_start(chapters: &[GlobalChapter], global_secs: u64) -> u64 {
-    let _ = (chapters, global_secs);
-    todo!("SP-R12")
+    let Some(idx) = chapter_index_at(chapters, global_secs) else {
+        return 0;
+    };
+    let current = chapters.get(idx).map_or(0, |c| c.start_secs);
+    if global_secs.saturating_sub(current) > RESTART_THRESHOLD_SECS {
+        return current;
+    }
+    idx.checked_sub(1)
+        .and_then(|i| chapters.get(i))
+        .map_or(0, |c| c.start_secs)
 }
 
 /// Global position stored in `progress` (clamped like [`global_position`]).
 pub fn progress_global_secs(book: &Book, progress: &BookProgress) -> u64 {
-    let _ = (book, progress);
-    todo!("SP-R12")
+    let index = usize::try_from(progress.file_index).unwrap_or(usize::MAX);
+    global_position(book, index, progress.offset_secs)
 }
 
 /// `progress` moved to the global position `global_secs` (file index + offset updated,
 /// everything else kept; `finished` set when within `PLAYED_TAIL_SECS` of the end
 /// of a book longer than that, cleared otherwise).
 pub fn progress_at(book: &Book, prev: &BookProgress, global_secs: u64, now: u64) -> BookProgress {
-    let _ = (book, prev, global_secs, now);
-    todo!("SP-R12")
+    let total: u64 = book.files.iter().map(|f| u64::from(f.duration_secs)).sum();
+    let (file_index, offset) = locate(book, global_secs).unwrap_or((0, 0));
+    let clamped = global_secs.min(total);
+    let tail = u64::from(PLAYED_TAIL_SECS);
+    BookProgress {
+        file_index: u32::try_from(file_index).unwrap_or(u32::MAX),
+        offset_secs: offset,
+        last_played_at: now,
+        finished: total > tail && total - clamped <= tail,
+        ..prev.clone()
+    }
 }
 
 #[cfg(test)]
