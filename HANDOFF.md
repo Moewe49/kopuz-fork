@@ -8,13 +8,15 @@ Schnittstellen + Abnahmetests: 10efb6c5. NIE `cargo fmt` crate-weit (master ist 
 
 | ID | Ziel | Dateien | Wer | Status | Abnahme |
 |----|------|---------|-----|--------|---------|
-| K1 | Q2: `hooks::shortcuts::action_for` implementieren (Tabelle in Moduldoku) | hooks/src/shortcuts.rs | Qwen-pc | in Arbeit (Qwen-pc, K1+K2 in einem Auftrag, Root-Checkout) | cargo test -p hooks --lib shortcuts → 11 gruen |
-| K2 | Q2: Shortcuts im Root-onkeydown verdrahten (main.rs ~4052) | kopuz/src/main.rs | Qwen-pc nach K1 | in Arbeit (s. K1) | cargo check -p kopuz; manuell |
+| K1 | Q2: `hooks::shortcuts::action_for` implementieren (Tabelle in Moduldoku) | hooks/src/shortcuts.rs | Qwen-pc | fertig (1. Versuch Guard-STOP: zu breit; enger neu) | cargo test -p hooks --lib shortcuts → 11 gruen |
+| K2 | Q2: Shortcuts im Root-onkeydown verdrahten (main.rs ~4052) | kopuz/src/main.rs | Claude | fertig 546b08eb; K3 Eingabefelder stoppen keydown (Qwen-pc) fertig 4893e634 | cargo check -p kopuz; manuell |
 | S1 | Q2: `reader::smart_playlist::evaluate` implementieren | reader/src/smart_playlist.rs | Qwen-fw (Worktree) | in Arbeit | cargo test -p reader --lib smart_playlist → 15 gruen |
-| S2 | Smart-Playlist-UI: Editor (Regeln, Match, Sortierung, Limit), Liste in Playlists-Seite/Seitenleiste, Detailansicht ueber TrackListView, Abspielen/Shuffle | components/pages (neu: components/src/smart_playlist_editor.rs) | Sonnet (Worktree) | in Arbeit (gegen Signatur, parallel zu S1) | cargo check -p kopuz; Testpfad |
+| S2 | Smart-Playlist-UI: Editor (Regeln, Match, Sortierung, Limit), Liste in Playlists-Seite/Seitenleiste, Detailansicht ueber TrackListView, Abspielen/Shuffle | components/pages (neu: components/src/smart_playlist_editor.rs) | Sonnet (Worktree t3/smart-playlists-ui) | fertig, wartet auf S1 zum Mergen | cargo check -p kopuz; Testpfad |
 | G1 | Gapless (Desktop): Player::queue_next + Decoder-Uebergang im selben Ring-Buffer, Sample-genauer Wechsel im Callback, enable_gapless (Encoder-Delay/Padding) | player/src/player.rs | Sonnet (Worktree, G1+G2 zusammen) | in Arbeit | cargo test -p player; manuell Live-Album |
 | G2 | Gapless: Controller laedt naechsten Titel ~10 s vor Ende vor und uebernimmt "advanced"-Ereignis ohne play() | hooks/src/use_player_task.rs, use_player_controller.rs | s. G1 | in Arbeit | cargo check -p kopuz; manuell |
-| E1 | Analyse+Fix: YT liefert Clean- statt Explicit-Version | server/src/ytmusic/* | Sonnet (Worktree) | in Arbeit | Repro-Test mit Parser-Fixture |
+| E1 | Analyse+Fix: YT liefert Clean- statt Explicit-Version | server/src/ytmusic/* | Sonnet (Worktree) | gemergt f811a851 (Badge-Parser, Ranking, Spotify-Matcher, E-Badge, Setting) | Repro-Test mit Parser-Fixture |
+| EQ0 | 10 ISO-Baender + Migration 5→10 (config) | config/src/lib.rs | Claude | fertig (uncommitted bis EQ1) | cargo test -p config --lib eq_band (6) |
+| EQ1 | Q1: eq.rs, wasm-Player, Settings-UI auf 10 Baender | player/src/eq.rs, player.rs (85/87/1392/1551), components/src/settings_items.rs | Qwen-pc | in Arbeit | cargo check -p kopuz; cargo test -p player |
 | T1 | Schliessen-in-Tray + Mini-Player (Option) | kopuz/src/main.rs (nicht onkeydown), config, settings | Sonnet (Worktree) | in Arbeit | cargo check -p kopuz |
 | (Welle 2) | Podcasts/Hoerbuecher (erst Design), EQ 10-Band (nach G1: player), Ausgabegeraet/Exclusive (nach G1), Stop-nach/A-B (nach G2: hooks), Visualizer/Waveform | – | Planung | offen | – |
 
