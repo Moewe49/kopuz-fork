@@ -375,6 +375,20 @@ pub fn use_player_task(ctrl: PlayerController) {
         });
     });
 
+    // A gapless track change happens inside the engine's decoder thread; wake the loop
+    // below so the UI follows right away instead of on the next 250 ms tick.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    use_hook(move || {
+        let mut ctrl = ctrl;
+        ctrl.player.write().set_track_advanced_callback(|| {
+            if let Some(notify) = BG_NOTIFY.get() {
+                notify.notify_one();
+            }
+            #[cfg(target_os = "macos")]
+            player::systemint::wake_run_loop();
+        });
+    });
+
     use_future(move || {
         let mut ctrl = ctrl;
         #[cfg(not(target_arch = "wasm32"))]
@@ -527,6 +541,39 @@ pub fn use_player_task(ctrl: PlayerController) {
                                 t.duration = dur_secs;
                             }
                         }
+                    }
+                }
+
+                // The engine crossed into a track it chained gaplessly behind the one that
+                // was playing (see `use_player_controller::gapless`). Same bookkeeping as a
+                // natural transition, minus starting anything: the old track finished (so
+                // it is neither a skip nor a dead stream), the new one already plays.
+                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                if ctrl.player.peek().take_track_advanced() > 0 {
+                    skip_watch.mark_completed();
+                    if let Some(done) = ctrl.commit_gapless_advance() {
+                        let track_id = done.path.to_string_lossy().to_string();
+                        let mut config_write = config.write();
+                        *config_write
+                            .listen_counts
+                            .entry(track_id.clone())
+                            .or_insert(0) += 1;
+                        record_play(&mut config_write, &track_id, &done);
+                    }
+                    last_progress_secs = u64::MAX;
+                    consecutive_dead_tracks = 0;
+                    // End-of-track sleep timer armed too late to stop the chaining: stop
+                    // right at the boundary, like the normal end-of-track path does.
+                    let eot_timer = try_consume_context::<crate::sleep_timer::SleepTimerState>()
+                        .filter(|s| {
+                            matches!(
+                                *s.0.peek(),
+                                Some(crate::sleep_timer::SleepAfter::EndOfTrack { .. })
+                            )
+                        });
+                    if let Some(mut s) = eot_timer {
+                        s.0.set(None);
+                        ctrl.pause();
                     }
                 }
 
@@ -980,6 +1027,11 @@ pub fn use_player_task(ctrl: PlayerController) {
                                         Some(crate::sleep_timer::SleepAfter::EndOfTrack { .. })
                                     )
                                 });
+                        // Keep the next local track queued in the engine for a gapless
+                        // hand-over (a no-op unless the setting and the mode allow it).
+                        #[cfg(not(target_arch = "wasm32"))]
+                        ctrl.maintain_gapless(pos_secs, duration, sleep_eot);
+
                         let should_crossfade = !sleep_eot
                             && duration > 0
                             && pos_secs < duration

@@ -691,6 +691,10 @@ pub struct AppConfig {
     pub volume_scroll_step: f32,
     #[serde(default = "default_crossfade_seconds")]
     pub crossfade_seconds: u8,
+    /// Chain local/offline tracks with no gap (native engine). Ignored while
+    /// crossfade is on or loop mode is "repeat one".
+    #[serde(default = "default_gapless")]
+    pub gapless: bool,
     #[serde(default)]
     pub custom_themes: HashMap<String, CustomTheme>,
     #[serde(default)]
@@ -906,6 +910,7 @@ impl std::fmt::Debug for AppConfig {
             .field("volume", &self.volume)
             .field("volume_scroll_step", &self.volume_scroll_step)
             .field("crossfade_seconds", &self.crossfade_seconds)
+            .field("gapless", &self.gapless)
             .field("custom_themes", &self.custom_themes)
             .field("back_behavior", &self.back_behavior)
             .field("channel_mode", &self.channel_mode)
@@ -1140,6 +1145,10 @@ fn default_crossfade_seconds() -> u8 {
     0
 }
 
+fn default_gapless() -> bool {
+    true
+}
+
 fn default_language() -> String {
     "en".to_string()
 }
@@ -1201,6 +1210,7 @@ impl Default for AppConfig {
             volume: default_volume(),
             volume_scroll_step: default_volume_scroll_step(),
             crossfade_seconds: default_crossfade_seconds(),
+            gapless: default_gapless(),
             custom_themes: HashMap::new(),
             back_behavior: BackBehavior::RewindThenPrev,
             channel_mode: ChannelMode::Stereo,
@@ -1875,5 +1885,35 @@ mod tests {
         l.migrate_home_sections();
         assert_eq!(keys(&l)[2], "continue_listening");
         assert_eq!(keys(&l)[3], "listen_now");
+    }
+}
+
+#[cfg(test)]
+mod gapless_setting_tests {
+    use super::*;
+
+    #[test]
+    fn gapless_is_on_by_default() {
+        assert!(AppConfig::default().gapless);
+    }
+
+    #[test]
+    fn config_saved_before_the_setting_existed_gets_gapless_on() {
+        let c: AppConfig = serde_json::from_str("{}").expect("empty config parses");
+        assert!(c.gapless);
+    }
+
+    #[test]
+    fn explicit_off_survives_a_round_trip() {
+        let mut c = AppConfig::default();
+        c.gapless = false;
+        let json = serde_json::to_string(&c).expect("serializes");
+        let back: AppConfig = serde_json::from_str(&json).expect("parses");
+        assert!(!back.gapless);
+    }
+
+    #[test]
+    fn debug_output_lists_the_setting() {
+        assert!(format!("{:?}", AppConfig::default()).contains("gapless: true"));
     }
 }

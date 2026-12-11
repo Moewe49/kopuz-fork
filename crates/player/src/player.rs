@@ -174,8 +174,13 @@ impl GaplessShared {
         }
     }
 
-    fn clear_next(&self) {
-        *self.next.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    /// Drops the queued track; true when there was one.
+    fn clear_next(&self) -> bool {
+        self.next
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .is_some()
     }
 
     fn is_detached(&self) -> bool {
@@ -711,7 +716,7 @@ impl Player {
     ) -> Result<(), String> {
         self.cleanup_finished_fading_session();
         // A queued gapless track must not chain into the session that is about to fade.
-        self.clear_queued_next();
+        let _ = self.clear_queued_next();
 
         if duration.is_zero()
             || self.ring_buf_consumer.is_none()
@@ -930,7 +935,7 @@ impl Player {
     ///
     /// Fails when nothing is playing (or the session already reached its end).
     pub fn queue_next(
-        &mut self,
+        &self,
         source: Box<dyn symphonia::core::io::MediaSource>,
         meta: NowPlayingMeta,
         hint: Hint,
@@ -960,12 +965,10 @@ impl Player {
     }
 
     /// Drops a track queued with [`Player::queue_next`] that the decoder has not opened
-    /// yet. Once the decoder chained it (up to ~2 s before it becomes audible) it can
-    /// no longer be retracted.
-    pub fn clear_queued_next(&self) {
-        if let Some(gapless) = &self.gapless {
-            gapless.clear_next();
-        }
+    /// yet; returns whether there was one. Once the decoder chained it (up to ~2 s
+    /// before it becomes audible) it can no longer be retracted.
+    pub fn clear_queued_next(&self) -> bool {
+        self.gapless.as_ref().is_some_and(|g| g.clear_next())
     }
 
     /// True while a gapless transition is pending: a track is queued, chained but not
@@ -1170,7 +1173,7 @@ impl Player {
         }
         // Seeking flushes the ring; a queued next track is re-queued by the controller
         // once the new position is close to the end again.
-        self.clear_queued_next();
+        let _ = self.clear_queued_next();
 
         self.stop_fading_session();
         {

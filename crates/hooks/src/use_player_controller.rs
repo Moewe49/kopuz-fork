@@ -14,6 +14,8 @@ use std::time::Duration;
 
 // The in-process (cpal) engine's track start, split out of this file. Android plays
 // through ExoPlayer instead and never builds these.
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+mod gapless;
 #[cfg(not(target_os = "android"))]
 mod playback;
 #[cfg(not(target_os = "android"))]
@@ -93,6 +95,8 @@ pub struct PlayerController {
     pub config: Signal<AppConfig>,
     pub play_generation: Signal<usize>,
     pending_resume: Signal<Option<PendingResumeState>>,
+    /// The next track the cpal engine was asked to chain gaplessly (see `gapless`).
+    gapless_queued: Signal<Option<QueuedGapless>>,
     pub pending_crossfade_ui: Signal<Option<PendingCrossfadeUiState>>,
     pub radio_task: Signal<Option<dioxus_core::Task>>,
     pub station_registry: Signal<radio::registry::StationRegistry>,
@@ -107,6 +111,23 @@ pub struct PlayerController {
 struct PendingResumeState {
     track_path: String,
     progress_secs: u64,
+}
+
+/// A gapless hand-over the controller prepared in the engine for the track that plays
+/// next. Only the in-process engine reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(any(target_os = "android", target_arch = "wasm32"), allow(dead_code))]
+struct QueuedGapless {
+    /// `play_generation` it was prepared under; any new track start invalidates it.
+    generation: usize,
+    /// Play-order index of the track that was playing, and of the one queued behind it.
+    current_idx: usize,
+    next_idx: usize,
+    /// Queue path of the queued track, to find it again after queue edits.
+    path: String,
+    /// The track does not qualify (stream, unreadable) or the engine refused it: nothing
+    /// is queued, and the attempt is not repeated every tick.
+    skipped: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -349,6 +370,13 @@ impl PlayerController {
         self.pending_crossfade_ui.set(None);
     }
 
+    /// Whatever decides "what plays next" changed (queue edit, shuffle, loop mode): take
+    /// back a track queued for gapless playback so the next tick re-queues the right one.
+    fn invalidate_gapless(&mut self) {
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        self.invalidate_gapless_local();
+    }
+
     #[cfg(not(target_os = "android"))]
     fn build_pending_crossfade_ui(
         next_idx: usize,
@@ -498,6 +526,7 @@ impl PlayerController {
     /// Removes the queue entry at play-order index `play_idx` (index based, so
     /// duplicates are handled correctly).
     pub fn remove_queue_item(&mut self, play_idx: usize) {
+        self.invalidate_gapless();
         let shuffle = *self.shuffle.peek();
         let queue_len = self.queue.peek().len();
         let order_snapshot = shuffle.then(|| self.shuffle_order.peek().clone());
@@ -1029,6 +1058,7 @@ impl PlayerController {
     }
 
     pub fn add_to_queue(&mut self, tracks: impl IntoIterator<Item = Track>) {
+        self.invalidate_gapless();
         let tracks: Vec<Track> = tracks.into_iter().collect();
         let count = tracks.len();
         if count == 0 {
@@ -1066,6 +1096,7 @@ impl PlayerController {
     /// Shuffle is left alone deliberately: reordering under a listener who has
     /// shuffle on would be a second surprise on top of the new tracks.
     pub fn blend_into_upcoming(&mut self, extra: Vec<Track>) {
+        self.invalidate_gapless();
         if extra.is_empty() {
             return;
         }
@@ -1088,6 +1119,7 @@ impl PlayerController {
     }
 
     pub fn queue_play_next(&mut self, tracks: impl IntoIterator<Item = Track>) {
+        self.invalidate_gapless();
         let tracks: Vec<Track> = tracks.into_iter().collect();
         let count = tracks.len();
         if count == 0 {
@@ -1130,6 +1162,7 @@ impl PlayerController {
     }
 
     pub fn toggle_shuffle(&mut self) {
+        self.invalidate_gapless();
         let now_on = !*self.shuffle.peek();
         self.shuffle.set(now_on);
         if now_on {
@@ -1167,6 +1200,7 @@ impl PlayerController {
     }
 
     pub fn set_loop_mode(&mut self, mode: LoopMode) {
+        self.invalidate_gapless();
         self.loop_mode.set(mode);
     }
     fn cancel_radio_task(&mut self) {
@@ -1209,6 +1243,7 @@ impl PlayerController {
     }
 
     pub fn toggle_loop(&mut self) {
+        self.invalidate_gapless();
         self.loop_mode.with_mut(|l| *l = l.next());
     }
 
@@ -1217,6 +1252,7 @@ impl PlayerController {
     /// changes — without it, a queued `ytmusic:` track would be replayed
     /// through whichever backend's stream-builder is now active.
     pub fn reset_for_backend_switch(&mut self) {
+        self.invalidate_gapless();
         // Invalidate any in-flight track-load spawn (YT __YT_PENDING
         // resolver, Jellyfin stream open, etc.) so its eventual
         // completion doesn't start playback against the cleared queue
@@ -1307,6 +1343,7 @@ impl PlayerController {
 
     // Swaps two queue items, taking into account shuffle state and current queue index
     pub fn swap_queue_item(&mut self, from: usize, to: usize) {
+        self.invalidate_gapless();
         let shuffle = *self.shuffle.peek();
         let len = if shuffle {
             self.shuffle_order.len()
@@ -1344,6 +1381,7 @@ impl PlayerController {
     }
 
     pub fn move_queue_item(&mut self, from: usize, to: usize) {
+        self.invalidate_gapless();
         let shuffle = *self.shuffle.peek();
         let len = if shuffle {
             self.shuffle_order.len()
@@ -1400,6 +1438,7 @@ impl PlayerController {
         shuffle_order: Vec<usize>,
         shuffle_enabled: bool,
     ) {
+        self.invalidate_gapless();
         self.clear_pending_crossfade_ui();
         self.player.write().stop();
         self.is_playing.set(false);
@@ -1478,6 +1517,7 @@ pub fn use_player_controller(
     let shuffle_order = use_signal(Vec::<usize>::new);
     let loop_mode = use_signal(|| LoopMode::None);
     let pending_resume = use_signal(|| None::<PendingResumeState>);
+    let gapless_queued = use_signal(|| None::<QueuedGapless>);
     let pending_crossfade_ui = use_signal(|| None::<PendingCrossfadeUiState>);
     let radio_task = use_signal(|| None::<dioxus_core::Task>);
     let station_registry = use_context::<Signal<radio::registry::StationRegistry>>();
@@ -1508,6 +1548,7 @@ pub fn use_player_controller(
         config,
         play_generation,
         pending_resume,
+        gapless_queued,
         pending_crossfade_ui,
         radio_task,
         station_registry,
