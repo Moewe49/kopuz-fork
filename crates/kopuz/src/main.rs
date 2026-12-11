@@ -59,6 +59,10 @@ mod web_storage;
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 const MAX_LOG_FILES: usize = 7;
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+mod desktop_shell;
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+mod mini_player;
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 mod window_state;
 #[cfg(target_os = "windows")]
 mod windows_titlebar;
@@ -1729,6 +1733,196 @@ fn make_hq_image(raw: &[u8], cache_path: &std::path::Path) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// `artwork://` / `artwork.dioxus.localhost` protocol: serves cover thumbnails and
+/// high-quality covers for local files. Shared by the main and the mini player window.
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+fn artwork_protocol(
+    _id: dioxus::desktop::wry::WebViewId,
+    request: http::Request<Vec<u8>>,
+    responder: RequestAsyncResponder,
+) {
+    let uri = request.uri().clone();
+
+    tokio::spawn(async move {
+        let query = uri.query().unwrap_or_default();
+        let file_path: String = query
+            .split('&')
+            .find_map(|kv| kv.strip_prefix("p="))
+            .map(|encoded| {
+                percent_encoding::percent_decode_str(encoded)
+                    .decode_utf8_lossy()
+                    .into_owned()
+            })
+            .unwrap_or_default();
+        let high_quality = query.split('&').any(|kv| kv == "hq=1");
+
+        if file_path.is_empty() {
+            responder.respond(
+                http::Response::builder()
+                    .status(400)
+                    .body(std::borrow::Cow::from(Vec::new()))
+                    .unwrap(),
+            );
+            return;
+        }
+
+        #[cfg(target_os = "windows")]
+        let file_path = file_path.replace('/', "\\");
+
+        #[cfg(not(target_os = "windows"))]
+        let file_path = if file_path.starts_with('~') {
+            if let Ok(home) = std::env::var("HOME") {
+                file_path.replacen('~', &home, 1)
+            } else {
+                file_path
+            }
+        } else {
+            file_path
+        };
+
+        if high_quality {
+            let hq_path = hq_cache_path(&file_path);
+            if hq_path.exists()
+                && let Ok(b) = tokio::fs::read(&hq_path).await
+            {
+                responder.respond(
+                    http::Response::builder()
+                        .header("Content-Type", "image/jpeg")
+                        .header("Access-Control-Allow-Origin", "*")
+                        .header("Cache-Control", "public, max-age=31536000")
+                        .body(std::borrow::Cow::from(b))
+                        .unwrap(),
+                );
+                return;
+            }
+            match read_artwork_file(&file_path).await {
+                Ok(raw) => {
+                    let file_path_clone = file_path.clone();
+                    let result = tokio::task::spawn_blocking(move || {
+                        make_hq_image(&raw, &hq_path)
+                            .map(|b| (b, "image/jpeg"))
+                            .unwrap_or_else(|| {
+                                let mime = if file_path_clone.ends_with(".png") {
+                                    "image/png"
+                                } else {
+                                    "image/jpeg"
+                                };
+                                (raw, mime)
+                            })
+                    })
+                    .await;
+                    match result {
+                        Ok((bytes, mime)) => responder.respond(
+                            http::Response::builder()
+                                .header("Content-Type", mime)
+                                .header("Access-Control-Allow-Origin", "*")
+                                .header("Cache-Control", "public, max-age=31536000")
+                                .body(std::borrow::Cow::from(bytes))
+                                .unwrap(),
+                        ),
+                        Err(_) => responder.respond(
+                            http::Response::builder()
+                                .status(500)
+                                .body(std::borrow::Cow::from(Vec::new()))
+                                .unwrap(),
+                        ),
+                    }
+                }
+                Err(_) => responder.respond(
+                    http::Response::builder()
+                        .status(404)
+                        .body(std::borrow::Cow::from(Vec::new()))
+                        .unwrap(),
+                ),
+            }
+            return;
+        }
+
+        let thumb_path = thumb_cache_path(&file_path);
+
+        let (bytes, mime) = if thumb_path.exists() {
+            match tokio::fs::read(&thumb_path).await {
+                Ok(b) => (b, "image/jpeg"),
+                Err(_) => {
+                    let _ = std::fs::remove_file(&thumb_path);
+                    match read_artwork_file(&file_path).await {
+                        Ok(b) => (
+                            b,
+                            if file_path.ends_with(".png") {
+                                "image/png"
+                            } else {
+                                "image/jpeg"
+                            },
+                        ),
+                        Err(_) => {
+                            responder.respond(
+                                http::Response::builder()
+                                    .status(404)
+                                    .body(std::borrow::Cow::from(Vec::new()))
+                                    .unwrap(),
+                            );
+                            return;
+                        }
+                    }
+                }
+            }
+        } else {
+            match read_artwork_file(&file_path).await {
+                Ok(raw) => {
+                    let thumb_path_clone = thumb_path.clone();
+                    match tokio::task::spawn_blocking(move || match make_thumbnail(
+                        &raw,
+                        &thumb_path_clone,
+                    ) {
+                        Some(b) => Ok(b),
+                        None => Err(raw),
+                    })
+                    .await
+                    {
+                        Ok(Ok(b)) => (b, "image/jpeg"),
+                        Ok(Err(raw)) => (
+                            raw,
+                            if file_path.ends_with(".png") {
+                                "image/png"
+                            } else {
+                                "image/jpeg"
+                            },
+                        ),
+                        Err(_) => {
+                            responder.respond(
+                                http::Response::builder()
+                                    .status(500)
+                                    .body(std::borrow::Cow::from(Vec::new()))
+                                    .unwrap(),
+                            );
+                            return;
+                        }
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!("[artwork] not found {}: {}", file_path, e);
+                    responder.respond(
+                        http::Response::builder()
+                            .status(404)
+                            .body(std::borrow::Cow::from(Vec::new()))
+                            .unwrap(),
+                    );
+                    return;
+                }
+            }
+        };
+
+        responder.respond(
+            http::Response::builder()
+                .header("Content-Type", mime)
+                .header("Access-Control-Allow-Origin", "*")
+                .header("Cache-Control", "public, max-age=31536000")
+                .body(std::borrow::Cow::from(bytes))
+                .unwrap(),
+        );
+    });
+}
+
 fn main() {
     #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
     if !acquire_single_instance() {
@@ -1868,6 +2062,9 @@ fn main() {
             .with_background_color((0, 0, 0, 255))
             .with_data_directory(webview_data_dir)
             .with_window(window)
+            // The tray's left click toggles the window itself (desktop_shell); the
+            // built-in handler would show it on both press and release.
+            .with_tray_icon_show_window_on_click(false)
             // Anon PoToken minter: stand up the hidden music.youtube.com webview
             // once we have the event-loop target (issue #349).
             .with_custom_event_handler(|_event, _target| {
@@ -1878,191 +2075,7 @@ fn main() {
                 // the event-loop target; both live only here).
                 crate::yt_webview_login::pump(_event, _target);
             })
-            .with_asynchronous_custom_protocol(
-                "artwork",
-                |_id, request, responder: RequestAsyncResponder| {
-                    let uri = request.uri().clone();
-
-                    tokio::spawn(async move {
-                        let query = uri.query().unwrap_or_default();
-                        let file_path: String = query
-                            .split('&')
-                            .find_map(|kv| kv.strip_prefix("p="))
-                            .map(|encoded| {
-                                percent_encoding::percent_decode_str(encoded)
-                                    .decode_utf8_lossy()
-                                    .into_owned()
-                            })
-                            .unwrap_or_default();
-                        let high_quality = query.split('&').any(|kv| kv == "hq=1");
-
-                        if file_path.is_empty() {
-                            responder.respond(
-                                http::Response::builder()
-                                    .status(400)
-                                    .body(std::borrow::Cow::from(Vec::new()))
-                                    .unwrap(),
-                            );
-                            return;
-                        }
-
-                        #[cfg(target_os = "windows")]
-                        let file_path = file_path.replace('/', "\\");
-
-                        #[cfg(not(target_os = "windows"))]
-                        let file_path = if file_path.starts_with('~') {
-                            if let Ok(home) = std::env::var("HOME") {
-                                file_path.replacen('~', &home, 1)
-                            } else {
-                                file_path
-                            }
-                        } else {
-                            file_path
-                        };
-
-                        if high_quality {
-                            let hq_path = hq_cache_path(&file_path);
-                            if hq_path.exists()
-                                && let Ok(b) = tokio::fs::read(&hq_path).await
-                            {
-                                responder.respond(
-                                    http::Response::builder()
-                                        .header("Content-Type", "image/jpeg")
-                                        .header("Access-Control-Allow-Origin", "*")
-                                        .header("Cache-Control", "public, max-age=31536000")
-                                        .body(std::borrow::Cow::from(b))
-                                        .unwrap(),
-                                );
-                                return;
-                            }
-                            match read_artwork_file(&file_path).await {
-                                Ok(raw) => {
-                                    let file_path_clone = file_path.clone();
-                                    let result = tokio::task::spawn_blocking(move || {
-                                        make_hq_image(&raw, &hq_path)
-                                            .map(|b| (b, "image/jpeg"))
-                                            .unwrap_or_else(|| {
-                                                let mime = if file_path_clone.ends_with(".png") {
-                                                    "image/png"
-                                                } else {
-                                                    "image/jpeg"
-                                                };
-                                                (raw, mime)
-                                            })
-                                    })
-                                    .await;
-                                    match result {
-                                        Ok((bytes, mime)) => responder.respond(
-                                            http::Response::builder()
-                                                .header("Content-Type", mime)
-                                                .header("Access-Control-Allow-Origin", "*")
-                                                .header("Cache-Control", "public, max-age=31536000")
-                                                .body(std::borrow::Cow::from(bytes))
-                                                .unwrap(),
-                                        ),
-                                        Err(_) => responder.respond(
-                                            http::Response::builder()
-                                                .status(500)
-                                                .body(std::borrow::Cow::from(Vec::new()))
-                                                .unwrap(),
-                                        ),
-                                    }
-                                }
-                                Err(_) => responder.respond(
-                                    http::Response::builder()
-                                        .status(404)
-                                        .body(std::borrow::Cow::from(Vec::new()))
-                                        .unwrap(),
-                                ),
-                            }
-                            return;
-                        }
-
-                        let thumb_path = thumb_cache_path(&file_path);
-
-                        let (bytes, mime) = if thumb_path.exists() {
-                            match tokio::fs::read(&thumb_path).await {
-                                Ok(b) => (b, "image/jpeg"),
-                                Err(_) => {
-                                    let _ = std::fs::remove_file(&thumb_path);
-                                    match read_artwork_file(&file_path).await {
-                                        Ok(b) => (
-                                            b,
-                                            if file_path.ends_with(".png") {
-                                                "image/png"
-                                            } else {
-                                                "image/jpeg"
-                                            },
-                                        ),
-                                        Err(_) => {
-                                            responder.respond(
-                                                http::Response::builder()
-                                                    .status(404)
-                                                    .body(std::borrow::Cow::from(Vec::new()))
-                                                    .unwrap(),
-                                            );
-                                            return;
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            match read_artwork_file(&file_path).await {
-                                Ok(raw) => {
-                                    let thumb_path_clone = thumb_path.clone();
-                                    match tokio::task::spawn_blocking(move || match make_thumbnail(
-                                        &raw,
-                                        &thumb_path_clone,
-                                    ) {
-                                        Some(b) => Ok(b),
-                                        None => Err(raw),
-                                    })
-                                    .await
-                                    {
-                                        Ok(Ok(b)) => (b, "image/jpeg"),
-                                        Ok(Err(raw)) => (
-                                            raw,
-                                            if file_path.ends_with(".png") {
-                                                "image/png"
-                                            } else {
-                                                "image/jpeg"
-                                            },
-                                        ),
-                                        Err(_) => {
-                                            responder.respond(
-                                                http::Response::builder()
-                                                    .status(500)
-                                                    .body(std::borrow::Cow::from(Vec::new()))
-                                                    .unwrap(),
-                                            );
-                                            return;
-                                        }
-                                    }
-                                }
-                                Err(e) => {
-                                    tracing::warn!("[artwork] not found {}: {}", file_path, e);
-                                    responder.respond(
-                                        http::Response::builder()
-                                            .status(404)
-                                            .body(std::borrow::Cow::from(Vec::new()))
-                                            .unwrap(),
-                                    );
-                                    return;
-                                }
-                            }
-                        };
-
-                        responder.respond(
-                            http::Response::builder()
-                                .header("Content-Type", mime)
-                                .header("Access-Control-Allow-Origin", "*")
-                                .header("Cache-Control", "public, max-age=31536000")
-                                .body(std::borrow::Cow::from(bytes))
-                                .unwrap(),
-                        );
-                    });
-                },
-            );
+            .with_asynchronous_custom_protocol("artwork", artwork_protocol);
 
         dioxus::LaunchBuilder::desktop()
             .with_cfg(config)
@@ -2696,6 +2709,9 @@ fn App() -> Element {
 
     // The live-jam sync loop and its shared state, provided app-wide. Idles
     // cheaply until a jam is started or joined from the player's jam panel.
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+    desktop_shell::use_desktop_shell(ctrl, config);
+
     components::jam_sync::use_jam_sync(ctrl);
 
     use_effect(move || {
