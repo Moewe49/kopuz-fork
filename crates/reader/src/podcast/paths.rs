@@ -23,7 +23,11 @@ pub fn safe_file_stem(text: &str, max_chars: usize) -> String {
 
     let mut cleaned = String::with_capacity(text.chars().count());
     for ch in text.chars() {
-        if FORBIDDEN.contains(&ch) || ch.is_control() || ch.is_whitespace() {
+        if FORBIDDEN.contains(&ch)
+            || ch.is_control()
+            || ch.is_whitespace()
+            || is_invisible_format_char(ch)
+        {
             cleaned.push('-');
         } else {
             cleaned.push(ch);
@@ -68,6 +72,20 @@ pub fn safe_file_stem(text: &str, max_chars: usize) -> String {
     } else {
         stem
     }
+}
+
+/// Zero-width and bidi-control characters: not `is_control`, but invisible, and
+/// bidi overrides (U+202E) can make a name display differently from its bytes.
+fn is_invisible_format_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{00AD}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}'
+    )
 }
 
 fn is_reserved_device_name(base: &str) -> bool {
@@ -190,6 +208,13 @@ mod tests {
             "a-b-c-d-e-f-g-h-i-j"
         );
         assert_eq!(safe_file_stem("a\u{0}b\nc\td", 100), "a-b-c-d");
+    }
+
+    #[test]
+    fn stem_replaces_invisible_and_bidi_characters() {
+        assert_eq!(safe_file_stem("evil\u{202E}3pm.exe", 100), "evil-3pm.exe");
+        assert_eq!(safe_file_stem("a\u{200B}b\u{FEFF}c", 100), "a-b-c");
+        assert_eq!(safe_file_stem("\u{2066}x\u{2069}", 100), "x");
     }
 
     #[test]
