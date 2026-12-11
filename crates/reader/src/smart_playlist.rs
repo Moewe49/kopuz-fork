@@ -4,6 +4,7 @@
 //! `seed`), no I/O. Track keys are `Track::path` as a lossy string, the same
 //! key space as `AppConfig::play_history` and the favourites list.
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use config::PlayRecord;
@@ -34,19 +35,217 @@ pub struct SmartInput<'a> {
 
 /// The tracks matching `playlist`, sorted and limited as it says.
 pub fn evaluate(playlist: &SmartPlaylist, input: &SmartInput) -> Vec<Track> {
-    let _ = (
-        playlist,
-        input,
-        HashSet::<()>::new(),
-        MatchMode::All,
-        NumberField::Year,
-        NumberOp::Eq,
-        SmartRule::Favorite { is: true },
-        SmartSort::None,
-        TextField::Title,
-        TextOp::Is,
-    );
-    todo!("Q2 package S1: implement per config::smart_playlist docs and the tests below")
+    // Built once: per-track linear scans would make large libraries slow.
+    let albums: AlbumIndex = input.albums.iter().map(|a| (a.id.as_str(), a)).collect();
+    let favorites: HashSet<&str> = input.favorites.iter().map(String::as_str).collect();
+    let mut matched: Vec<Track> = Vec::new();
+    for track in input.tracks {
+        let key = track_key(track);
+        let album = albums.get(track.album_id.as_str()).copied();
+        let matches = match playlist.match_mode {
+            MatchMode::All => playlist
+                .rules
+                .iter()
+                .all(|rule| rule_matches(rule, track, album, &key, &favorites, input)),
+            // An empty rule list matches everything in both modes.
+            MatchMode::Any => {
+                playlist.rules.is_empty()
+                    || playlist
+                        .rules
+                        .iter()
+                        .any(|rule| rule_matches(rule, track, album, &key, &favorites, input))
+            }
+        };
+        if matches {
+            matched.push(track.clone());
+        }
+    }
+
+    sort_tracks(&mut matched, playlist.sort, &albums, input);
+
+    if let Some(limit) = playlist.limit {
+        matched.truncate(limit);
+    }
+    matched
+}
+
+fn track_key(track: &Track) -> String {
+    track.path.to_string_lossy().into_owned()
+}
+
+type AlbumIndex<'a> = HashMap<&'a str, &'a Album>;
+
+fn plays_of(key: &str, history: &HashMap<String, PlayRecord>) -> u64 {
+    history.get(key).map_or(0, |r| r.plays)
+}
+
+fn last_played_of(key: &str, history: &HashMap<String, PlayRecord>) -> u64 {
+    history.get(key).map_or(0, |r| r.last_played)
+}
+
+fn year_of(album: Option<&Album>) -> u64 {
+    album.map_or(0, |a| u64::from(a.year))
+}
+
+fn rule_matches(
+    rule: &SmartRule,
+    track: &Track,
+    album: Option<&Album>,
+    key: &str,
+    favorites: &HashSet<&str>,
+    input: &SmartInput,
+) -> bool {
+    match rule {
+        SmartRule::Text { field, op, value } => text_matches(*field, *op, value, track, album),
+        SmartRule::Number { field, op, value } => {
+            number_matches(*field, *op, *value, track, album, key, input)
+        }
+        SmartRule::PlayedWithinDays { days } => played_within(*days, key, input),
+        SmartRule::NotPlayedForDays { days } => !played_within(*days, key, input),
+        SmartRule::Favorite { is } => favorites.contains(key) == *is,
+    }
+}
+
+/// The lowercased values a text field can produce for a track.
+fn text_values(field: TextField, track: &Track, album: Option<&Album>) -> Vec<String> {
+    match field {
+        TextField::Title => vec![track.title.to_lowercase()],
+        TextField::Artist => {
+            let mut values = vec![track.artist.to_lowercase()];
+            values.extend(track.artists.iter().map(|a| a.to_lowercase()));
+            values
+        }
+        TextField::Album => vec![track.album.to_lowercase()],
+        TextField::Genre => vec![album.map_or_else(String::new, |a| a.genre.to_lowercase())],
+        TextField::Format => vec![track.format.to_lowercase()],
+    }
+}
+
+fn text_matches(
+    field: TextField,
+    op: TextOp,
+    value: &str,
+    track: &Track,
+    album: Option<&Album>,
+) -> bool {
+    let value = value.to_lowercase();
+    let values = text_values(field, track, album);
+    let one = |v: &str| match op {
+        TextOp::Contains => v.contains(&value),
+        TextOp::NotContains => !v.contains(&value),
+        TextOp::Is => v == value,
+        TextOp::IsNot => v != value,
+        TextOp::StartsWith => v.starts_with(&value),
+    };
+    match op {
+        // Positive ops: any of the (artist) values may match.
+        TextOp::Contains | TextOp::Is | TextOp::StartsWith => values.iter().any(|v| one(v)),
+        // Negative ops: every value must satisfy the condition.
+        TextOp::NotContains | TextOp::IsNot => values.iter().all(|v| one(v)),
+    }
+}
+
+fn number_matches(
+    field: NumberField,
+    op: NumberOp,
+    value: u64,
+    track: &Track,
+    album: Option<&Album>,
+    key: &str,
+    input: &SmartInput,
+) -> bool {
+    let n = match field {
+        NumberField::Year => {
+            let year = year_of(album);
+            if year == 0 {
+                // Unknown year never matches any comparison.
+                return false;
+            }
+            year
+        }
+        NumberField::DurationSecs => track.duration,
+        NumberField::PlayCount => plays_of(key, input.history),
+        NumberField::SkipCount => input.skips.get(key).copied().unwrap_or(0),
+    };
+    match op {
+        NumberOp::Eq => n == value,
+        NumberOp::NotEq => n != value,
+        NumberOp::AtLeast => n >= value,
+        NumberOp::AtMost => n <= value,
+    }
+}
+
+fn played_within(days: u64, key: &str, input: &SmartInput) -> bool {
+    input.history.get(key).is_some_and(|r| {
+        r.last_played != 0 && input.now.saturating_sub(r.last_played) <= days * DAY_SECS
+    })
+}
+
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in bytes {
+        hash ^= u64::from(*b);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+fn sort_tracks(tracks: &mut [Track], sort: SmartSort, albums: &AlbumIndex, input: &SmartInput) {
+    match sort {
+        SmartSort::None => {}
+        SmartSort::Title => tracks.sort_by_cached_key(|t| t.title.to_lowercase()),
+        SmartSort::Artist => tracks.sort_by_cached_key(|t| t.artist.to_lowercase()),
+        SmartSort::Album => tracks.sort_by(|a, b| {
+            a.album
+                .to_lowercase()
+                .cmp(&b.album.to_lowercase())
+                .then_with(|| a.disc_number.unwrap_or(0).cmp(&b.disc_number.unwrap_or(0)))
+                .then_with(|| {
+                    a.track_number
+                        .unwrap_or(0)
+                        .cmp(&b.track_number.unwrap_or(0))
+                })
+        }),
+        SmartSort::YearDesc => tracks.sort_by(|a, b| {
+            let ya = year_of(albums.get(a.album_id.as_str()).copied());
+            let yb = year_of(albums.get(b.album_id.as_str()).copied());
+            match (ya == 0, yb == 0) {
+                (true, true) => Ordering::Equal,
+                (true, false) => Ordering::Greater,
+                (false, true) => Ordering::Less,
+                (false, false) => yb.cmp(&ya),
+            }
+        }),
+        SmartSort::MostPlayed => tracks.sort_by(|a, b| {
+            let pa = plays_of(&track_key(a), input.history);
+            let pb = plays_of(&track_key(b), input.history);
+            pb.cmp(&pa)
+        }),
+        SmartSort::LeastPlayed => tracks.sort_by(|a, b| {
+            let pa = plays_of(&track_key(a), input.history);
+            let pb = plays_of(&track_key(b), input.history);
+            pa.cmp(&pb)
+        }),
+        SmartSort::RecentlyPlayed => tracks.sort_by(|a, b| {
+            let la = last_played_of(&track_key(a), input.history);
+            let lb = last_played_of(&track_key(b), input.history);
+            lb.cmp(&la)
+        }),
+        SmartSort::LongestUnplayed => tracks.sort_by(|a, b| {
+            let in_a = input.history.contains_key(&track_key(a));
+            let in_b = input.history.contains_key(&track_key(b));
+            // Tracks without a history entry come first, then oldest last_played.
+            in_a.cmp(&in_b).then_with(|| {
+                last_played_of(&track_key(a), input.history)
+                    .cmp(&last_played_of(&track_key(b), input.history))
+            })
+        }),
+        SmartSort::Random => tracks.sort_by_key(|t| {
+            let mut bytes = input.seed.to_le_bytes().to_vec();
+            bytes.extend_from_slice(track_key(t).as_bytes());
+            fnv1a64(&bytes)
+        }),
+    }
 }
 
 #[cfg(test)]
