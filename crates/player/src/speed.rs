@@ -28,21 +28,96 @@
 
 use config::spoken::clamp_speed;
 
+/// Analysis/synthesis frame length in milliseconds (50 % overlap, Hann window).
+const FRAME_MS: usize = 25;
+/// Waveform-match search range around the nominal frame start, in milliseconds (+/-).
+const SEARCH_MS: usize = 7;
+/// Coarse search: only every `COARSE_LAG_STEP`-th lag is tried ...
+const COARSE_LAG_STEP: i64 = 4;
+/// ... and every `COARSE_STRIDE`-th sample of the overlap is correlated.
+const COARSE_STRIDE: usize = 2;
+/// Keeps the normalisation finite for silent candidates.
+const ENERGY_EPS: f32 = 1e-9;
+
 /// Pitch-preserving time stretcher for interleaved `f32` audio.
+///
+/// WSOLA: frames of `frame_len` samples are cut from the input at a hop of
+/// `speed * hop` (nudged by up to `search` samples towards the best waveform
+/// match with the continuation of the previous frame), Hann-windowed and
+/// overlap-added at a fixed output hop of `hop` (= `frame_len / 2`). All channels
+/// use the same offsets (the match is computed on the channel mix), so the stereo
+/// image does not drift. Buffers are reused; the hot path does not allocate once
+/// the vectors have grown to their working size.
 pub struct Stretcher {
     channels: usize,
     sample_rate: u32,
     speed: f32,
-    // WSOLA state is added by SP-P1 (private fields only; the public API is fixed).
+    /// Frame length in frames (even).
+    frame_len: usize,
+    /// Output hop = `frame_len / 2`.
+    hop: usize,
+    /// Search radius in frames.
+    search: usize,
+    /// Periodic Hann window (sums to 1 at 50 % overlap).
+    window: Vec<f32>,
+    /// Window of the very first frame: its rising half is 1, so the stream starts at full level.
+    first_window: Vec<f32>,
+    /// Buffered input, interleaved. Frame `i` starts at `i * channels`.
+    input: Vec<f32>,
+    /// Channel mix of `input`, one value per frame (used for the match only).
+    mono: Vec<f32>,
+    /// Samples of an incomplete trailing frame.
+    partial: Vec<f32>,
+    /// Overlap-add accumulator, `frame_len` frames.
+    ola: Vec<f32>,
+    /// `true` once the first frame was emitted.
+    started: bool,
+    /// Start (in buffered frames) of the previous frame; may be negative after trimming.
+    prev_start: i64,
+    /// Nominal (unshifted) start of the previous frame, in buffered frames.
+    nominal: f64,
+    /// Output frames owed so far (`input / speed`), caps what `flush` may emit.
+    owed_frames: f64,
+    /// Output frames emitted since the last reset.
+    emitted_frames: u64,
 }
 
 impl Stretcher {
     /// `channels >= 1` (0 is treated as 1). Starts at speed 1.0.
     pub fn new(channels: usize, sample_rate: u32) -> Self {
+        let channels = channels.max(1);
+        let rate = sample_rate as usize;
+        let frame_len = (rate * FRAME_MS / 1000).max(16) & !1;
+        let hop = frame_len / 2;
+        let search = (rate * SEARCH_MS / 1000).max(2);
+        let window: Vec<f32> = (0..frame_len)
+            .map(|n| {
+                0.5 - 0.5 * (2.0 * std::f64::consts::PI * n as f64 / frame_len as f64).cos() as f32
+            })
+            .collect();
+        let first_window: Vec<f32> = window
+            .iter()
+            .enumerate()
+            .map(|(n, w)| if n < hop { 1.0 } else { *w })
+            .collect();
         Self {
-            channels: channels.max(1),
+            channels,
             sample_rate,
             speed: 1.0,
+            frame_len,
+            hop,
+            search,
+            window,
+            first_window,
+            input: Vec::new(),
+            mono: Vec::new(),
+            partial: Vec::new(),
+            ola: vec![0.0; frame_len * channels],
+            started: false,
+            prev_start: 0,
+            nominal: 0.0,
+            owed_frames: 0.0,
+            emitted_frames: 0,
         }
     }
 
@@ -73,7 +148,12 @@ impl Stretcher {
     /// Worst-case delay between feeding input and being able to read the matching
     /// output, in frames. Must not exceed `sample_rate / 5` (200 ms).
     pub fn latency_frames(&self) -> usize {
-        todo!("SP-P1")
+        if self.is_passthrough() {
+            return 0;
+        }
+        let speed = f64::from(self.speed);
+        let needed_input = speed * self.hop as f64 + (self.search + self.frame_len) as f64;
+        (needed_input / speed).ceil() as usize + self.hop
     }
 
     /// Feeds interleaved `input` (a trailing partial frame is kept until completed)
@@ -81,34 +161,271 @@ impl Stretcher {
     /// stream is about `input_frames / speed`. At speed 1.0 the output equals the input
     /// bit for bit and nothing is delayed.
     pub fn process(&mut self, input: &[f32], output: &mut Vec<f32>) {
-        let _ = (input, output);
-        todo!("SP-P1")
+        if self.is_passthrough() {
+            if self.has_state() {
+                // Speed returned to 1.0 mid-stream: drain what the stretcher still holds.
+                let pending = std::mem::take(&mut self.partial);
+                self.flush(output);
+                output.extend_from_slice(&pending);
+            }
+            output.extend_from_slice(input);
+            return;
+        }
+        let ch = self.channels;
+        let mut rest = input;
+        if !self.partial.is_empty() {
+            let take = (ch - self.partial.len()).min(rest.len());
+            self.partial.extend_from_slice(&rest[..take]);
+            rest = &rest[take..];
+            if self.partial.len() == ch {
+                let frame = std::mem::take(&mut self.partial);
+                self.push_frames(&frame);
+                self.partial = frame;
+                self.partial.clear();
+            }
+        }
+        let whole = rest.len() / ch * ch;
+        self.push_frames(&rest[..whole]);
+        self.partial.extend_from_slice(&rest[whole..]);
+        self.advance(output);
+        self.trim();
     }
 
     /// Emits everything still buffered (end of stream), then resets the state.
     pub fn flush(&mut self, output: &mut Vec<f32>) {
-        let _ = output;
-        todo!("SP-P1")
+        let real_len = self.mono.len() as i64;
+        if real_len == 0 && !self.started {
+            self.reset();
+            return;
+        }
+        let start_len = output.len();
+        let emitted_before = self.emitted_frames;
+        let frame_len = self.frame_len as i64;
+        let search = self.search as i64;
+        let ch = self.channels;
+        loop {
+            if !self.started {
+                self.pad_to(frame_len);
+                self.emit_frame(0, true, output);
+                self.started = true;
+                self.prev_start = 0;
+                self.nominal = 0.0;
+                continue;
+            }
+            let next = self.nominal + self.hop_in();
+            if next >= real_len as f64 {
+                break;
+            }
+            let c0 = (next.round() as i64).max(0);
+            self.pad_to(c0 + search + frame_len);
+            let c = self.best_start(c0);
+            self.emit_frame(c, false, output);
+            self.prev_start = c;
+            self.nominal = next;
+        }
+        // Never emit more than the input is worth (the last frame overshoots).
+        let cap = self.owed_frames.round().max(0.0) as u64;
+        let allowed = cap.saturating_sub(emitted_before) as usize;
+        let emitted = (output.len() - start_len) / ch;
+        if emitted > allowed {
+            output.truncate(start_len + allowed * ch);
+        }
+        self.reset();
     }
 
     /// Drops all buffered audio without output (seek). The speed is kept.
     pub fn reset(&mut self) {
-        todo!("SP-P1")
+        self.input.clear();
+        self.mono.clear();
+        self.partial.clear();
+        self.ola.fill(0.0);
+        self.started = false;
+        self.prev_start = 0;
+        self.nominal = 0.0;
+        self.owed_frames = 0.0;
+        self.emitted_frames = 0;
+    }
+
+    fn has_state(&self) -> bool {
+        self.started || !self.mono.is_empty() || !self.partial.is_empty()
+    }
+
+    /// Analysis hop at the current speed, in input frames.
+    fn hop_in(&self) -> f64 {
+        f64::from(self.speed) * self.hop as f64
+    }
+
+    fn push_frames(&mut self, frames: &[f32]) {
+        let ch = self.channels;
+        let scale = 1.0 / ch as f32;
+        self.input.extend_from_slice(frames);
+        self.mono.extend(
+            frames
+                .chunks_exact(ch)
+                .map(|f| f.iter().sum::<f32>() * scale),
+        );
+        self.owed_frames += (frames.len() / ch) as f64 / f64::from(self.speed);
+    }
+
+    /// Zero-extends the buffered input to at least `frames` frames (flush only).
+    fn pad_to(&mut self, frames: i64) {
+        let frames = frames.max(0) as usize;
+        if self.mono.len() < frames {
+            self.mono.resize(frames, 0.0);
+            self.input.resize(frames * self.channels, 0.0);
+        }
+    }
+
+    /// Emits every frame the buffered input allows.
+    fn advance(&mut self, output: &mut Vec<f32>) {
+        let frame_len = self.frame_len as i64;
+        let search = self.search as i64;
+        loop {
+            let available = self.mono.len() as i64;
+            if !self.started {
+                if available < frame_len {
+                    break;
+                }
+                self.emit_frame(0, true, output);
+                self.started = true;
+                self.prev_start = 0;
+                self.nominal = 0.0;
+                continue;
+            }
+            let next = self.nominal + self.hop_in();
+            let c0 = (next.round() as i64).max(0);
+            if c0 + search + frame_len > available {
+                break;
+            }
+            let c = self.best_start(c0);
+            self.emit_frame(c, false, output);
+            self.prev_start = c;
+            self.nominal = next;
+        }
+    }
+
+    /// Drops input that no later frame or match can touch.
+    fn trim(&mut self) {
+        if !self.started {
+            return;
+        }
+        let next = (self.nominal + self.hop_in()).round() as i64;
+        let keep_from = (self.prev_start + self.hop as i64).min(next - self.search as i64);
+        let drop = (keep_from.max(0) as usize).min(self.mono.len());
+        if drop == 0 {
+            return;
+        }
+        self.input.drain(..drop * self.channels);
+        self.mono.drain(..drop);
+        self.prev_start -= drop as i64;
+        self.nominal -= drop as f64;
+    }
+
+    /// Frame start within `c0 +/- search` whose beginning best matches the natural
+    /// continuation of the previous frame. Ties and silence keep the nominal start.
+    fn best_start(&self, c0: i64) -> i64 {
+        let hop = self.hop;
+        let target_start = self.prev_start + hop as i64;
+        let Some(target) = usize::try_from(target_start)
+            .ok()
+            .and_then(|s| self.mono.get(s..s + hop))
+        else {
+            return c0;
+        };
+        let search = self.search as i64;
+        let lo = (-search).max(-c0);
+        let hi = search;
+        if lo > hi {
+            return c0;
+        }
+        let score = |lag: i64, stride: usize| -> f32 {
+            let Ok(start) = usize::try_from(c0 + lag) else {
+                return f32::NEG_INFINITY;
+            };
+            let Some(seg) = self.mono.get(start..start + hop) else {
+                return f32::NEG_INFINITY;
+            };
+            let (mut dot, mut energy) = (0.0f32, 0.0f32);
+            for i in (0..hop).step_by(stride) {
+                dot += target[i] * seg[i];
+                energy += seg[i] * seg[i];
+            }
+            dot / (energy + ENERGY_EPS).sqrt()
+        };
+
+        // Coarse pass.
+        let mut coarse_lag = 0i64.clamp(lo, hi);
+        let mut best = score(coarse_lag, COARSE_STRIDE);
+        let first = lo.div_euclid(COARSE_LAG_STEP) + i64::from(lo.rem_euclid(COARSE_LAG_STEP) != 0);
+        let last = hi.div_euclid(COARSE_LAG_STEP);
+        for k in first..=last {
+            let lag = k * COARSE_LAG_STEP;
+            let s = score(lag, COARSE_STRIDE);
+            if s > best {
+                best = s;
+                coarse_lag = lag;
+            }
+        }
+        // Fine pass around the coarse winner, full resolution.
+        let centre = coarse_lag;
+        let mut best_lag = centre;
+        let mut best = score(centre, 1);
+        for lag in (centre - COARSE_LAG_STEP + 1).max(lo)..=(centre + COARSE_LAG_STEP - 1).min(hi) {
+            if lag == centre {
+                continue;
+            }
+            let s = score(lag, 1);
+            if s > best {
+                best = s;
+                best_lag = lag;
+            }
+        }
+        c0 + best_lag
+    }
+
+    /// Windows the input frame at `start`, overlap-adds it and emits one output hop.
+    fn emit_frame(&mut self, start: i64, first: bool, output: &mut Vec<f32>) {
+        let ch = self.channels;
+        let window = if first {
+            &self.first_window
+        } else {
+            &self.window
+        };
+        let range = usize::try_from(start)
+            .ok()
+            .map(|s| s * ch..(s + self.frame_len) * ch);
+        if let Some(seg) = range.and_then(|r| self.input.get(r)) {
+            for ((acc, sample), w) in self
+                .ola
+                .chunks_exact_mut(ch)
+                .zip(seg.chunks_exact(ch))
+                .zip(window.iter())
+            {
+                for (a, s) in acc.iter_mut().zip(sample) {
+                    *a += w * s;
+                }
+            }
+        }
+        let out_len = self.hop * ch;
+        output.extend_from_slice(&self.ola[..out_len]);
+        self.ola.copy_within(out_len.., 0);
+        let keep = self.ola.len() - out_len;
+        self.ola[keep..].fill(0.0);
+        self.emitted_frames += self.hop as u64;
     }
 }
 
 /// Frames produced for `input_frames` at `speed` (clamped): `round(input_frames / speed)`.
 pub fn expected_output_frames(input_frames: usize, speed: f32) -> usize {
-    let _ = (input_frames, speed);
-    todo!("SP-P1")
+    (input_frames as f64 / f64::from(clamp_speed(speed))).round() as usize
 }
 
 /// Media position after `out_micros_since_base` microseconds of OUTPUT audio were
 /// played since the position was anchored at `base_micros`:
 /// `base + round(out * speed)`, speed clamped, saturating (never overflows).
 pub fn media_position_micros(base_micros: u64, out_micros_since_base: u64, speed: f32) -> u64 {
-    let _ = (base_micros, out_micros_since_base, speed);
-    todo!("SP-P1")
+    let media = (out_micros_since_base as f64 * f64::from(clamp_speed(speed))).round() as u64;
+    base_micros.saturating_add(media)
 }
 
 #[cfg(test)]

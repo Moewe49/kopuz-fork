@@ -26,6 +26,14 @@ pub fn samples_to_micros(samples: u64, channels: usize, sample_rate: u32) -> u64
     (u128::from(samples) * 1_000_000 / (channels as u128 * u128::from(sample_rate))) as u64
 }
 
+/// MEDIA time of `samples` interleaved output samples that were played at `speed`
+/// (the audio callback and the gapless boundary use this: the ring holds output-time
+/// audio, positions are reported in media time). At speed 1.0 this equals
+/// [`samples_to_micros`].
+pub fn samples_to_media_micros(samples: u64, channels: usize, sample_rate: u32, speed: f32) -> u64 {
+    crate::speed::media_position_micros(0, samples_to_micros(samples, channels, sample_rate), speed)
+}
+
 /// A track change at an absolute sample position, carrying whatever the caller wants
 /// to apply once playback reaches it (the new track's metadata).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,6 +145,45 @@ mod tests {
             samples_to_micros(samples, 8, 192_000),
             10 * 3600 * 1_000_000
         );
+    }
+
+    #[test]
+    fn media_micros_at_speed_one_equals_output_micros() {
+        for samples in [0u64, 1, 441, 88_200, 123_456_789] {
+            assert_eq!(
+                samples_to_media_micros(samples, 2, 44_100, 1.0),
+                samples_to_micros(samples, 2, 44_100)
+            );
+        }
+    }
+
+    #[test]
+    fn media_micros_scales_with_speed() {
+        // One second of stereo output = 88_200 samples.
+        assert_eq!(samples_to_media_micros(88_200, 2, 44_100, 2.0), 2_000_000);
+        assert_eq!(samples_to_media_micros(88_200, 2, 44_100, 0.5), 500_000);
+        assert_eq!(samples_to_media_micros(88_200, 2, 44_100, 1.5), 1_500_000);
+        // Out-of-range speeds are clamped like everywhere else.
+        assert_eq!(samples_to_media_micros(88_200, 2, 44_100, 10.0), 3_000_000);
+        assert_eq!(
+            samples_to_media_micros(88_200, 2, 44_100, f32::NAN),
+            1_000_000
+        );
+    }
+
+    #[test]
+    fn media_micros_degenerate_format_is_zero() {
+        assert_eq!(samples_to_media_micros(100, 0, 44_100, 2.0), 0);
+        assert_eq!(samples_to_media_micros(100, 2, 0, 2.0), 0);
+    }
+
+    #[test]
+    fn media_position_adds_up_across_callbacks() {
+        // 100 callbacks of 512 stereo frames at 1.5x must land within a few microseconds
+        // of the exact value (truncation is per callback).
+        let per_callback = samples_to_media_micros(512 * 2, 2, 48_000, 1.5);
+        let exact = 100.0 * 512.0 / 48_000.0 * 1.5 * 1_000_000.0;
+        assert!((per_callback as f64 * 100.0 - exact).abs() < 400.0);
     }
 
     #[test]
