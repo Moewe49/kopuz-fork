@@ -1,3 +1,21 @@
+# Serves the built Kopuz web bundle with Python's static file server.
+#
+# Install as a per-user unit so it runs as you (no hard-coded account):
+#   mkdir -p ~/.config/systemd/user
+#   cp kopuz-web.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now kopuz-web
+#
+# Defaults below are placeholders; override them without editing this file via
+# `systemctl --user edit kopuz-web` or an env file at ~/.config/kopuz-web.env:
+#   KOPUZ_WEB_ROOT  directory with the built bundle
+#                   (default: %h/kopuz/target/dx/kopuz/release/web/public, %h = $HOME)
+#   KOPUZ_WEB_BIND  address to listen on (default 127.0.0.1, local only; set to
+#                   0.0.0.0 ONLY if you want the bundle reachable from the network)
+#   KOPUZ_WEB_PORT  TCP port (default 8080)
+#
+# For a system-wide unit instead, copy it to /etc/systemd/system/, add
+# `User=<account>` under [Service] and change WantedBy to multi-user.target.
+
 [Unit]
 Description=Kopuz web bundle static server
 After=network.target
@@ -5,12 +23,13 @@ Wants=network.target
 
 [Service]
 Type=simple
-WorkingDirectory=/mnt/musics/kopuz/target/dx/kopuz/release/web/public
-ExecStart=/usr/bin/python3 -m http.server 8080 --bind 0.0.0.0
+Environment=KOPUZ_WEB_ROOT=%h/kopuz/target/dx/kopuz/release/web/public
+Environment=KOPUZ_WEB_BIND=127.0.0.1
+Environment=KOPUZ_WEB_PORT=8080
+EnvironmentFile=-%h/.config/kopuz-web.env
+ExecStart=/usr/bin/python3 -m http.server ${KOPUZ_WEB_PORT} --bind ${KOPUZ_WEB_BIND} --directory ${KOPUZ_WEB_ROOT}
 Restart=on-failure
 RestartSec=3
-User=temidaradev
-Group=temidaradev
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=default.target
