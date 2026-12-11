@@ -268,18 +268,29 @@ fn replace_query_value(url: &str, key: &str, old: &str, new: &str) -> String {
     url.replacen(&format!("{key}={old}"), &format!("{key}={new}"), 1)
 }
 
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
 fn pct_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
         match b[i] {
-            b'%' if i + 2 < b.len() => match u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                Ok(h) => {
-                    out.push(h);
+            // Decode the two hex digits from the BYTES: slicing `s` here could
+            // land inside a multi-byte char ("%aé") and panic on remote input.
+            b'%' if i + 2 < b.len() => match (hex_val(b[i + 1]), hex_val(b[i + 2])) {
+                (Some(hi), Some(lo)) => {
+                    out.push((hi << 4) | lo);
                     i += 3;
                 }
-                Err(_) => {
+                _ => {
                     out.push(b'%');
                     i += 1;
                 }
@@ -919,6 +930,9 @@ mod tests {
     fn pct_roundtrip() {
         assert_eq!(pct_decode("a%3Db%2Fc"), "a=b/c");
         assert_eq!(pct_decode("hello%20world"), "hello world");
+        // Malformed escapes next to multi-byte chars must not panic.
+        assert_eq!(pct_decode("%a\u{e9}x"), "%a\u{e9}x");
+        assert_eq!(pct_decode("%zz%4"), "%zz%4");
         assert_eq!(pct_encode("a=b/c+d"), "a%3Db%2Fc%2Bd");
         // url-safe chars pass through untouched
         assert_eq!(pct_encode("Ab9-_.~"), "Ab9-_.~");

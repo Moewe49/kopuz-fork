@@ -90,6 +90,9 @@ pub async fn ensure_ytdlp_fresh() -> Result<PathBuf, String> {
 
     let url = ytdlp_release_url();
     let resp = reqwest::Client::builder()
+        // A stalled connection must not wedge the startup task forever.
+        .connect_timeout(Duration::from_secs(30))
+        .timeout(Duration::from_secs(600))
         .build()
         .map_err(|e| format!("client: {e}"))?
         .get(url)

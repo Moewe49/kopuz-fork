@@ -94,17 +94,32 @@ fn parse_set_cookie(raw: &str, now: SystemTime) -> Option<(String, String, bool)
     let mut expired = false;
     for attr in parts {
         let attr = attr.trim();
-        let Some(exp) = attr
-            .strip_prefix("Expires=")
-            .or_else(|| attr.strip_prefix("expires="))
-        else {
+        let Some((attr_name, attr_value)) = attr.split_once('=') else {
             continue;
         };
-        if let Ok(t) = httpdate::parse_http_date(exp.trim())
-            && t < now
+        // Attribute names are case-insensitive. `Max-Age<=0` is the other
+        // standard way (besides a past `Expires`) to delete a cookie.
+        if attr_name.trim().eq_ignore_ascii_case("expires") {
+            if let Ok(t) = httpdate::parse_http_date(attr_value.trim())
+                && t < now
+            {
+                expired = true;
+            }
+        } else if attr_name.trim().eq_ignore_ascii_case("max-age")
+            && attr_value.trim().parse::<i64>().is_ok_and(|n| n <= 0)
         {
             expired = true;
         }
     }
-    Some((name.trim().to_string(), value.trim().to_string(), expired))
+    let (name, value) = (name.trim(), value.trim());
+    // An empty value is a deletion marker, and a value that is not plain
+    // visible ASCII would make every later `Cookie:` header invalid.
+    if name.is_empty()
+        || value.is_empty()
+        || !value.bytes().all(|b| (0x20..0x7f).contains(&b))
+        || !name.bytes().all(|b| (0x21..0x7f).contains(&b))
+    {
+        expired = true;
+    }
+    Some((name.to_string(), value.to_string(), expired))
 }
