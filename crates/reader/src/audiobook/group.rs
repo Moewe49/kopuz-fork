@@ -1,7 +1,10 @@
 //! Grouping scanned audio files into books.
 
-use super::{Book, ScannedFile};
+use super::{Book, BookFile, ScannedFile};
+use crate::podcast::ids::book_id;
 use std::cmp::Ordering;
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
 
 /// Natural, case-insensitive ordering: digit runs compare by numeric value
 /// (`"Chapter 2" < "Chapter 10"`), everything else by lower-cased character.
@@ -9,8 +12,156 @@ use std::cmp::Ordering;
 /// the order is total and deterministic (`"01" < "1"` when both are equal numerically
 /// is NOT required — only that equal-by-rules strings are ordered consistently).
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
-    let _ = (a, b);
-    todo!("SP-R11")
+    let mut ai = a.chars().peekable();
+    let mut bi = b.chars().peekable();
+    loop {
+        match (ai.peek().copied(), bi.peek().copied()) {
+            (None, None) => break,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
+                let ra = take_digits(&mut ai);
+                let rb = take_digits(&mut bi);
+                let (ta, tb) = (ra.trim_start_matches('0'), rb.trim_start_matches('0'));
+                let ord = ta.len().cmp(&tb.len()).then_with(|| ta.cmp(tb));
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+            }
+            (Some(x), Some(y)) => {
+                ai.next();
+                bi.next();
+                let ord = x.to_lowercase().cmp(y.to_lowercase());
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+            }
+        }
+    }
+    a.cmp(b)
+}
+
+/// Consumes a run of ASCII digits from `it`.
+fn take_digits(it: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
+    let mut out = String::new();
+    while let Some(c) = it.next_if(char::is_ascii_digit) {
+        out.push(c);
+    }
+    out
+}
+
+/// Lower-cased, whitespace runs collapsed to single spaces, trimmed.
+fn normalize(s: &str) -> String {
+    s.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// Trimmed `album_artist`, else trimmed `artist` (may be empty).
+fn effective_author(f: &ScannedFile) -> &str {
+    let aa = f.album_artist.trim();
+    if aa.is_empty() { f.artist.trim() } else { aa }
+}
+
+/// Non-empty parent folder of `path`.
+fn parent_dir(path: &Path) -> Option<&Path> {
+    path.parent().filter(|p| !p.as_os_str().is_empty())
+}
+
+fn grouping_key(f: &ScannedFile) -> String {
+    let album = f.album.trim();
+    if !album.is_empty() {
+        return format!("{}|{}", normalize(album), normalize(effective_author(f)));
+    }
+    match parent_dir(&f.path) {
+        Some(dir) => format!("dir:{}", dir.to_string_lossy()),
+        None => f.path.to_string_lossy().into_owned(),
+    }
+}
+
+fn file_name_lossy(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn file_stem_lossy(path: &Path) -> String {
+    path.file_stem()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn play_order(a: &ScannedFile, b: &ScannedFile) -> Ordering {
+    let dir = |f: &ScannedFile| {
+        parent_dir(&f.path)
+            .map(|d| d.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    let track = |f: &ScannedFile| (f.track_number.is_none(), f.track_number.unwrap_or(0));
+    a.disc_number
+        .unwrap_or(0)
+        .cmp(&b.disc_number.unwrap_or(0))
+        .then_with(|| natural_cmp(&dir(a), &dir(b)))
+        .then_with(|| track(a).cmp(&track(b)))
+        .then_with(|| natural_cmp(&file_name_lossy(&a.path), &file_name_lossy(&b.path)))
+        .then_with(|| a.path.cmp(&b.path))
+}
+
+/// The most frequent non-empty string; ties go to the one first by [`natural_cmp`].
+fn most_frequent<'a>(items: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for item in items.filter(|s| !s.is_empty()) {
+        *counts.entry(item).or_default() += 1;
+    }
+    counts
+        .into_iter()
+        .max_by(|x, y| x.1.cmp(&y.1).then_with(|| natural_cmp(y.0, x.0)))
+        .map(|(s, _)| s)
+}
+
+fn build_book(key: &str, mut files: Vec<&ScannedFile>) -> Book {
+    files.sort_by(|a, b| play_order(a, b));
+    let book_files: Vec<BookFile> = files
+        .iter()
+        .map(|f| {
+            let tag = f.title.trim();
+            BookFile {
+                path: f.path.clone(),
+                title: if tag.is_empty() {
+                    file_stem_lossy(&f.path)
+                } else {
+                    tag.to_string()
+                },
+                duration_secs: f.duration_secs,
+                chapters: f.chapters.clone(),
+            }
+        })
+        .collect();
+    let first = files.first();
+    let folder_name = first
+        .and_then(|f| parent_dir(&f.path))
+        .and_then(|d| d.file_name())
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|n| !n.is_empty());
+    let title = match most_frequent(files.iter().map(|f| f.album.trim())) {
+        Some(album) => album.to_string(),
+        None => folder_name
+            .or_else(|| book_files.first().map(|f| f.title.clone()))
+            .unwrap_or_default(),
+    };
+    let author = most_frequent(files.iter().map(|f| effective_author(f)))
+        .unwrap_or_default()
+        .to_string();
+    Book {
+        id: book_id(key),
+        title,
+        author,
+        total_secs: files.iter().map(|f| u64::from(f.duration_secs)).sum(),
+        files: book_files,
+        cover_path: None,
+        added_at: 0,
+    }
 }
 
 /// Groups `files` into books. Output does not depend on the input order.
@@ -38,8 +189,16 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
 ///
 /// **Book order:** by `natural_cmp` on title, ties by id.
 pub fn group_books(files: &[ScannedFile]) -> Vec<Book> {
-    let _ = files;
-    todo!("SP-R11")
+    let mut groups: BTreeMap<String, Vec<&ScannedFile>> = BTreeMap::new();
+    for f in files {
+        groups.entry(grouping_key(f)).or_default().push(f);
+    }
+    let mut books: Vec<Book> = groups
+        .into_iter()
+        .map(|(key, group)| build_book(&key, group))
+        .collect();
+    books.sort_by(|a, b| natural_cmp(&a.title, &b.title).then_with(|| a.id.cmp(&b.id)));
+    books
 }
 
 #[cfg(test)]
