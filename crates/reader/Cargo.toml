@@ -9,6 +9,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
 config = { workspace = true }
+# RSS/Atom/OPML parsing (podcast). Already in the lockfile via wayland-scanner; pure Rust, builds for wasm.
+quick-xml = "=0.39.4"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 lofty = { workspace = true }

@@ -1,4 +1,7 @@
 pub mod atomic;
+pub mod audiobook;
+pub mod podcast;
+pub mod spoken;
 pub mod replay_gain;
 
 pub use replay_gain::{ReplayGainInfo, ReplayGainMode, ReplayGainSettings, album_context};
@@ -663,6 +666,10 @@ pub struct AppConfig {
     /// Rule-based playlists, evaluated against the library on open.
     #[serde(default)]
     pub smart_playlists: Vec<smart_playlist::SmartPlaylist>,
+    /// Podcast / audiobook settings (shared; subscriptions and progress are per
+    /// profile, see `spoken::SpokenPaths`).
+    #[serde(default)]
+    pub spoken: spoken::SpokenSettings,
     /// Analyse how the library actually sounds, to group it into mixes.
     ///
     /// Off unless asked for. Turning it on fetches ~96 MB — an inference
@@ -1253,6 +1260,7 @@ impl Default for AppConfig {
             listen_counts: HashMap::new(),
             play_history: HashMap::new(),
             smart_playlists: Vec::new(),
+            spoken: spoken::SpokenSettings::default(),
             audio_analysis: false,
             relay_url: String::new(),
             relay_token: String::new(),
