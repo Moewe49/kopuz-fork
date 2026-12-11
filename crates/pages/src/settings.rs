@@ -904,6 +904,26 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                 }
                             }
                         }
+                        if cfg!(any(target_os = "linux", target_os = "windows", target_os = "macos")) {
+                            SettingItem {
+                                title: i18n::t("close_to_tray"),
+                                control: rsx! {
+                                    ToggleSetting {
+                                        enabled: config.read().close_to_tray,
+                                        on_change: move |val| config.write().close_to_tray = val,
+                                    }
+                                }
+                            }
+                            SettingItem {
+                                title: i18n::t("mini_player_on_top"),
+                                control: rsx! {
+                                    ToggleSetting {
+                                        enabled: config.read().mini_player_on_top,
+                                        on_change: move |val| config.write().mini_player_on_top = val,
+                                    }
+                                }
+                            }
+                        }
                         SettingItem {
                             title: i18n::t("ui_style"),
                             control: rsx! {

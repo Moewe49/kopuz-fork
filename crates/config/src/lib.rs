@@ -714,6 +714,12 @@ pub struct AppConfig {
     pub window_height: Option<f64>,
     #[serde(default)]
     pub window_maximized: bool,
+    /// Desktop: closing the window hides it to a tray icon and keeps playing.
+    #[serde(default)]
+    pub close_to_tray: bool,
+    /// Desktop: the mini player window stays above all other windows.
+    #[serde(default = "default_true")]
+    pub mini_player_on_top: bool,
     #[serde(default)]
     pub offline_quality: OfflineQuality,
     #[serde(default)]
@@ -917,6 +923,8 @@ impl std::fmt::Debug for AppConfig {
             .field("window_width", &self.window_width)
             .field("window_height", &self.window_height)
             .field("window_maximized", &self.window_maximized)
+            .field("close_to_tray", &self.close_to_tray)
+            .field("mini_player_on_top", &self.mini_player_on_top)
             .field("offline_quality", &self.offline_quality)
             .field("offline_tracks_len", &self.offline_tracks.len())
             .field("download_directory", &self.download_directory)
@@ -1212,6 +1220,8 @@ impl Default for AppConfig {
             window_width: None,
             window_height: None,
             window_maximized: false,
+            close_to_tray: false,
+            mini_player_on_top: true,
             offline_quality: OfflineQuality::default(),
             offline_tracks: HashMap::new(),
             download_directory: None,
@@ -1875,5 +1885,24 @@ mod tests {
         l.migrate_home_sections();
         assert_eq!(keys(&l)[2], "continue_listening");
         assert_eq!(keys(&l)[3], "listen_now");
+    }
+}
+
+#[cfg(test)]
+mod window_option_tests {
+    use super::AppConfig;
+
+    #[test]
+    fn tray_defaults_off_and_mini_player_defaults_on_top() {
+        let c = AppConfig::default();
+        assert!(!c.close_to_tray);
+        assert!(c.mini_player_on_top);
+    }
+
+    #[test]
+    fn old_config_without_window_options_gets_the_defaults() {
+        let c: AppConfig = serde_json::from_str("{}").expect("empty object deserializes");
+        assert!(!c.close_to_tray);
+        assert!(c.mini_player_on_top);
     }
 }
