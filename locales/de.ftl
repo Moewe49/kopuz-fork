@@ -845,3 +845,10 @@ podcast-remove-download = Download entfernen
 podcast-download-failed = Download fehlgeschlagen
 podcast-unsubscribe = Abbestellen
 podcast-unsubscribe-confirm = „{ $title }“ abbestellen? Folgen, Fortschritt und Downloads werden entfernt.
+
+# Player-Leiste für Podcasts und Hörbücher (SP-U4)
+spoken-speed-chip = Wiedergabegeschwindigkeit
+spoken-chapters = Kapitel
+spoken-chapter-prev = Vorheriges Kapitel
+spoken-chapter-next = Nächstes Kapitel
+audiobook-chapter-n = Kapitel { $n }

@@ -156,6 +156,7 @@ fn PlaybackControl(mut is_playing: Signal<bool>) -> Element {
     let mut ctrl = use_context::<PlayerController>();
     let mut state = use_context::<hooks::ab_repeat::AbRepeatState>().0;
     let ab_active = *state.read() != hooks::ab_repeat::AbRepeat::Off;
+    let spoken_bar = crate::spoken_bar::spoken_bar_data(&ctrl);
     let ab_button = if cfg!(not(target_os = "android")) {
         Some(rsx! {
             button {
@@ -174,6 +175,52 @@ fn PlaybackControl(mut is_playing: Signal<bool>) -> Element {
     } else {
         None
     };
+
+    if let Some(bar) = spoken_bar {
+        // Podcast / audiobook: speed chip, chapter (else track) steps around skip back /
+        // play / skip forward. Shuffle and repeat make no sense here.
+        let chapters = bar.chapters.clone();
+        let has_chapters = bar.has_chapters();
+        return rsx! {
+            div {
+                class: "flex items-center justify-between w-full mb-8",
+                style: "max-width: 420px;",
+                crate::spoken_bar::SpeedChip { speed: bar.speed, large: true }
+                div {
+                    class: "flex items-center gap-3",
+                    if has_chapters {
+                        crate::spoken_bar::ChapterStep { forward: false, chapters: chapters.clone() }
+                    } else {
+                        button {
+                            class: "text-white hover:text-white/80 transition-colors flex-shrink-0",
+                            "aria-label": i18n::t("player_previous"),
+                            onclick: move |_| ctrl.play_prev(),
+                            i { class: "fa-solid fa-backward-step text-3xl" }
+                        }
+                    }
+                    crate::spoken_bar::SkipButton { forward: false, secs: bar.skip_back_secs, large: true }
+                    button {
+                        class: "w-20 h-20 bg-white text-black hover:bg-white/90 rounded-full flex items-center justify-center transition-all flex-shrink-0 shadow-lg hover:scale-105 active:scale-95",
+                        "aria-label": if *is_playing.read() { i18n::t("player_pause") } else { i18n::t("play") },
+                        onclick: move |_| ctrl.toggle(),
+                        i { class: if *is_playing.read() { "fa-solid fa-pause text-3xl" } else { "fa-solid fa-play text-3xl ml-1" } }
+                    }
+                    crate::spoken_bar::SkipButton { forward: true, secs: bar.skip_forward_secs, large: true }
+                    if has_chapters {
+                        crate::spoken_bar::ChapterStep { forward: true, chapters }
+                    } else {
+                        button {
+                            class: "text-white hover:text-white/80 transition-colors flex-shrink-0",
+                            "aria-label": i18n::t("player_next"),
+                            onclick: move |_| ctrl.play_next(),
+                            i { class: "fa-solid fa-forward-step text-3xl" }
+                        }
+                    }
+                }
+                {ab_button}
+            }
+        };
+    }
 
     rsx! {
         div {
@@ -276,6 +323,7 @@ fn TrackMetadata(
         String::new()
     };
 
+    let spoken_bar = crate::spoken_bar::spoken_bar_data(&ctrl_for_quality);
     let artist_names: Vec<String> = match ctrl_for_quality.current_track_snapshot.read().as_ref() {
         Some(t) => t.artist_names(),
         None => vec![current_song_artist.read().clone()],
@@ -354,9 +402,14 @@ fn TrackMetadata(
                 div {
                     class: "flex items-center gap-2",
                     h2 { class: "text-xl text-white/70 font-medium min-w-0",
-                        crate::artist_links::ArtistLinks {
-                            names: artist_names.clone(),
-                            lines: 2,
+                        if spoken_bar.is_some() {
+                            // The show / author is no artist page: plain text, no links.
+                            span { class: "line-clamp-2", "{current_song_artist}" }
+                        } else {
+                            crate::artist_links::ArtistLinks {
+                                names: artist_names.clone(),
+                                lines: 2,
+                            }
                         }
                     }
                     span { class: "text-white/30", "•" }
@@ -384,7 +437,12 @@ fn TrackMetadata(
         div {
             class: "flex items-center gap-4 text-xs text-white/50 mb-6 w-full",
             style: "max-width: 420px;",
-            if !stats.is_empty() {
+            if let Some(bar) = &spoken_bar {
+                crate::spoken_bar::ChapterLine {
+                    chapters: bar.chapters.clone(),
+                    class: "text-sm text-white/70 truncate",
+                }
+            } else if !stats.is_empty() {
                 span { style: "font-size: 10px;", "{stats}" }
             }
         }
@@ -401,6 +459,13 @@ fn Tabs(
     current_song_progress: Signal<u64>,
 ) -> Element {
     let mut active_tab = use_signal(|| 0usize);
+    let ctrl = use_context::<PlayerController>();
+    // Podcast / audiobook with chapters: the chapter list takes the place of the lyrics.
+    let spoken_bar = crate::spoken_bar::spoken_bar_data(&ctrl);
+    let is_spoken = spoken_bar.is_some();
+    let chapters = spoken_bar
+        .filter(|bar| bar.has_chapters())
+        .map(|bar| bar.chapters);
 
     rsx! {
         div {
@@ -418,14 +483,20 @@ fn Tabs(
                     "{i18n::t(\"up_next\")}"
                 }
 
-                button {
-                    class: if *active_tab.read() == 1 {
-                        "px-4 py-2 text-xs font-medium tracking-wider text-white border-b-2 border-white"
-                    } else {
-                        "px-4 py-2 text-xs font-medium tracking-wider text-white/40 hover:text-white/70 transition-colors"
-                    },
-                    onclick: move |_| active_tab.set(1),
-                    "{i18n::t(\"lyrics\")}"
+                if !is_spoken || chapters.is_some() {
+                    button {
+                        class: if *active_tab.read() == 1 {
+                            "px-4 py-2 text-xs font-medium tracking-wider text-white border-b-2 border-white"
+                        } else {
+                            "px-4 py-2 text-xs font-medium tracking-wider text-white/40 hover:text-white/70 transition-colors"
+                        },
+                        onclick: move |_| active_tab.set(1),
+                        if chapters.is_some() {
+                            "{i18n::t(\"spoken-chapters\")}"
+                        } else {
+                            "{i18n::t(\"lyrics\")}"
+                        }
+                    }
                 }
                 // Beside the queue, because the queue is what a jam carries.
                 crate::jam::JamButton {}
@@ -439,12 +510,16 @@ fn Tabs(
                     current_queue_index,
                     layout: crate::queue_list_view::LayoutMode::Fullscreen,
                 }
-            } else if *active_tab.read() == 1 {
+            } else if *active_tab.read() == 1 && !is_spoken {
                 LyricsView {
                     lyrics,
                     current_song_progress,
                     config,
                     layout: crate::lyrics_view::LayoutMode::Fullscreen,
+                }
+            } else if *active_tab.read() == 1 {
+                if let Some(chapters) = chapters {
+                    crate::spoken_bar::ChapterList { chapters }
                 }
             }
         } // flex-1 panels row
@@ -487,6 +562,12 @@ pub fn Fullscreen(
             return;
         }
         let current_track = ctrl.current_track_snapshot.read().clone();
+        // Podcast / audiobook titles are not sent to the lyrics providers.
+        if current_track.as_ref().is_some_and(reader::spoken::is_spoken) {
+            last_key.set(String::new());
+            lyrics.set(Some(None));
+            return;
+        }
 
         let (title, artist, album, duration, track_path) = if let Some(track) = current_track {
             (
@@ -581,6 +662,8 @@ pub fn Fullscreen(
     // snapshot and the store here is what makes the heart re-render when the
     // track changes or is (un)favorited.
     let fav_snapshot = ctrl.current_track_snapshot.read().clone();
+    // No favourite heart for podcast episodes / audiobooks.
+    let is_spoken = fav_snapshot.as_ref().is_some_and(reader::spoken::is_spoken);
     let is_fav = crate::shared::get_favorite(fav_snapshot.as_ref(), &favorites_store);
     let fav_toggle = EventHandler::new(move |_| {
         crate::shared::toggle_favorite(
@@ -592,6 +675,10 @@ pub fn Fullscreen(
 
     if cfg!(target_os = "android") {
         let tab = *active_tab.read();
+        // Podcast / audiobook with chapters: the chapter list takes the lyrics tab.
+        let mobile_chapters = crate::spoken_bar::spoken_bar_data(&ctrl)
+            .filter(|bar| bar.has_chapters())
+            .map(|bar| bar.chapters);
 
         // Hold the cover to add the song to a playlist — mobile only, since the
         // desktop cover already offers this via right-click in the player bar.
@@ -649,7 +736,7 @@ pub fn Fullscreen(
                             current_song_album,
                             current_song_bitrate,
                             is_favorite: is_fav,
-                            on_toggle_favorite: Some(fav_toggle),
+                            on_toggle_favorite: (!is_spoken).then_some(fav_toggle),
                             on_cover_hold: Some(cover_hold),
                         }
                         ProgressBarControl { player, current_song_duration, current_song_progress }
@@ -664,6 +751,8 @@ pub fn Fullscreen(
                         current_queue_index,
                         layout: crate::queue_list_view::LayoutMode::Fullscreen,
                     }
+                } else if let Some(chapters) = mobile_chapters {
+                    crate::spoken_bar::ChapterList { chapters }
                 } else {
                     LyricsView {
                         lyrics,
@@ -699,7 +788,7 @@ pub fn Fullscreen(
                         current_song_album,
                         current_song_bitrate,
                         is_favorite: is_fav,
-                        on_toggle_favorite: Some(fav_toggle),
+                        on_toggle_favorite: (!is_spoken).then_some(fav_toggle),
                     }
 
                     ProgressBarControl {

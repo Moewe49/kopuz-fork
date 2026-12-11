@@ -839,3 +839,10 @@ podcast-remove-download = Remove download
 podcast-download-failed = Download failed
 podcast-unsubscribe = Unsubscribe
 podcast-unsubscribe-confirm = Unsubscribe from "{ $title }"? Its episodes, progress and downloads are removed.
+
+# Player bar for podcasts and audiobooks (SP-U4)
+spoken-speed-chip = Playback speed
+spoken-chapters = Chapters
+spoken-chapter-prev = Previous chapter
+spoken-chapter-next = Next chapter
+audiobook-chapter-n = Chapter { $n }
