@@ -334,7 +334,13 @@ impl EqPreset {
         }
     }
 
-    pub const fn gains(self) -> [f32; 5] {
+    /// Gains of the preset on the [`EQ_FREQUENCIES`] bands.
+    pub fn gains(self) -> [f32; EQ_BAND_COUNT] {
+        upgrade_legacy_bands(self.legacy_gains())
+    }
+
+    /// The original 5-band (60/250/1k/4k/12k Hz) curve of the preset.
+    const fn legacy_gains(self) -> [f32; 5] {
         match self {
             Self::Flat | Self::Custom => [0.0, 0.0, 0.0, 0.0, 0.0],
             Self::BassBoost => [6.0, 4.5, 2.0, -0.5, -1.5],
@@ -356,8 +362,49 @@ impl EqPreset {
     }
 }
 
-fn default_eq_bands() -> [f32; 5] {
-    [0.0, 0.0, 0.0, 0.0, 0.0]
+/// Number of equalizer bands.
+pub const EQ_BAND_COUNT: usize = 10;
+/// Centre frequencies (Hz) of the bands: ISO octave bands.
+pub const EQ_FREQUENCIES: [f32; EQ_BAND_COUNT] = [
+    31.0, 62.0, 125.0, 250.0, 500.0, 1_000.0, 2_000.0, 4_000.0, 8_000.0, 16_000.0,
+];
+/// Centre frequencies (Hz) of the former 5-band equalizer.
+const LEGACY_EQ_FREQUENCIES: [f32; 5] = [60.0, 250.0, 1_000.0, 4_000.0, 12_000.0];
+
+fn default_eq_bands() -> [f32; EQ_BAND_COUNT] {
+    [0.0; EQ_BAND_COUNT]
+}
+
+/// Maps a former 5-band curve onto [`EQ_FREQUENCIES`]: linear in
+/// log-frequency between the old centres, held flat beyond the outer ones.
+pub fn upgrade_legacy_bands(old: [f32; 5]) -> [f32; EQ_BAND_COUNT] {
+    std::array::from_fn(|i| {
+        let f = EQ_FREQUENCIES[i].ln();
+        let lf = LEGACY_EQ_FREQUENCIES.map(f32::ln);
+        if f <= lf[0] {
+            return old[0];
+        }
+        if f >= lf[4] {
+            return old[4];
+        }
+        let k = (0..4).find(|&k| f <= lf[k + 1]).unwrap_or(3);
+        let t = (f - lf[k]) / (lf[k + 1] - lf[k]);
+        old[k] + (old[k + 1] - old[k]) * t
+    })
+}
+
+/// Accepts the current 10-band list, a saved 5-band list (upgraded) or
+/// anything else (flat), so old configs keep loading.
+fn deserialize_eq_bands<'de, D>(deserializer: D) -> Result<[f32; EQ_BAND_COUNT], D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw: Vec<f32> = Vec::deserialize(deserializer).unwrap_or_default();
+    Ok(match raw.len() {
+        EQ_BAND_COUNT => std::array::from_fn(|i| raw[i]),
+        5 => upgrade_legacy_bands([raw[0], raw[1], raw[2], raw[3], raw[4]]),
+        _ => default_eq_bands(),
+    })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -366,14 +413,14 @@ pub struct EqualizerSettings {
     pub enabled: bool,
     #[serde(default)]
     pub preset: EqPreset,
-    #[serde(default = "default_eq_bands")]
-    pub bands: [f32; 5],
+    #[serde(default = "default_eq_bands", deserialize_with = "deserialize_eq_bands")]
+    pub bands: [f32; EQ_BAND_COUNT],
     #[serde(default)]
     pub preamp_db: f32,
 }
 
 impl EqualizerSettings {
-    pub fn resolved_bands(&self) -> [f32; 5] {
+    pub fn resolved_bands(&self) -> [f32; EQ_BAND_COUNT] {
         if self.preset == EqPreset::Custom {
             self.bands
         } else {
@@ -1664,6 +1711,65 @@ mod lyrics_offset_tests {
     fn track_key_strips_urlhex_suffix() {
         assert_eq!(lyrics_track_key("ytmusic:abc:urlhex_00ff"), "ytmusic:abc");
         assert_eq!(lyrics_track_key("/music/a.flac"), "/music/a.flac");
+    }
+}
+
+#[cfg(test)]
+mod eq_band_tests {
+    use super::*;
+
+    fn close(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-3
+    }
+
+    #[test]
+    fn upgrade_keeps_values_at_shared_frequencies() {
+        let up = upgrade_legacy_bands([6.0, 4.5, 2.0, -0.5, -1.5]);
+        assert!(close(up[3], 4.5)); // 250 Hz
+        assert!(close(up[5], 2.0)); // 1 kHz
+        assert!(close(up[7], -0.5)); // 4 kHz
+        assert!(close(up[0], 6.0)); // 31 Hz: held at the 60 Hz value
+        assert!(close(up[9], -1.5)); // 16 kHz: held at the 12 kHz value
+        // 125 Hz lies between 60 Hz (6.0) and 250 Hz (4.5).
+        assert!(up[2] < 6.0 && up[2] > 4.5);
+    }
+
+    #[test]
+    fn flat_stays_flat() {
+        assert_eq!(upgrade_legacy_bands([0.0; 5]), [0.0; EQ_BAND_COUNT]);
+        assert_eq!(EqPreset::Flat.gains(), [0.0; EQ_BAND_COUNT]);
+    }
+
+    #[test]
+    fn saved_five_band_settings_load_upgraded() {
+        let json = r#"{"enabled":true,"preset":"Custom","bands":[1,2,3,4,5],"preamp_db":-1}"#;
+        let eq: EqualizerSettings = serde_json::from_str(json).unwrap();
+        assert!(eq.enabled);
+        assert_eq!(eq.bands, upgrade_legacy_bands([1.0, 2.0, 3.0, 4.0, 5.0]));
+    }
+
+    #[test]
+    fn ten_band_settings_roundtrip() {
+        let mut eq = EqualizerSettings::default();
+        eq.bands = std::array::from_fn(|i| i as f32 - 4.0);
+        let back: EqualizerSettings =
+            serde_json::from_str(&serde_json::to_string(&eq).unwrap()).unwrap();
+        assert_eq!(back, eq);
+    }
+
+    #[test]
+    fn odd_band_lists_fall_back_to_flat() {
+        for bands in ["[1,2,3]", "[]", "\"x\""] {
+            let json = format!(r#"{{"bands":{bands}}}"#);
+            let eq: EqualizerSettings = serde_json::from_str(&json).unwrap();
+            assert_eq!(eq.bands, [0.0; EQ_BAND_COUNT], "{bands}");
+        }
+    }
+
+    #[test]
+    fn missing_bands_default_flat() {
+        let eq: EqualizerSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(eq.bands, [0.0; EQ_BAND_COUNT]);
     }
 }
 

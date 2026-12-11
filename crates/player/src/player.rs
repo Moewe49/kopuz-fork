@@ -82,9 +82,9 @@ fn apply_channel_mode_in_place(samples: &mut [f32], channels: usize, mode: Chann
 }
 
 #[cfg(target_arch = "wasm32")]
-const WEB_EQ_BAND_FREQUENCIES: [f32; 5] = [60.0, 250.0, 1_000.0, 4_000.0, 12_000.0];
+const WEB_EQ_BAND_FREQUENCIES: [f32; config::EQ_BAND_COUNT] = config::EQ_FREQUENCIES;
 #[cfg(target_arch = "wasm32")]
-const WEB_EQ_BAND_Q: [f32; 5] = [0.9, 1.0, 1.0, 0.9, 0.8];
+const WEB_EQ_BAND_Q: [f32; config::EQ_BAND_COUNT] = [1.41; config::EQ_BAND_COUNT];
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::eq::Equalizer;
@@ -1389,7 +1389,7 @@ pub struct Player {
     audio_context: web_sys::AudioContext,
     _source_node: web_sys::MediaElementAudioSourceNode,
     preamp_node: web_sys::GainNode,
-    eq_filters: [web_sys::BiquadFilterNode; 5],
+    eq_filters: [web_sys::BiquadFilterNode; config::EQ_BAND_COUNT],
     _channel_splitter: web_sys::ChannelSplitterNode,
     _channel_merger: web_sys::ChannelMergerNode,
     routing_gains: [[web_sys::GainNode; 2]; 2],
@@ -1548,7 +1548,7 @@ impl Player {
         let resolved_bands = if settings.enabled {
             settings.resolved_bands()
         } else {
-            [0.0; 5]
+            [0.0; config::EQ_BAND_COUNT]
         };
         let max_boost = resolved_bands
             .iter()

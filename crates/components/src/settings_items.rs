@@ -698,7 +698,11 @@ fn eq_apply_drag(base: &EqualizerConfig, index: usize, y: f64) -> EqualizerConfi
     eq_apply_band_gain(base, index, eq_y_to_gain(y))
 }
 
-fn eq_interpolate_bands(from: [f32; 5], to: [f32; 5], progress: f32) -> [f32; 5] {
+fn eq_interpolate_bands(
+    from: [f32; config::EQ_BAND_COUNT],
+    to: [f32; config::EQ_BAND_COUNT],
+    progress: f32,
+) -> [f32; config::EQ_BAND_COUNT] {
     std::array::from_fn(|index| from[index] + (to[index] - from[index]) * progress)
 }
 
@@ -725,7 +729,8 @@ pub fn EqualizerPanel(
     on_preview: EventHandler<EqualizerConfig>,
     on_commit: EventHandler<EqualizerConfig>,
 ) -> Element {
-    const BAND_LABELS: [&str; 5] = ["60 Hz", "250 Hz", "1 kHz", "4 kHz", "12 kHz"];
+        const BAND_LABELS: [&str; config::EQ_BAND_COUNT] =
+            ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"];
 
     let config = use_context::<Signal<AppConfig>>();
     let mut draft = use_signal(|| current.clone());
