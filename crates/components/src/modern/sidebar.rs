@@ -42,6 +42,11 @@ const SECTIONS: &[(&str, &[NavItem])] = &[
                 route: Route::Podcasts,
                 icon: "fa-solid fa-podcast",
             },
+            NavItem {
+                key: "audiobooks-title",
+                route: Route::Audiobooks,
+                icon: "fa-solid fa-book-open",
+            },
         ],
     ),
     (

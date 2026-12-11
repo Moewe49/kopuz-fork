@@ -280,8 +280,7 @@ mod tests {
         let (files, _) = collect_audio_files(&root, &HashSet::new(), &[]).await;
         assert_eq!(names(&files, &root), ["a.mp3", "books/b.mp3"]);
         // An empty root entry must not exclude everything.
-        let (files, _) =
-            collect_audio_files(&root, &HashSet::new(), &[PathBuf::new()]).await;
+        let (files, _) = collect_audio_files(&root, &HashSet::new(), &[PathBuf::new()]).await;
         assert_eq!(files.len(), 2);
     }
 }

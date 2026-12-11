@@ -1183,7 +1183,10 @@ mod tests {
         assert_eq!(one.files.len(), 2);
         assert_eq!(one.total_secs, 5);
         assert_eq!(one.added_at, 1000);
-        assert_eq!(one.cover_path.as_deref(), Some(book_dir.join("cover.jpg").as_path()));
+        assert_eq!(
+            one.cover_path.as_deref(),
+            Some(book_dir.join("cover.jpg").as_path())
+        );
 
         // Second scan: same id, `added_at` kept; progress (separate map) is not touched.
         let mut progress = SpokenProgress::default();

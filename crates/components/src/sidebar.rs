@@ -37,9 +37,11 @@ pub fn Sidebar(props: SidebarProps) -> Element {
 }
 
 /// Whether the sidebar entry for `item` is highlighted while `current` is shown.
-/// A podcast's detail page keeps the "Podcasts" entry highlighted.
+/// A podcast's / audiobook's detail page keeps its overview entry highlighted.
 pub fn route_is_active(current: Route, item: Route) -> bool {
-    current == item || (item == Route::Podcasts && current == Route::Podcast)
+    current == item
+        || (item == Route::Podcasts && current == Route::Podcast)
+        || (item == Route::Audiobooks && current == Route::Audiobook)
 }
 
 /// Inline style for the Android off-canvas drawer.
@@ -74,6 +76,14 @@ mod tests {
         assert!(route_is_active(Route::Podcasts, Route::Podcasts));
         assert!(!route_is_active(Route::Podcasts, Route::Radio));
         assert!(!route_is_active(Route::Podcast, Route::Radio));
+    }
+
+    #[test]
+    fn audiobook_detail_highlights_audiobooks_entry() {
+        assert!(route_is_active(Route::Audiobook, Route::Audiobooks));
+        assert!(route_is_active(Route::Audiobooks, Route::Audiobooks));
+        assert!(!route_is_active(Route::Audiobook, Route::Podcasts));
+        assert!(!route_is_active(Route::Podcast, Route::Audiobooks));
     }
 
     #[test]
