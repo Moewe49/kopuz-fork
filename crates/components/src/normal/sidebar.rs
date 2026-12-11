@@ -65,6 +65,11 @@ const TOP_MENU: &[SidebarItem] = &[
         icon: "fa-solid fa-radio",
     },
     SidebarItem {
+        key: "podcasts-title",
+        route: Route::Podcasts,
+        icon: "fa-solid fa-podcast",
+    },
+    SidebarItem {
         key: "activity",
         route: Route::Activity,
         icon: "fa-solid fa-chart-simple",
@@ -124,6 +129,11 @@ const TOP_MENU: &[SidebarItem] = &[
         icon: "fa-solid fa-radio",
     },
     SidebarItem {
+        key: "podcasts-title",
+        route: Route::Podcasts,
+        icon: "fa-solid fa-podcast",
+    },
+    SidebarItem {
         key: "activity",
         route: Route::Activity,
         icon: "fa-solid fa-chart-simple",
@@ -176,6 +186,11 @@ const TOP_MENU: &[SidebarItem] = &[
         key: "radio",
         route: Route::Radio,
         icon: "fa-solid fa-radio",
+    },
+    SidebarItem {
+        key: "podcasts-title",
+        route: Route::Podcasts,
+        icon: "fa-solid fa-podcast",
     },
     SidebarItem {
         key: "activity",
@@ -375,7 +390,7 @@ pub fn SidebarNormal(props: SidebarProps) -> Element {
                             key: "{item.key}",
                             item: item.clone(),
                             collapsed: is_collapsed,
-                            active: *props.current_route.read() == item.route,
+                            active: crate::sidebar::route_is_active(*props.current_route.read(), item.route),
                             is_rtl,
                             can_move_up: idx > 0 && idx < order_len,
                             can_move_down: idx + 1 < order_len,
@@ -418,7 +433,7 @@ pub fn SidebarNormal(props: SidebarProps) -> Element {
                     SidebarLink {
                         item: item.clone(),
                         collapsed: is_collapsed,
-                        active: *props.current_route.read() == item.route,
+                        active: crate::sidebar::route_is_active(*props.current_route.read(), item.route),
                         is_rtl,
                         can_move_up: false,
                         can_move_down: false,

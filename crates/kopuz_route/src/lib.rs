@@ -15,6 +15,10 @@ pub enum Route {
     Favorites,
     Activity,
     Radio,
+    /// Podcast subscriptions overview.
+    Podcasts,
+    /// One podcast (selected feed id lives in the root component, like Album).
+    Podcast,
     // yt-dlp downloads are desktop/web only — excluded on Android and iOS
     // (rfd's file dialogs don't build on iOS; mobile has no Downloads page).
     #[cfg(all(not(target_os = "android"), not(target_os = "ios")))]
