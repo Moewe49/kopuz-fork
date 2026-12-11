@@ -73,6 +73,8 @@ struct Row {
     cover: Option<utils::CoverUrl>,
     /// Holds songs from more than one source (YouTube + SoundCloud).
     mixed: bool,
+    /// A smart playlist (rule-based, evaluated on open).
+    smart: bool,
 }
 
 fn local_row(p: &Playlist, library: &Library, covers: bool) -> Row {
@@ -86,6 +88,7 @@ fn local_row(p: &Playlist, library: &Library, covers: bool) -> Row {
             .tracks
             .iter()
             .any(|t| server::soundcloud::is_soundcloud_path(&t.to_string_lossy())),
+        smart: false,
     }
 }
 
@@ -93,6 +96,25 @@ fn local_row(p: &Playlist, library: &Library, covers: bool) -> Row {
 /// local ones — those hold YouTube and SoundCloud songs side by side and play
 /// the same in either mode, so hiding them in server mode would lose them.
 fn rows(config: &AppConfig, store: &PlaylistStore, library: &Library, covers: bool) -> Vec<Row> {
+    // Smart playlists come first: there are few of them and they would
+    // otherwise be cut off behind hundreds of server playlists.
+    let smart_rows = config.smart_playlists.iter().map(|p| Row {
+        id: p.id.clone(),
+        name: p.name.clone(),
+        cover: None,
+        mixed: false,
+        smart: true,
+    });
+    let rest = regular_rows(config, store, library, covers);
+    smart_rows.chain(rest).take(MAX_ROWS).collect()
+}
+
+fn regular_rows(
+    config: &AppConfig,
+    store: &PlaylistStore,
+    library: &Library,
+    covers: bool,
+) -> Vec<Row> {
     if config.active_source == MusicSource::Server {
         let server_rows = config.server.iter().flat_map(|server| {
             store.jellyfin_playlists.iter().map(move |p| Row {
@@ -113,6 +135,7 @@ fn rows(config: &AppConfig, store: &PlaylistStore, library: &Library, covers: bo
                     .external_tracks
                     .get(&p.id)
                     .is_some_and(|v| !v.is_empty()),
+                smart: false,
             })
         });
         let mixed_rows = crate::playlist_ops::visible_local_playlists(store, true)
@@ -197,6 +220,8 @@ pub fn SidebarPlaylists(props: SidebarPlaylistsProps) -> Element {
                         let id = row.id.clone();
                         let menu_id = row.id.clone();
                         let active = selected.as_deref() == Some(row.id.as_str());
+                        let smart = row.smart;
+                        let icon = if smart { "fa-wand-magic-sparkles" } else { "fa-list" };
                         rsx! {
                             a {
                                 key: "{row.id}",
@@ -204,7 +229,11 @@ pub fn SidebarPlaylists(props: SidebarPlaylistsProps) -> Element {
                                 title: "{row.name}",
                                 onclick: move |_| props.on_select.call(id.clone()),
                                 oncontextmenu: move |evt| {
-                                    crate::playlist_menu::open_playlist_menu(&evt, &menu_id, None);
+                                    if smart {
+                                        crate::smart_playlist_host::open_smart_menu(&evt, &menu_id);
+                                    } else {
+                                        crate::playlist_menu::open_playlist_menu(&evt, &menu_id, None);
+                                    }
                                 },
                                 if covers {
                                     if let Some(src) = row.cover.clone() {
@@ -218,13 +247,13 @@ pub fn SidebarPlaylists(props: SidebarPlaylistsProps) -> Element {
                                     } else {
                                         div {
                                             class: "w-8 h-8 shrink-0 flex items-center justify-center rounded bg-white/5 {icon_class}",
-                                            i { class: "fa-solid fa-list text-sm" }
+                                            i { class: "fa-solid {icon} text-sm" }
                                         }
                                     }
                                 } else {
                                     div {
                                         class: "w-5 h-5 shrink-0 flex items-center justify-center {icon_class}",
-                                        i { class: "fa-solid fa-list text-xs" }
+                                        i { class: "fa-solid {icon} text-xs" }
                                     }
                                 }
                                 span { class: "{text_class} flex-1 min-w-0", "{row.name}" }
