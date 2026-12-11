@@ -45,7 +45,21 @@
 //!   if the channel title and at least one episode were already read, else
 //!   `Malformed`. Entities declared in a DOCTYPE are NOT expanded.
 
+use std::cmp::Ordering;
+use std::collections::HashSet;
+
 use config::podcast::Episode;
+use quick_xml::Reader;
+use quick_xml::events::{BytesRef, BytesStart, Event};
+
+use super::date::{parse_feed_date, parse_itunes_duration};
+use super::ids::episode_id;
+use super::text::plain_text;
+use super::url_policy::{check_image_url, check_media_url};
+use super::{MAX_DESCRIPTION_CHARS, MAX_TITLE_CHARS};
+
+/// Longest guid kept (characters); anything longer is cut.
+const MAX_GUID_CHARS: usize = 2048;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FeedLimits {
@@ -92,8 +106,540 @@ pub enum FeedError {
 
 /// Parses `xml` as RSS or Atom. See the module docs for the full contract.
 pub fn parse_feed(xml: &[u8], limits: &FeedLimits) -> Result<ParsedFeed, FeedError> {
-    let _ = (xml, limits);
-    todo!("SP-R5: quick-xml event loop per the module docs; tests below are the spec")
+    if xml.len() > limits.max_bytes {
+        return Err(FeedError::TooLarge);
+    }
+    let bytes = xml.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).unwrap_or(xml);
+    let text = String::from_utf8_lossy(bytes);
+    if text.trim().is_empty() {
+        return Err(FeedError::Empty);
+    }
+
+    let mut reader = Reader::from_str(&text);
+    reader.config_mut().allow_dangling_amp = true;
+    let mut state = State::new(limits.max_depth);
+    let mut read_error: Option<String> = None;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) => state.start(&e)?,
+            Ok(Event::Empty(e)) => {
+                state.start(&e)?;
+                state.end();
+            }
+            Ok(Event::End(_)) => state.end(),
+            Ok(Event::Text(t)) => {
+                if let Ok(s) = t.xml10_content() {
+                    state.push_text(&s);
+                }
+            }
+            Ok(Event::CData(c)) => {
+                if let Ok(s) = c.xml10_content() {
+                    state.push_text(&s);
+                }
+            }
+            Ok(Event::GeneralRef(r)) => state.push_ref(&r),
+            Ok(Event::Eof) => break,
+            Ok(_) => {}
+            Err(e) => {
+                read_error = Some(e.to_string());
+                break;
+            }
+        }
+        if state.done {
+            break;
+        }
+    }
+    state.finish(read_error, limits.max_episodes)
+}
+
+/// One text-bearing element we care about.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Field {
+    ChTitle,
+    ChLink,
+    ChLanguage,
+    ChDescription,
+    ChItunesSummary,
+    ChItunesAuthor,
+    ChAuthor,
+    ChImageUrl,
+    ChLogo,
+    ChIcon,
+    ItTitle,
+    ItGuid,
+    ItPubDate,
+    ItUpdated,
+    ItDescription,
+    ItItunesSummary,
+    ItContentEncoded,
+    ItDuration,
+    ItEpisode,
+    ItSeason,
+    ItExplicit,
+}
+
+#[derive(Default)]
+struct Enclosure {
+    url: String,
+    mime: String,
+    len: Option<u64>,
+}
+
+#[derive(Default)]
+struct ItemBuilder {
+    title: Option<String>,
+    guid: Option<String>,
+    published: Option<i64>,
+    updated: Option<i64>,
+    descriptions: [Option<String>; 3],
+    duration: Option<u32>,
+    episode: Option<u32>,
+    season: Option<u32>,
+    explicit: bool,
+    image: Option<String>,
+    chapters_url: Option<String>,
+    enclosure: Option<Enclosure>,
+}
+
+#[derive(Default)]
+struct ChannelBuilder {
+    title: String,
+    author_itunes: Option<String>,
+    author_other: Option<String>,
+    description: Option<String>,
+    itunes_summary: Option<String>,
+    link: Option<String>,
+    language: Option<String>,
+    image_itunes: Option<String>,
+    image_tag: Option<String>,
+    logo: Option<String>,
+    icon: Option<String>,
+}
+
+struct State {
+    max_depth: usize,
+    /// Lower-cased qualified names of the open elements.
+    stack: Vec<String>,
+    is_atom: bool,
+    root_seen: bool,
+    done: bool,
+    /// Element currently collecting text: (stack depth, field).
+    capture: Option<(usize, Field)>,
+    text: String,
+    /// Stack depth of the open `<item>` / `<entry>`.
+    item_depth: Option<usize>,
+    item: Option<ItemBuilder>,
+    channel: ChannelBuilder,
+    episodes: Vec<Episode>,
+    seen_ids: HashSet<String>,
+    skipped: usize,
+}
+
+fn attr(e: &BytesStart<'_>, key: &str) -> Option<String> {
+    for a in e.attributes().flatten() {
+        if a.key.as_ref().eq_ignore_ascii_case(key.as_bytes()) {
+            let value = match a.unescape_value() {
+                Ok(v) => v.into_owned(),
+                Err(_) => String::from_utf8_lossy(&a.value).into_owned(),
+            };
+            return Some(value);
+        }
+    }
+    None
+}
+
+fn set_once<T>(slot: &mut Option<T>, value: T) {
+    if slot.is_none() {
+        *slot = Some(value);
+    }
+}
+
+fn first_non_empty(values: impl IntoIterator<Item = Option<String>>) -> Option<String> {
+    values.into_iter().flatten().find(|s| !s.is_empty())
+}
+
+fn is_audio_type(mime: &str) -> bool {
+    let m = mime.trim().to_ascii_lowercase();
+    m.is_empty() || m.starts_with("audio/") || m == "application/octet-stream"
+}
+
+fn is_truthy_explicit(s: &str) -> bool {
+    matches!(
+        s.trim().to_ascii_lowercase().as_str(),
+        "yes" | "true" | "explicit"
+    )
+}
+
+impl State {
+    fn new(max_depth: usize) -> Self {
+        Self {
+            max_depth,
+            stack: Vec::new(),
+            is_atom: false,
+            root_seen: false,
+            done: false,
+            capture: None,
+            text: String::new(),
+            item_depth: None,
+            item: None,
+            channel: ChannelBuilder::default(),
+            episodes: Vec::new(),
+            seen_ids: HashSet::new(),
+            skipped: 0,
+        }
+    }
+
+    fn start(&mut self, e: &BytesStart<'_>) -> Result<(), FeedError> {
+        let name = String::from_utf8_lossy(e.name().as_ref()).to_ascii_lowercase();
+        if self.stack.is_empty() {
+            if self.root_seen {
+                return Ok(());
+            }
+            if !matches!(name.as_str(), "rss" | "feed" | "rdf:rdf") {
+                return Err(FeedError::NotAFeed);
+            }
+            self.root_seen = true;
+            self.is_atom = name == "feed";
+            if self.is_atom {
+                self.channel.language = attr(e, "xml:lang");
+            }
+        }
+        if self.stack.len() >= self.max_depth {
+            return Err(FeedError::Malformed("elements nested too deeply".into()));
+        }
+        self.stack.push(name);
+        let depth = self.stack.len();
+        let item_tag = if self.is_atom { "entry" } else { "item" };
+        if self.item_depth.is_none() && depth >= 2 && self.name() == item_tag {
+            self.item_depth = Some(depth);
+            self.item = Some(ItemBuilder::default());
+            return Ok(());
+        }
+        self.on_attributes(e);
+        if self.capture.is_none()
+            && let Some(field) = self.classify()
+        {
+            self.capture = Some((depth, field));
+            self.text.clear();
+        }
+        Ok(())
+    }
+
+    fn name(&self) -> &str {
+        self.stack.last().map_or("", String::as_str)
+    }
+
+    /// Which text field (if any) the just-opened element is.
+    fn classify(&self) -> Option<Field> {
+        let n = self.stack.len();
+        let name = self.name();
+        if let Some(d) = self.item_depth {
+            return (n == d + 1).then(|| self.item_field(name)).flatten();
+        }
+        if self.is_atom {
+            return match (n, name) {
+                (2, "title") => Some(Field::ChTitle),
+                (2, "subtitle") => Some(Field::ChDescription),
+                (2, "logo") => Some(Field::ChLogo),
+                (2, "icon") => Some(Field::ChIcon),
+                (3, "name") if self.stack[1] == "author" => Some(Field::ChAuthor),
+                _ => None,
+            };
+        }
+        if self.stack.get(1).map(String::as_str) != Some("channel") {
+            return None;
+        }
+        match (n, name) {
+            (3, "title") => Some(Field::ChTitle),
+            (3, "link") => Some(Field::ChLink),
+            (3, "language") => Some(Field::ChLanguage),
+            (3, "description") => Some(Field::ChDescription),
+            (3, "itunes:summary") => Some(Field::ChItunesSummary),
+            (3, "itunes:author") => Some(Field::ChItunesAuthor),
+            (3, "author" | "managingeditor") => Some(Field::ChAuthor),
+            (4, "url") if self.stack[2] == "image" => Some(Field::ChImageUrl),
+            _ => None,
+        }
+    }
+
+    fn item_field(&self, name: &str) -> Option<Field> {
+        let f = match name {
+            "title" => Field::ItTitle,
+            "guid" if !self.is_atom => Field::ItGuid,
+            "id" if self.is_atom => Field::ItGuid,
+            "pubdate" if !self.is_atom => Field::ItPubDate,
+            "published" if self.is_atom => Field::ItPubDate,
+            "updated" if self.is_atom => Field::ItUpdated,
+            "description" if !self.is_atom => Field::ItDescription,
+            "summary" if self.is_atom => Field::ItDescription,
+            "itunes:summary" => Field::ItItunesSummary,
+            "content:encoded" if !self.is_atom => Field::ItContentEncoded,
+            "content" if self.is_atom => Field::ItContentEncoded,
+            "itunes:duration" => Field::ItDuration,
+            "itunes:episode" => Field::ItEpisode,
+            "itunes:season" => Field::ItSeason,
+            "itunes:explicit" => Field::ItExplicit,
+            _ => return None,
+        };
+        Some(f)
+    }
+
+    /// Attribute-carrying elements (enclosure, images, links, chapters).
+    fn on_attributes(&mut self, e: &BytesStart<'_>) {
+        let n = self.stack.len();
+        let name = self.name().to_string();
+        if let Some(d) = self.item_depth {
+            if n == d + 1 {
+                self.item_attributes(&name, e);
+            }
+            return;
+        }
+        let channel_level = if self.is_atom {
+            n == 2
+        } else {
+            n == 3 && self.stack[1] == "channel"
+        };
+        if !channel_level {
+            return;
+        }
+        match name.as_str() {
+            "itunes:image" => {
+                if let Some(href) = attr(e, "href") {
+                    set_once(&mut self.channel.image_itunes, href);
+                }
+            }
+            "link" if self.is_atom => {
+                let rel = attr(e, "rel").unwrap_or_default();
+                if (rel.is_empty() || rel.eq_ignore_ascii_case("alternate"))
+                    && let Some(href) = attr(e, "href").and_then(|h| check_media_url(&h).ok())
+                {
+                    set_once(&mut self.channel.link, href);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn item_attributes(&mut self, name: &str, e: &BytesStart<'_>) {
+        let is_enclosure = match name {
+            "enclosure" => true,
+            "link" => attr(e, "rel").is_some_and(|r| r.trim().eq_ignore_ascii_case("enclosure")),
+            _ => false,
+        };
+        let Some(item) = self.item.as_mut() else {
+            return;
+        };
+        if is_enclosure {
+            if item.enclosure.is_some() {
+                return;
+            }
+            let url_attr = if name == "link" { "href" } else { "url" };
+            let mime = attr(e, "type").unwrap_or_default();
+            let Some(url) = attr(e, url_attr).and_then(|u| check_media_url(u.trim()).ok()) else {
+                return;
+            };
+            if !is_audio_type(&mime) {
+                return;
+            }
+            item.enclosure = Some(Enclosure {
+                url,
+                mime: mime.trim().chars().take(100).collect(),
+                len: attr(e, "length").and_then(|l| l.trim().parse().ok()),
+            });
+        } else if name == "itunes:image" {
+            if let Some(img) = attr(e, "href").and_then(|h| check_image_url(&h)) {
+                set_once(&mut item.image, img);
+            }
+        } else if name == "podcast:chapters"
+            && let Some(url) = attr(e, "url").and_then(|u| check_media_url(&u).ok())
+        {
+            set_once(&mut item.chapters_url, url);
+        }
+    }
+
+    fn push_text(&mut self, s: &str) {
+        if self.capture.is_some() {
+            self.text.push_str(s);
+        }
+    }
+
+    fn push_ref(&mut self, r: &BytesRef<'_>) {
+        if self.capture.is_none() {
+            return;
+        }
+        if r.is_char_ref() {
+            if let Ok(Some(c)) = r.resolve_char_ref() {
+                self.text.push(c);
+            }
+            return;
+        }
+        // Only the five predefined entities; anything declared in a DOCTYPE is dropped.
+        match r.xml10_content().as_deref() {
+            Ok("amp") => self.text.push('&'),
+            Ok("lt") => self.text.push('<'),
+            Ok("gt") => self.text.push('>'),
+            Ok("quot") => self.text.push('"'),
+            Ok("apos") => self.text.push('\''),
+            _ => {}
+        }
+    }
+
+    fn end(&mut self) {
+        let depth = self.stack.len();
+        if let Some((d, field)) = self.capture
+            && d == depth
+        {
+            self.capture = None;
+            let raw = std::mem::take(&mut self.text);
+            self.commit(field, &raw);
+        }
+        if self.item_depth == Some(depth) {
+            self.item_depth = None;
+            self.finish_item();
+        }
+        self.stack.pop();
+        if self.stack.is_empty() {
+            self.done = true;
+        }
+    }
+
+    fn commit(&mut self, field: Field, raw: &str) {
+        let title = || plain_text(raw, MAX_TITLE_CHARS);
+        let long = || plain_text(raw, MAX_DESCRIPTION_CHARS);
+        let ch = &mut self.channel;
+        match field {
+            Field::ChTitle if ch.title.is_empty() => ch.title = title(),
+            Field::ChTitle => {}
+            Field::ChLink => {
+                if let Ok(u) = check_media_url(raw.trim()) {
+                    set_once(&mut ch.link, u);
+                }
+            }
+            Field::ChLanguage => set_once(&mut ch.language, title()),
+            Field::ChDescription => set_once(&mut ch.description, long()),
+            Field::ChItunesSummary => set_once(&mut ch.itunes_summary, long()),
+            Field::ChItunesAuthor => set_once(&mut ch.author_itunes, title()),
+            Field::ChAuthor => set_once(&mut ch.author_other, title()),
+            Field::ChImageUrl => set_once(&mut ch.image_tag, raw.trim().to_string()),
+            Field::ChLogo => set_once(&mut ch.logo, raw.trim().to_string()),
+            Field::ChIcon => set_once(&mut ch.icon, raw.trim().to_string()),
+            _ => self.commit_item(field, raw),
+        }
+    }
+
+    fn commit_item(&mut self, field: Field, raw: &str) {
+        let Some(item) = self.item.as_mut() else {
+            return;
+        };
+        let number = raw.trim().parse::<u32>().ok();
+        match field {
+            Field::ItTitle => set_once(&mut item.title, plain_text(raw, MAX_TITLE_CHARS)),
+            Field::ItGuid => {
+                let guid: String = raw.trim().chars().take(MAX_GUID_CHARS).collect();
+                set_once(&mut item.guid, guid);
+            }
+            Field::ItPubDate => item.published = item.published.or_else(|| parse_feed_date(raw)),
+            Field::ItUpdated => item.updated = item.updated.or_else(|| parse_feed_date(raw)),
+            Field::ItDescription => set_once(&mut item.descriptions[0], long_text(raw)),
+            Field::ItItunesSummary => set_once(&mut item.descriptions[1], long_text(raw)),
+            Field::ItContentEncoded => set_once(&mut item.descriptions[2], long_text(raw)),
+            Field::ItDuration => {
+                item.duration = item.duration.or_else(|| parse_itunes_duration(raw))
+            }
+            Field::ItEpisode => item.episode = item.episode.or(number),
+            Field::ItSeason => item.season = item.season.or(number),
+            Field::ItExplicit => item.explicit = item.explicit || is_truthy_explicit(raw),
+            _ => {}
+        }
+    }
+
+    fn finish_item(&mut self) {
+        let Some(item) = self.item.take() else {
+            return;
+        };
+        let Some(enc) = item.enclosure else {
+            self.skipped += 1;
+            return;
+        };
+        let guid = match item.guid {
+            Some(g) if !g.is_empty() => g,
+            _ => enc.url.clone(),
+        };
+        let id = episode_id(&guid);
+        if !self.seen_ids.insert(id.clone()) {
+            self.skipped += 1;
+            return;
+        }
+        self.episodes.push(Episode {
+            id,
+            guid,
+            title: item.title.unwrap_or_default(),
+            published: item.published.or(item.updated),
+            duration_secs: item.duration,
+            enclosure_url: enc.url,
+            enclosure_type: enc.mime,
+            enclosure_len: enc.len,
+            description: first_non_empty(item.descriptions).unwrap_or_default(),
+            image_url: item.image,
+            season: item.season,
+            episode_number: item.episode,
+            explicit: item.explicit,
+            chapters_url: item.chapters_url,
+            chapters: Vec::new(),
+        });
+    }
+
+    fn finish(
+        mut self,
+        read_error: Option<String>,
+        max_episodes: usize,
+    ) -> Result<ParsedFeed, FeedError> {
+        if !self.root_seen {
+            return Err(match read_error {
+                Some(e) => FeedError::Malformed(e),
+                None => FeedError::NotAFeed,
+            });
+        }
+        let cut_short = read_error.is_some() || !self.stack.is_empty();
+        let truncated = cut_short && !self.channel.title.is_empty() && !self.episodes.is_empty();
+        if cut_short && !truncated {
+            return Err(FeedError::Malformed(
+                read_error.unwrap_or_else(|| "document ended unexpectedly".into()),
+            ));
+        }
+        // Newest first; undated last; ties keep document order (stable sort).
+        self.episodes
+            .sort_by(|a, b| match (a.published, b.published) {
+                (Some(x), Some(y)) => y.cmp(&x),
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (None, None) => Ordering::Equal,
+            });
+        self.episodes.truncate(max_episodes);
+        let ch = self.channel;
+        let image_url = [ch.image_itunes, ch.image_tag, ch.logo, ch.icon]
+            .into_iter()
+            .flatten()
+            .find_map(|u| check_image_url(&u));
+        Ok(ParsedFeed {
+            title: ch.title,
+            author: first_non_empty([ch.author_itunes, ch.author_other]).unwrap_or_default(),
+            description: first_non_empty([ch.description, ch.itunes_summary]).unwrap_or_default(),
+            image_url,
+            link: ch.link,
+            language: ch
+                .language
+                .map(|l| plain_text(&l, MAX_TITLE_CHARS))
+                .unwrap_or_default(),
+            episodes: self.episodes,
+            skipped_items: self.skipped,
+            truncated,
+        })
+    }
+}
+
+fn long_text(raw: &str) -> String {
+    plain_text(raw, MAX_DESCRIPTION_CHARS)
 }
 
 #[cfg(test)]
