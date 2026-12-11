@@ -619,6 +619,29 @@ impl JellyfinClient {
         Ok(())
     }
 
+    /// Rename a playlist (`POST /Playlists/{id}`, Jellyfin 10.9+).
+    pub async fn rename_playlist(&self, playlist_id: &str, name: &str) -> Result<(), String> {
+        let resp = self
+            .authorized_request(reqwest::Method::POST, &format!("/Playlists/{playlist_id}"))?
+            .json(&serde_json::json!({ "Name": name }))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        Self::ensure_success(resp, "Failed to rename playlist").await?;
+        Ok(())
+    }
+
+    /// Delete a playlist. Playlists are ordinary library items in Jellyfin.
+    pub async fn delete_playlist(&self, playlist_id: &str) -> Result<(), String> {
+        let resp = self
+            .authorized_request(reqwest::Method::DELETE, &format!("/Items/{playlist_id}"))?
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        Self::ensure_success(resp, "Failed to delete playlist").await?;
+        Ok(())
+    }
+
     pub async fn set_playlist_image(
         &self,
         playlist_id: &str,

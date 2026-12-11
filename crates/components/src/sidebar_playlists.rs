@@ -71,18 +71,31 @@ struct Row {
     id: String,
     name: String,
     cover: Option<utils::CoverUrl>,
+    /// Holds songs from more than one source (YouTube + SoundCloud).
+    mixed: bool,
 }
 
+fn local_row(p: &Playlist, library: &Library, covers: bool) -> Row {
+    Row {
+        id: p.id.clone(),
+        name: p.name.clone(),
+        cover: covers
+            .then(|| local_playlist_cover(p, library, Some(COVER_PX)))
+            .flatten(),
+        mixed: p
+            .tracks
+            .iter()
+            .any(|t| server::soundcloud::is_soundcloud_path(&t.to_string_lossy())),
+    }
+}
+
+/// Server mode lists the server's playlists, then the mixed (all-portable)
+/// local ones — those hold YouTube and SoundCloud songs side by side and play
+/// the same in either mode, so hiding them in server mode would lose them.
 fn rows(config: &AppConfig, store: &PlaylistStore, library: &Library, covers: bool) -> Vec<Row> {
     if config.active_source == MusicSource::Server {
-        let Some(server) = &config.server else {
-            return Vec::new();
-        };
-        store
-            .jellyfin_playlists
-            .iter()
-            .take(MAX_ROWS)
-            .map(|p| Row {
+        let server_rows = config.server.iter().flat_map(|server| {
+            store.jellyfin_playlists.iter().map(move |p| Row {
                 id: p.id.clone(),
                 name: p.name.clone(),
                 cover: covers
@@ -96,20 +109,22 @@ fn rows(config: &AppConfig, store: &PlaylistStore, library: &Library, covers: bo
                         )
                     })
                     .flatten(),
+                mixed: store
+                    .external_tracks
+                    .get(&p.id)
+                    .is_some_and(|v| !v.is_empty()),
             })
-            .collect()
+        });
+        let mixed_rows = crate::playlist_ops::visible_local_playlists(store, true)
+            .into_iter()
+            .map(|p| local_row(p, library, covers));
+        server_rows.chain(mixed_rows).take(MAX_ROWS).collect()
     } else {
         store
             .playlists
             .iter()
             .take(MAX_ROWS)
-            .map(|p| Row {
-                id: p.id.clone(),
-                name: p.name.clone(),
-                cover: covers
-                    .then(|| local_playlist_cover(p, library, Some(COVER_PX)))
-                    .flatten(),
-            })
+            .map(|p| local_row(p, library, covers))
             .collect()
     }
 }
@@ -120,6 +135,11 @@ pub struct SidebarPlaylistsProps {
     pub modern: bool,
     pub on_select: EventHandler<String>,
 }
+
+/// The playlist open on the Playlists page right now (None elsewhere). The
+/// app root provides it so the sidebar can highlight that row.
+#[derive(Clone, Copy)]
+pub struct OpenPlaylist(pub Memo<Option<String>>);
 
 #[component]
 pub fn SidebarPlaylists(props: SidebarPlaylistsProps) -> Element {
@@ -138,6 +158,7 @@ pub fn SidebarPlaylists(props: SidebarPlaylistsProps) -> Element {
         return rsx! {};
     }
     let list = rows(&config.read(), &store.read(), &library.read(), covers);
+    let selected = try_consume_context::<OpenPlaylist>().and_then(|o| o.0.read().clone());
     if list.is_empty() {
         return rsx! {};
     }
@@ -174,12 +195,17 @@ pub fn SidebarPlaylists(props: SidebarPlaylistsProps) -> Element {
                 for row in list {
                     {
                         let id = row.id.clone();
+                        let menu_id = row.id.clone();
+                        let active = selected.as_deref() == Some(row.id.as_str());
                         rsx! {
                             a {
                                 key: "{row.id}",
-                                class: "{row_class} {row_pad}",
+                                class: if active { "{row_class} {row_pad} bg-white/10 text-white" } else { "{row_class} {row_pad}" },
                                 title: "{row.name}",
                                 onclick: move |_| props.on_select.call(id.clone()),
+                                oncontextmenu: move |evt| {
+                                    crate::playlist_menu::open_playlist_menu(&evt, &menu_id, None);
+                                },
                                 if covers {
                                     if let Some(src) = row.cover.clone() {
                                         img {
@@ -201,7 +227,13 @@ pub fn SidebarPlaylists(props: SidebarPlaylistsProps) -> Element {
                                         i { class: "fa-solid fa-list text-xs" }
                                     }
                                 }
-                                span { class: "{text_class}", "{row.name}" }
+                                span { class: "{text_class} flex-1 min-w-0", "{row.name}" }
+                                if row.mixed {
+                                    i {
+                                        class: "fa-brands fa-soundcloud text-[10px] text-orange-400/70 shrink-0 mr-1",
+                                        title: "{i18n::t(\"mixed_playlist_hint\")}",
+                                    }
+                                }
                             }
                         }
                     }

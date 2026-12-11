@@ -187,12 +187,13 @@ pub fn ShowcaseNormal(props: ShowcaseProps) -> Element {
                                  }
                              }
                          }
-                         if let Some(h) = props.on_delete_playlist {
+                         if let Some(h) = props.on_playlist_menu {
                              button {
-                                 class: "w-12 h-12 rounded-full border border-white/20 hover:border-red-500/50 text-white/70 hover:text-red-300 flex items-center justify-center transition-colors",
-                                 title: i18n::t("delete_playlist"),
-                                 onclick: move |_| h.call(()),
-                                 i { class: "fa-solid fa-trash" }
+                                 class: "w-12 h-12 rounded-full border border-white/20 hover:border-white/50 text-white/70 hover:text-white flex items-center justify-center transition-colors",
+                                 title: i18n::t("playlist_more"),
+                                 aria_label: i18n::t("playlist_more"),
+                                 onclick: move |evt| h.call(evt),
+                                 i { class: "fa-solid fa-ellipsis" }
                              }
                          }
                      }

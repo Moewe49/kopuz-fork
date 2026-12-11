@@ -539,7 +539,7 @@ yt_oauth_required = Bitte zuerst mit Google anmelden.
 download_song = Download
 
 # Delete playlist
-delete_playlist_confirm = Permanently delete “{ $name }”? This cannot be undone.
+delete_playlist_confirm = „{ $name }“ endgültig löschen? Das lässt sich nicht rückgängig machen.
 
 # YT OAuth client setup
 yt_oauth_setup_title = Einmalige Einrichtung: dein eigener Google-OAuth-Client
@@ -688,6 +688,25 @@ profile_switch_to = Wechseln zu
 profile_name_empty = Der Name darf nicht leer sein.
 profile_action_failed = Profil konnte nicht geändert werden: { $error }
 profile_busy = Bitte warte, bis der Profilwechsel abgeschlossen ist.
+
+# Playlist-Kontextmenü (Seitenleiste, Playlists-Seite, Playlist-Kopf)
+playlist_more = Weitere Aktionen
+shuffle_play = Zufallswiedergabe
+change_playlist_cover = Cover ändern
+duplicate_playlist = Duplizieren
+download_playlist = Offline verfügbar machen
+playlist_is_empty = Diese Playlist ist leer.
+playlist_load_failed = Playlist konnte nicht geladen werden: { $error }
+playlist_playing_next = { $count } Titel werden als Nächstes gespielt
+playlist_added_to_queue = { $count } Titel zur Warteschlange hinzugefügt
+playlist_copy_name = { $name } (Kopie)
+playlist_copied = „{ $name }“ erstellt.
+playlist_copy_skipped = { $count } Titel, die nur auf dem Server abspielbar sind, wurden ausgelassen.
+delete_playlist_server_note = Sie wird auch in deinem { $service }-Konto gelöscht.
+playlist_deleted = „{ $name }“ gelöscht.
+mixed_playlists = Gemischte Playlists
+mixed_playlist_hint = Enthält SoundCloud-Songs
+added_as_youtube_match = Als YouTube-Music-Version hinzugefügt, damit sie mit deinem Konto synchronisiert wird.
 
 # Player controls (accessible labels)
 player_previous = Zurück

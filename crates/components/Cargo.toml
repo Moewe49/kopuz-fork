@@ -40,3 +40,6 @@ rfd = { workspace = true }
 # aarch64-android build, and the phone consumes the result rather than
 # computing it.
 embed = { workspace = true }
+
+[dev-dependencies]
+hex = "0.4"

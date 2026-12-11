@@ -346,6 +346,27 @@ impl SubsonicClient {
         .map(|_| ())
     }
 
+    pub async fn rename_playlist(&self, playlist_id: &str, name: &str) -> Result<(), String> {
+        self.call::<EmptyData>(
+            "updatePlaylist.view",
+            vec![
+                ("playlistId".to_string(), playlist_id.to_string()),
+                ("name".to_string(), name.to_string()),
+            ],
+        )
+        .await
+        .map(|_| ())
+    }
+
+    pub async fn delete_playlist(&self, playlist_id: &str) -> Result<(), String> {
+        self.call::<EmptyData>(
+            "deletePlaylist.view",
+            vec![("id".to_string(), playlist_id.to_string())],
+        )
+        .await
+        .map(|_| ())
+    }
+
     pub async fn reorder_playlist(
         &self,
         playlist_id: &str,

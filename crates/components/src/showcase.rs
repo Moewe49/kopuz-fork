@@ -120,9 +120,9 @@ pub struct ShowcaseProps {
     pub actions: Option<Element>,
     pub on_download_all: Option<EventHandler<()>>,
     pub on_delete_all: Option<EventHandler<()>>,
-    /// Delete the whole playlist (not just its tracks). When set, a trash
-    /// button appears in the header. Used by the playlist detail view.
-    pub on_delete_playlist: Option<EventHandler<()>>,
+    /// Opens the playlist's context menu (play, rename, delete, …). When set,
+    /// a "more" button appears in the header. Used by the playlist detail view.
+    pub on_playlist_menu: Option<EventHandler<MouseEvent>>,
     /// Hide the "Delete" menu entry (pages that have no delete action).
     #[props(default = false)]
     pub hide_delete: bool,
@@ -220,11 +220,7 @@ mod tests {
 
     #[test]
     fn sorted_track_pairs_matches_title_asc_order() {
-        let pairs = vec![
-            (track("b"), 10u32),
-            (track("A"), 20),
-            (track("c"), 30),
-        ];
+        let pairs = vec![(track("b"), 10u32), (track("A"), 20), (track("c"), 30)];
         let state = Some((SortField::Title, SortDirection::Asc));
         let sorted = sorted_track_pairs(&pairs, state);
         assert_eq!(

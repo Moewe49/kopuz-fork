@@ -198,13 +198,14 @@ pub fn ShowcaseModern(props: ShowcaseProps) -> Element {
                                     }
                                 }
                             }
-                            if let Some(h) = props.on_delete_playlist {
+                            if let Some(h) = props.on_playlist_menu {
                                 button {
-                                    class: "inline-flex items-center justify-center h-9 w-9 rounded-full text-sm font-medium transition-colors border border-white/12 hover:bg-red-500/20 hover:border-red-500/40",
-                                    style: "color: var(--color-white); opacity: 0.6;",
-                                    title: i18n::t("delete_playlist"),
-                                    onclick: move |_| h.call(()),
-                                    i { class: "fa-solid fa-trash text-xs" }
+                                    class: "inline-flex items-center justify-center h-9 w-9 rounded-full text-sm font-medium transition-colors border border-white/12 hover:bg-white/10 hover:border-white/30",
+                                    style: "color: var(--color-white); opacity: 0.7;",
+                                    title: i18n::t("playlist_more"),
+                                    aria_label: i18n::t("playlist_more"),
+                                    onclick: move |evt| h.call(evt),
+                                    i { class: "fa-solid fa-ellipsis text-xs" }
                                 }
                             }
                         }

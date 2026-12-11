@@ -320,6 +320,11 @@ impl YouTubeMusicClient {
         mutations::create_playlist(title, description, video_ids, cookies).await
     }
 
+    pub async fn rename_playlist(&self, playlist_id: &str, name: &str) -> Result<(), String> {
+        let cookies = self.cookies.as_deref().ok_or(ANON_AUTH_REQUIRED)?;
+        mutations::rename_playlist(playlist_id, name, cookies).await
+    }
+
     pub async fn delete_playlist(&self, playlist_id: &str) -> Result<(), String> {
         let cookies = self.cookies.as_deref().ok_or(ANON_AUTH_REQUIRED)?;
         mutations::delete_playlist(playlist_id, cookies).await

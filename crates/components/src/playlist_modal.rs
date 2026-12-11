@@ -8,6 +8,11 @@ pub struct PlaylistModalProps {
     pub on_close: EventHandler,
     pub on_add_to_playlist: EventHandler<String>,
     pub on_create_playlist: EventHandler<String>,
+    /// In server mode, also offer the mixed (all-portable) local playlists.
+    /// Only for single tracks routed by `AddToPlaylistHost`, which knows how
+    /// to add to either kind.
+    #[props(default)]
+    pub include_portable: bool,
 }
 
 #[component]
@@ -33,6 +38,19 @@ pub fn PlaylistModal(props: PlaylistModalProps) -> Element {
                 };
                 (p.id.clone(), p.name.clone(), track_text)
             })
+            .chain(
+                crate::playlist_ops::visible_local_playlists(&store, true)
+                    .into_iter()
+                    .filter(|_| props.include_portable)
+                    .map(|p| {
+                        let track_text = if p.tracks.len() == 1 {
+                            i18n::t("track_count_singular")
+                        } else {
+                            i18n::t_with("track_count", &[("count", p.tracks.len().to_string())])
+                        };
+                        (p.id.clone(), p.name.clone(), track_text)
+                    }),
+            )
             .collect()
     } else {
         store

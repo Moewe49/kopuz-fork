@@ -940,6 +940,7 @@ dependencies = [
  "dioxus",
  "directories",
  "embed",
+ "hex",
  "hooks",
  "i18n",
  "kopuz_route",
