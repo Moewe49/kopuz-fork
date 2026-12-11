@@ -124,6 +124,8 @@ pub fn SpotifyImportModal(
             onclick: move |_| if !busy { on_close.call(()) },
             div {
                 class: "bg-neutral-900 rounded-xl border border-white/10 w-full max-w-lg p-6 max-h-[85vh] overflow-y-auto",
+                role: "dialog",
+                "aria-modal": "true",
                 onclick: move |e| e.stop_propagation(),
 
                 div { class: "flex items-center justify-between mb-4",
@@ -134,6 +136,7 @@ pub fn SpotifyImportModal(
                     button {
                         class: "text-white/50 hover:text-white transition-colors",
                         disabled: busy,
+                        aria_label: i18n::t("close"),
                         onclick: move |_| on_close.call(()),
                         i { class: "fa-solid fa-xmark text-lg" }
                     }

@@ -43,6 +43,11 @@ fn compute_eta(
     Some((remaining as f64 / bps) as u64)
 }
 
+/// First 8 characters of an id (char-boundary safe, unlike byte slicing).
+fn short_id(id: &str) -> String {
+    id.chars().take(8).collect()
+}
+
 fn fmt_eta(secs: u64) -> String {
     if secs < 60 {
         format!("{}s", secs)
@@ -195,7 +200,7 @@ pub fn DownloadOverlay(mut queue: Signal<DownloadQueue>) -> Element {
                                         div {
                                             class: "h-full bg-indigo-500 rounded-full transition-all duration-300",
                                             style: if item.bytes_total > 0 {
-                                                format!("width: {:.1}%", item.bytes_done as f64 / item.bytes_total as f64 * 100.0)
+                                                format!("width: {:.1}%", (item.bytes_done as f64 / item.bytes_total as f64 * 100.0).clamp(0.0, 100.0))
                                             } else {
                                                 format!("width: {:.1}%", (item.bytes_done as f64 / 8_000_000.0 * 100.0).clamp(5.0, 95.0))
                                             }
@@ -277,7 +282,7 @@ pub fn DownloadOverlay(mut queue: Signal<DownloadQueue>) -> Element {
                                                         }
                                                     ),
                                                     if item.title.is_empty() {
-                                                        "Track {&item.id[..item.id.len().min(8)]}"
+                                                        "Track {short_id(&item.id)}"
                                                     } else {
                                                         "{item.title}"
                                                     }

@@ -182,6 +182,8 @@ pub fn MetadataModal(props: MetadataModalProps) -> Element {
             onclick: move |_| props.on_close.call(()),
             div {
                 class: "bg-neutral-900 rounded-xl border border-white/10 w-full max-w-lg p-6",
+                role: "dialog",
+                "aria-modal": "true",
                 onclick: move |e| e.stop_propagation(),
 
                 div { class: "flex items-center justify-between mb-4",
@@ -199,6 +201,7 @@ pub fn MetadataModal(props: MetadataModalProps) -> Element {
                         }
                         button {
                             class: "w-8 h-8 flex items-center justify-center rounded-full text-slate-400 hover:text-white hover:bg-white/10 transition-colors",
+                            aria_label: i18n::t("close"),
                             onclick: move |_| props.on_close.call(()),
                             i { class: "fa-solid fa-xmark" }
                         }

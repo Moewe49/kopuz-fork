@@ -317,6 +317,7 @@ pub fn SidebarNormal(props: SidebarProps) -> Element {
                     }
                     button {
                         class: "p-2 rounded-xl bg-white/10 text-white active:scale-95 transition-all flex items-center justify-center border border-white/10 w-9 h-9",
+                        aria_label: i18n::t("close"),
                         onclick: move |_| mobile_collapsed.set(true),
                         i { class: "fa-solid fa-xmark text-base" }
                     }

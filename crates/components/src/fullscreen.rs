@@ -58,6 +58,7 @@ fn ProgressBarControl(
                         min: "0",
                         max: "{*current_song_duration.read()}",
                         value: "{display_progress}",
+                        "aria-label": i18n::t("progress"),
                         class: format!("absolute top-0 left-0 w-full h-full opacity-0 {}", if is_radio { "" } else { "cursor-pointer" }),
                         disabled: is_radio,
                         onchange: move |evt| {
@@ -131,6 +132,7 @@ fn VolumeControl(
                     max: "1",
                     step: "0.01",
                     value: "{*volume.read()}",
+                    "aria-label": i18n::t("volume"),
                     class: "absolute top-0 left-0 w-full h-full opacity-0 cursor-pointer",
                     onchange: move |evt| {
                         if let Ok(val) = evt.value().parse::<f32>() {
@@ -260,13 +262,17 @@ fn TrackMetadata(
     // is swallowed so the webview's native long-press image menu doesn't fight
     // it (and doubles as desktop right-click). Firing the same handler twice is
     // harmless — it just re-sets the same add-to-playlist target.
-    let mut hold_task = use_signal(|| None);
+    let mut hold_task = use_signal(|| None::<dioxus::core::Task>);
     rsx! {
         div {
             class: "rounded-2xl overflow-hidden mb-8 shadow-2xl",
             style: "width: 100%; max-width: 420px; aspect-ratio: 1/1;",
             ontouchstart: move |_| {
                 if let Some(h) = on_cover_hold {
+                    // A second touch must not leave the first timer running.
+                    if let Some(prev) = hold_task.write().take() {
+                        prev.cancel();
+                    }
                     let task = spawn(async move {
                         utils::sleep(std::time::Duration::from_millis(500)).await;
                         h.call(());
@@ -585,7 +591,7 @@ pub fn Fullscreen(
                     class: "flex items-center gap-2 px-3 pt-[env(safe-area-inset-top)] pb-1 shrink-0",
                     button {
                         class: "w-10 h-10 flex items-center justify-center text-white/60 active:scale-95 transition-all shrink-0",
-                        "aria-label": "Close",
+                        "aria-label": i18n::t("close"),
                         onclick: move |_| is_fullscreen.set(false),
                         i { class: "fa-solid fa-chevron-down text-xl", "aria-hidden": "true" }
                     }

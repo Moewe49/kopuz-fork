@@ -304,6 +304,7 @@ pub fn PlaylistShareModal(
                     button {
                         class: "text-white/40 hover:text-white transition-colors px-2 disabled:opacity-30",
                         disabled: *importing.read(),
+                        aria_label: i18n::t("close"),
                         onclick: move |_| if !*importing.read() { on_close.call(()) },
                         i { class: "fa-solid fa-xmark" }
                     }

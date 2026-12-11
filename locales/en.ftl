@@ -267,7 +267,6 @@ syncing_with_server = Syncing with server...
 yt_syncing_progress = Syncing — { $count } tracks loaded so far
 yt_synced_total = { $count } liked tracks synced
 refresh = Refresh
-discover = Discover
 discover_more_loading = Loading more…
 discover_failed = Couldn't load Discover: { $error }
 discover_requires_ytmusic = Discover is only available when YouTube Music is the active server.
