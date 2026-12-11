@@ -8,6 +8,8 @@ pub mod library;
 pub mod listening_stats;
 pub mod local;
 pub mod playlists;
+pub mod podcast_show;
+pub mod podcasts;
 pub mod radio;
 pub mod search;
 pub mod server;
