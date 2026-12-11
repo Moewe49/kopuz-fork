@@ -3640,6 +3640,8 @@ fn App() -> Element {
         let trigger = *trigger_rescan.read();
         let fetch_covers = config.peek().auto_fetch_covers;
         let fetch_strategy = config.peek().cover_fetch_strategy;
+        // Audiobook folders never enter the music library.
+        let audiobook_roots = config.peek().spoken.audiobook_roots.clone();
         let lastfm_key = {
             let key = config.peek().lastfm_api_key.trim().to_owned();
             (!key.is_empty()).then_some(key)
@@ -3700,6 +3702,7 @@ fn App() -> Element {
                         dir.clone(),
                         cover_cache(),
                         &mut current_lib,
+                        &audiobook_roots,
                         progress_cb.clone(),
                     )
                     .await;
@@ -3708,9 +3711,13 @@ fn App() -> Element {
                 // One `exists()` stat per track: off the UI thread.
                 let prune_dirs = configured_dirs.clone();
                 let prune_scannable = scannable_dirs.clone();
+                let prune_spoken = audiobook_roots.clone();
                 let Ok(pruned) = tokio::task::spawn_blocking(move || {
                     let mut lib = current_lib;
                     lib.tracks.retain(|t| {
+                        if reader::spoken::is_in_spoken_root(&t.path, &prune_spoken) {
+                            return false;
+                        }
                         let in_configured_root = prune_dirs.iter().any(|d| t.path.starts_with(d));
                         let in_scannable_root =
                             prune_scannable.iter().any(|d| t.path.starts_with(d));
