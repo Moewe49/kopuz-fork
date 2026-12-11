@@ -1,14 +1,37 @@
-# Naechste Schritte fuer Qwen (Stand 2026-12-11 19:32, Budget ROT)
+# Naechste Schritte fuer Qwen (Stand 2026-12-12, Budget ROT)
 
-Branch feat/podcasts-r15, Worktree C:/Users/nikla/kopuz-r15 (nur Qwen-pc; FW-Server war instabil: APIError/flappend).
-Fertig: SP-C1..C4 (899c8af9), SP-R1 (0ad03e01), SP-R2 (4ff1781d). Laeuft: SP-R3 (Qwen-pc, Thread "SP-R3 Qwen-PC: plain_text").
-Reihenfolge danach (je ein Thread, Vorlage §9 in docs/podcasts-audiobooks-plan.md, Ergebnis per Diff + Testbefehl pruefen):
-(R4, R6, R7, R9 fertig) 5. SP-R8 merge → 6. SP-R10 state
-7. SP-R12 audiobook chapters (Worktree C:/Users/nikla/kopuz-r15-fw, Branch r15/fw-audiobook-chapters, noch unberuehrt; danach in feat/podcasts-r15 mergen)
-8. SP-R11 group → 9. SP-R13 mp4 → 10. SP-R14 scan → 11. SP-R15/R16 spoken → 12. SP-H1 policy (SP-P1+P2 laufen bei Sonnet)
-14. SP-R5 feed parser (2 Fehlversuche → Sonnet) → 15. SP-S1..S3 server
-Danach Sonnet-Pakete (P2, P4, H2, H4–H6, U1–U6, X1) – erst bei Budget GRUEN.
-Betrieb 2026-12-11 21:25: PC-llama-server stuerzte 2x beim ersten Request ab (Log endet bei "processing task", kein Fehlertext; vermutl. MTP-CUDA-Bug). Laeuft jetzt OHNE `--spec-type draft-mtp` (eigener Prozess, Logs F:\ai\logs\llama-pc-restart2*.log). FW-Server seit 19:16 unerreichbar. 21:47 dritter Absturz: Ursache = Valorant + OBS laufen (VRAM-Konkurrenz, nur 17 t/s). PC-Server bewusst AUS (Spiel laeuft weiter). Budget GRUEN -> 22:xx umverteilt an Sonnet: A = R8, R5, R10 (Branch r15/podcast-reader), B = R12, R13, R11, R14 (Branch r15/audiobook-reader, ersetzt Worktree kopuz-r15-fw). Beide gemergt (00d7dd00, c95d75bd); reader 408 gruen, offen nur R15/R16-Stubs. C+D gemergt (61546be6, 8eac9627): alle Logik-Pakete fertig, 0 todo-Stubs, reader 423 / hooks 104 / server 212 / player 51 / config 109 / components 94 gruen. Welle 2: Sonnet E = H4 -> H2 -> H6 (Branch r15/integration), Sonnet F = U6 fertig (57f9858b, gemergt 6d0b27d2; components 100 gruen). Offen aus U6: Scan beim Hinzufuegen eines Hoerbuchordners ausloesen (gehoert zu H4/H5). Locale-Keys des Features bewusst im Bindestrich-Stil laut Plan Abschnitt 6. E gemergt 812683ae (H4 89030e9a, H2 53c6553f, H6 5d68b119; hooks 136). H3 Statistik-Gate von Claude (e847330e, hooks 138). Sonnet G U1+U2 gemergt 0bbd868f (ffb755ca, 9c8ea6bc; pages 37 Tests). Podcasts sind jetzt per Hand testbar (Testpfade 1-3 in Sonnet-G-Bericht). U4 Spoken-Playerleiste gemergt (529e56ff, c01bbe91; components 112). U3 Hoerbuch-Scan + Seiten gemergt 223ca918 (787a25d6, 529d3387, 517e36c7, 4a6f4e79); Musik-Scan schliesst Hoerbuchordner aus. Folgepunkte: Aendern der Hoerbuchordner loest keinen Musik-Rescan aus; leerer Scan (Laufwerk ab) leert den Katalog bis zum naechsten Scan (Fortschritt bleibt). Danach offen: U3-U5, H5, P4, X1; Android-Statistik (android_exo record_skip) gehoert zu P4; kein Flush beim Beenden (max. 10 s Verlust).
+Branch feat/podcasts-r15, Worktree C:/Users/nikla/kopuz-r15, HEAD nach Merge 223ca918. Alles gruen:
+hooks 141, components 113, pages 48, reader 426, server 212, player 51, config 109; `cargo check -p kopuz` sauber.
+Fertig: alle Logik-Pakete (C1-C4, R1-R16, P1, P2, H1-H4, H6, S1-S3), UI U1 Podcasts, U2 Show, U3 Hoerbuecher+Scan,
+U4 Spoken-Playerleiste, U6 Einstellungen. Nichts davon wurde in der laufenden App getestet (nur Compiler + Unit-Tests).
+
+Betrieb: PC-llama-server ist AUS (User spielt Valorant + OBS -> VRAM-Konkurrenz, 3 Abstuerze 21:25-21:47). Erst
+starten, wenn das Spiel zu ist; dann OHNE `--spec-type draft-mtp` (2 Abstuerze mit MTP beim ersten Request).
+FW-Server seit 2026-12-11 19:16 unerreichbar (User muss C:\ai\start-qwen4-fw.bat neu starten).
+
+Reihenfolge fuer Qwen (je ein Thread, Ergebnis per Diff + Abnahmebefehl pruefen, Commit nur mit Pfad):
+1. Q8-r15 Uebersetzungen: 74 neue en-Keys seit feat/player-features-r14 in die 19 anderen locales/*.ftl
+   (Liste: `git diff feat/player-features-r14..HEAD -- locales/en.ftl | grep -E "^\+[a-z]"`; de.ftl ist fertig und
+   Vorlage). Platzhalter ($time, $chapter, $count …) unveraendert lassen. 2 Pakete a ~10 Locales (wie Q8a/Q8b in r14).
+   Abnahme: jede Locale hat alle 74 Keys genau einmal, keine leeren Werte, gleiche Platzhalter wie en
+   (Pruefskript wie in r14: fehlend/doppelt/leer/Platzhalter).
+2. Weitere Qwen-Pakete gibt es erst, wenn Claude sie schneidet (Sensor + Ort fehlen sonst).
+
+Offen fuer Claude/Sonnet (erst bei GRUEN/GELB):
+* SP-U5 Home-Regal "Weiterhoeren" (`reader::spoken::continue_listening`, pages/src/local/home.rs bzw. home.rs) – klein.
+* SP-H5 Hintergrund: Refresh nach `due_for_refresh`, Auto-Download, Auto-Loeschen (hooks/src/spoken_tasks.rs neu).
+* SP-P4 Android (exo speed JNI, podcast:-Aufloesung in android_exo, Kotlin nur in CI) + Android-Statistik-Gate
+  (`android_exo.rs:1483 record_skip`).
+* SP-X1 adversariales Review gegen ship-it-right (Netzwerk-/Datei-Code, Profil loeschen, kaputte Dateien).
+* Folgepunkte: Flush beim Beenden (max. 10 s Fortschritt verloren); Redirect-Limit fest 5 statt
+  `FetchLimits::max_redirects`; Aendern der Hoerbuchordner loest keinen Musik-Rescan aus; leerer Hoerbuch-Scan
+  leert den Katalog bis zum naechsten Scan; "Play" auf Episode queued nur diese Episode.
+* Manuelle Testpfade 1-5 (Podcasts abonnieren/abspielen/herunterladen, Hoerbuecher, Spoken-Playerleiste):
+  Checklisten in den Berichten von Sonnet G, H, I (Threads "r15 Sonnet G/H/I").
+* r15 erst nach r14 als PR (r14 noch nicht gepusht, wartet auf User).
+
+Verlauf (Details): Sonnet A-I in eigenen Worktrees, je Branch r15/<name>, alle per --no-ff in feat/podcasts-r15
+gemergt; Qwen-pc lieferte C1-C4, R1-R4, R6, R7, R9; Claude H3 (e847330e) und den Bidi-Fix in paths.rs (5b3d964d).
 
 # HANDOFF – feat/player-features-r14 (Runde 14): Player-Features
 
