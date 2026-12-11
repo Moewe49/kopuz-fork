@@ -1095,7 +1095,10 @@ fn extract_from_lrclib_response(data: &LrcLibResponse) -> Option<Lyrics> {
     if let Some(synced) = &data.synced_lyrics
         && !synced.trim().is_empty()
     {
-        return Some(Lyrics::Synced(parse_lrc(synced)));
+        let lines = parse_lrc(synced);
+        if !lines.is_empty() {
+            return Some(Lyrics::Synced(lines));
+        }
     }
     if let Some(plain) = &data.plain_lyrics
         && !plain.trim().is_empty()
@@ -1316,6 +1319,11 @@ fn parse_lrc_time(time_str: &str) -> Option<f64> {
             let ms = ms_str.parse::<f64>().ok()?;
             let divisor = 10_f64.powi(ms_str.len() as i32);
             total += ms / divisor;
+        }
+        // f64 parsing accepts "nan", "inf" and negatives; a NaN start time would make the
+        // sorts over line times non-total (and they may panic on that).
+        if !total.is_finite() || total < 0.0 {
+            return None;
         }
         Some(total)
     } else {

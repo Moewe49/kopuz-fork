@@ -82,10 +82,11 @@ pub fn make_listen<'a>(
     release: Option<&'a str>,
     additional_info: Option<HashMap<&'a str, &'a str>>,
 ) -> Listen<'a> {
+    // A clock set before the epoch must not panic the player task.
     let now_unix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs() as i64;
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
 
     Listen {
         listened_at: Some(now_unix),

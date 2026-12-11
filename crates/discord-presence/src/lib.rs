@@ -267,19 +267,26 @@ impl Presence {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() as i64;
 
-        let start_time = now - elapsed_secs as i64;
-        let end_time = start_time + duration_secs as i64;
+        // `as i64` on a huge u64 wraps negative and the arithmetic below could
+        // overflow (a panic in debug builds); clamp instead.
+        let elapsed = i64::try_from(elapsed_secs).unwrap_or(0);
+        let start_time = now.saturating_sub(elapsed);
 
-        let timestamps = if duration_secs == u64::MAX {
+        // Unknown length (0, e.g. a radio stream) or "no end" (u64::MAX): an end
+        // timestamp equal to the start would show a bar that is already over.
+        let timestamps = if duration_secs == 0 || duration_secs == u64::MAX {
             Timestamps::new().start(start_time)
         } else {
+            let end_time =
+                start_time.saturating_add(i64::try_from(duration_secs).unwrap_or(i64::MAX));
             Timestamps::new().start(start_time).end(end_time)
         };
 
-        let state = format!("{artist}");
+        let details = clamp_text(title);
+        let state = clamp_text(artist);
 
         let mut activity = activity::Activity::new()
-            .details(title)
+            .details(&details)
             .state(&state)
             .status_display_type(activity::StatusDisplayType::State)
             .timestamps(timestamps)
@@ -331,7 +338,8 @@ impl Presence {
                 Self::format_clock(duration_secs)
             )
         };
-        let state = format!("{artist} • ⏸ {position}");
+        let state = clamp_text(&format!("{artist} • ⏸ {position}"));
+        let details = clamp_text(title);
         // CRUCIAL: send an EXPLICIT empty timestamps object, not an omitted one.
         // Omitting the key means "unchanged" to Discord, so it keeps the `start`
         // from the last *playing* update and shows a green timer that keeps
@@ -339,7 +347,7 @@ impl Presence {
         // `{}` clears it — no bar, no counter — leaving just the frozen position
         // in the text.
         let mut activity = activity::Activity::new()
-            .details(title)
+            .details(&details)
             .state(&state)
             .status_display_type(activity::StatusDisplayType::State)
             .timestamps(Timestamps::new())
@@ -410,6 +418,19 @@ impl Presence {
         }
         Ok(())
     }
+}
+
+/// Discord rejects activity `details`/`state` longer than 128 characters (a long
+/// YouTube title would make every update fail), so cut them on a char boundary.
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+fn clamp_text(text: &str) -> String {
+    const MAX_CHARS: usize = 128;
+    if text.chars().count() <= MAX_CHARS {
+        return text.to_string();
+    }
+    let mut cut: String = text.chars().take(MAX_CHARS - 1).collect();
+    cut.push('…');
+    cut
 }
 
 /// Open the IPC pipe and complete the handshake, checking Discord's answer.
