@@ -11,11 +11,13 @@
 //!
 //! Work packages: `SP-R15` (refs, tracks, roots), `SP-R16` (shelf).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use config::podcast::{Episode, Subscription};
-use config::spoken::{SpokenKind, SpokenProgress, SpokenRef, is_valid_spoken_id};
+use config::spoken::{
+    PLAYED_TAIL_SECS, SHELF_MIN_SECS, SpokenKind, SpokenProgress, SpokenRef, is_valid_spoken_id,
+};
 
 use crate::audiobook::Book;
 use crate::models::Track;
@@ -186,8 +188,64 @@ pub struct ShelfInput<'a> {
 /// (finished books skipped). Cover: episode image, else the show's image; for books the
 /// `cover_path`. Order unspecified; no further filtering (that is [`continue_listening`]).
 pub fn build_continue_items(input: &ShelfInput) -> Vec<ContinueItem> {
-    let _ = input;
-    todo!("SP-R16")
+    let mut items = Vec::new();
+
+    for sub in input.subscriptions {
+        let Some(episodes) = input.episodes.get(&sub.id) else {
+            continue;
+        };
+        for ep in episodes {
+            let key = SpokenRef::podcast(&sub.id, &ep.id).to_key();
+            let Some(progress) = input.progress.episodes.get(&key) else {
+                continue;
+            };
+            if progress.played {
+                continue;
+            }
+            items.push(ContinueItem {
+                kind: SpokenKind::Podcast,
+                container: sub.id.clone(),
+                item: ep.id.clone(),
+                title: ep.title.clone(),
+                subtitle: sub.title.clone(),
+                cover: ep.image_url.clone().or_else(|| sub.image_url.clone()),
+                position_secs: u64::from(progress.position_secs),
+                duration_secs: ep.duration_secs.map(u64::from),
+                last_played_at: progress.last_played_at,
+            });
+        }
+    }
+
+    for book in input.books {
+        let Some(progress) = input.progress.books.get(&book.id) else {
+            continue;
+        };
+        if progress.finished {
+            continue;
+        }
+        let before: u64 = book
+            .files
+            .iter()
+            .take(progress.file_index as usize)
+            .map(|f| u64::from(f.duration_secs))
+            .sum();
+        items.push(ContinueItem {
+            kind: SpokenKind::Audiobook,
+            container: book.id.clone(),
+            item: progress.file_index.to_string(),
+            title: book.title.clone(),
+            subtitle: book.author.clone(),
+            cover: book
+                .cover_path
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned()),
+            position_secs: before.saturating_add(u64::from(progress.offset_secs)),
+            duration_secs: Some(book.total_secs),
+            last_played_at: progress.last_played_at,
+        });
+    }
+
+    items
 }
 
 /// The shelf: drops items with `position_secs < SHELF_MIN_SECS`, items with a known
@@ -195,8 +253,27 @@ pub fn build_continue_items(input: &ShelfInput) -> Vec<ContinueItem> {
 /// recently played item per `(kind, container)` (one episode per show, one entry per
 /// book); sorts by `last_played_at` descending (ties by `title` ascending); keeps `limit`.
 pub fn continue_listening(candidates: Vec<ContinueItem>, limit: usize) -> Vec<ContinueItem> {
-    let _ = (candidates, limit);
-    todo!("SP-R16")
+    let mut items: Vec<ContinueItem> = candidates
+        .into_iter()
+        .filter(|c| c.position_secs >= u64::from(SHELF_MIN_SECS))
+        .filter(|c| match c.duration_secs {
+            Some(d) if d > 0 => d.saturating_sub(c.position_secs) > u64::from(PLAYED_TAIL_SECS),
+            _ => true,
+        })
+        .collect();
+
+    items.sort_by(|a, b| {
+        b.last_played_at
+            .cmp(&a.last_played_at)
+            .then_with(|| a.title.cmp(&b.title))
+            .then_with(|| a.item.cmp(&b.item))
+    });
+
+    // Sorted newest first, so the first entry seen per container is the newest.
+    let mut seen: HashSet<(SpokenKind, String)> = HashSet::new();
+    items.retain(|c| seen.insert((c.kind, c.container.clone())));
+    items.truncate(limit);
+    items
 }
 
 #[cfg(test)]
