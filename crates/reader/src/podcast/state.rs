@@ -9,7 +9,9 @@
 use std::collections::HashMap;
 
 use config::podcast::{Episode, EpisodeProgress, Subscription};
-use config::spoken::{SpokenRef, SpokenSettings};
+use config::spoken::{
+    MIN_RESUME_SECS, PLAYED_TAIL_SECS, PROGRESS_SAVE_INTERVAL_SECS, SpokenRef, SpokenSettings,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EpisodeStatus {
@@ -20,8 +22,12 @@ pub enum EpisodeStatus {
 
 /// Status from the stored progress (`None` = never touched).
 pub fn episode_status(progress: Option<&EpisodeProgress>) -> EpisodeStatus {
-    let _ = progress;
-    todo!("SP-R10")
+    match progress {
+        None => EpisodeStatus::Unplayed,
+        Some(p) if p.played => EpisodeStatus::Played,
+        Some(p) if p.position_secs >= MIN_RESUME_SECS => EpisodeStatus::InProgress,
+        Some(_) => EpisodeStatus::Unplayed,
+    }
 }
 
 /// Progress after a position update from the player.
@@ -40,43 +46,77 @@ pub fn record_position(
     duration_secs: Option<u32>,
     now: u64,
 ) -> EpisodeProgress {
-    let _ = (prev, position_secs, duration_secs, now);
-    todo!("SP-R10")
+    let base = prev.cloned().unwrap_or_default();
+    let at_end = is_within_tail(position_secs, duration_secs);
+    let (played, played_at, position) = if at_end {
+        (true, base.played_at.or(Some(now)), 0)
+    } else {
+        (base.played, base.played_at, position_secs)
+    };
+    EpisodeProgress {
+        position_secs: position,
+        played,
+        played_at,
+        last_played_at: now,
+        ..base
+    }
 }
 
 /// "Mark as played": `played = true`, `played_at` kept if set else `now`,
 /// `position_secs = 0`, `last_played_at` unchanged, download/speed kept.
 pub fn mark_played(prev: Option<&EpisodeProgress>, now: u64) -> EpisodeProgress {
-    let _ = (prev, now);
-    todo!("SP-R10")
+    let base = prev.cloned().unwrap_or_default();
+    EpisodeProgress {
+        position_secs: 0,
+        played: true,
+        played_at: base.played_at.or(Some(now)),
+        ..base
+    }
 }
 
 /// "Mark as unplayed": `played = false`, `played_at = None`, `position_secs = 0`;
 /// download/speed/`last_played_at` kept.
 pub fn mark_unplayed(prev: Option<&EpisodeProgress>) -> EpisodeProgress {
-    let _ = prev;
-    todo!("SP-R10")
+    let base = prev.cloned().unwrap_or_default();
+    EpisodeProgress {
+        position_secs: 0,
+        played: false,
+        played_at: None,
+        ..base
+    }
 }
 
 /// Where to start playing. Played -> 0. Saved position below `MIN_RESUME_SECS` -> 0.
 /// Known duration and the position within `PLAYED_TAIL_SECS` of the end -> 0.
 /// Otherwise the saved position. `None` (no entry) -> 0.
 pub fn resume_position(progress: Option<&EpisodeProgress>, duration_secs: Option<u32>) -> u32 {
-    let _ = (progress, duration_secs);
-    todo!("SP-R10")
+    let Some(p) = progress else {
+        return 0;
+    };
+    if p.played
+        || p.position_secs < MIN_RESUME_SECS
+        || is_within_tail(p.position_secs, duration_secs)
+    {
+        return 0;
+    }
+    p.position_secs
 }
 
 /// Seconds to step back after a pause, so the listener catches the thread again:
 /// paused < 10 s -> 0; < 60 s -> 3; < 600 s -> 8; < 3600 s -> 15; longer -> 30.
 pub fn smart_rewind_secs(paused_for_secs: u64) -> u32 {
-    let _ = paused_for_secs;
-    todo!("SP-R10")
+    match paused_for_secs {
+        0..10 => 0,
+        10..60 => 3,
+        60..600 => 8,
+        600..3600 => 15,
+        _ => 30,
+    }
 }
 
 /// `position_secs - smart_rewind_secs(paused_for_secs)`, never below 0.
 pub fn rewound_position(position_secs: u32, paused_for_secs: u64) -> u32 {
-    let _ = (position_secs, paused_for_secs);
-    todo!("SP-R10")
+    position_secs.saturating_sub(smart_rewind_secs(paused_for_secs))
 }
 
 /// Decides when the player task writes `progress.json`: at most every
@@ -84,7 +124,6 @@ pub fn rewound_position(position_secs: u32, paused_for_secs: u64) -> u32 {
 /// (pause, seek, track change, app exit) via [`force`](Self::force).
 #[derive(Debug, Clone, Default)]
 pub struct SaveThrottle {
-    #[allow(dead_code)] // read by `due` once SP-R10 is implemented
     last_save: Option<u64>,
 }
 
@@ -97,14 +136,19 @@ impl SaveThrottle {
     /// elapsed since the last one, or `now` is earlier than the last save (clock
     /// went backwards). Returning `true` records `now` as the last save.
     pub fn due(&mut self, now: u64) -> bool {
-        let _ = now;
-        todo!("SP-R10")
+        let is_due = match self.last_save {
+            None => true,
+            Some(last) => now < last || now - last >= PROGRESS_SAVE_INTERVAL_SECS,
+        };
+        if is_due {
+            self.last_save = Some(now);
+        }
+        is_due
     }
 
     /// Record that the caller saved at `now` anyway.
     pub fn force(&mut self, now: u64) {
-        let _ = now;
-        todo!("SP-R10")
+        self.last_save = Some(now);
     }
 }
 
@@ -118,8 +162,12 @@ pub struct AutoDeletePolicy {
 /// The feed's own `auto_delete_played` overrides the global setting;
 /// `grace_secs = auto_delete_grace_hours * 3600` (global).
 pub fn auto_delete_policy(settings: &SpokenSettings, sub: &Subscription) -> AutoDeletePolicy {
-    let _ = (settings, sub);
-    todo!("SP-R10")
+    AutoDeletePolicy {
+        enabled: sub
+            .auto_delete_played
+            .unwrap_or(settings.auto_delete_played),
+        grace_secs: u64::from(settings.auto_delete_grace_hours) * 3600,
+    }
 }
 
 /// Should the downloaded file of this episode be removed now? Only when the policy is
@@ -130,8 +178,18 @@ pub fn should_delete_download(
     policy: &AutoDeletePolicy,
     now: u64,
 ) -> bool {
-    let _ = (progress, policy, now);
-    todo!("SP-R10")
+    if !policy.enabled || progress.download.is_none() || !progress.played {
+        return false;
+    }
+    progress
+        .played_at
+        .is_none_or(|at| at.saturating_add(policy.grace_secs) <= now)
+}
+
+/// The known duration ends within `PLAYED_TAIL_SECS` of `position_secs`
+/// (`None` / `Some(0)` = unknown length, never).
+fn is_within_tail(position_secs: u32, duration_secs: Option<u32>) -> bool {
+    duration_secs.is_some_and(|d| d > 0 && position_secs.saturating_add(PLAYED_TAIL_SECS) >= d)
 }
 
 /// Number of episodes of `feed_id` that are not played. `progress` is
@@ -141,8 +199,14 @@ pub fn unplayed_count(
     episodes: &[Episode],
     progress: &HashMap<String, EpisodeProgress>,
 ) -> usize {
-    let _ = (feed_id, episodes, progress);
-    todo!("SP-R10")
+    episodes
+        .iter()
+        .filter(|ep| {
+            !progress
+                .get(&progress_key(feed_id, &ep.id))
+                .is_some_and(|p| p.played)
+        })
+        .count()
 }
 
 /// Key into `SpokenProgress::episodes`.
