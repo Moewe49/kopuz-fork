@@ -626,7 +626,16 @@ async fn download_with_progress(
 
     // Destination is `<downloads>/Artist - Title.<ext>`; the stem was already
     // resolved (collision-free) by the caller — we just attach the extension.
-    let with_ext = |ext: &str| dest_no_ext.with_extension(ext);
+    // Append, never `with_extension`: the stem is `Artist - Title` and may hold
+    // dots ("Mr. Brightside"), which `with_extension` would treat as an existing
+    // extension and cut off — truncating names and letting tracks overwrite each
+    // other.
+    let with_ext = |ext: &str| {
+        let mut name = dest_no_ext.as_os_str().to_owned();
+        name.push(".");
+        name.push(ext);
+        std::path::PathBuf::from(name)
+    };
     let file_path_tentative = with_ext(ext_hint);
 
     // YT googlevideo URLs throttle single sequential GETs to ~1 MB/s; Range-chunking
@@ -685,7 +694,8 @@ async fn download_with_progress(
                 let err = match result {
                     Ok(Ok(resp)) if resp.status().is_success() => break Ok(resp),
                     Ok(Ok(resp)) => format!("HTTP {} on range {start}-{end}", resp.status()),
-                    Ok(Err(e)) => format!("Range request failed: {e}"),
+                    // `without_url`: the URL can carry the access token (`api_key=`).
+                    Ok(Err(e)) => format!("Range request failed: {}", e.without_url()),
                     Err(_) => format!("range request timed out after {RANGE_TIMEOUT_SECS}s"),
                 };
                 if range_attempt > RANGE_RETRIES || cancel_flag.load(Ordering::Relaxed) {
@@ -715,7 +725,7 @@ async fn download_with_progress(
             )
             .await
             .map_err(|_| format!("range body read timed out after {RANGE_TIMEOUT_SECS}s"))?
-            .map_err(|e| format!("Range read error: {e}"))?;
+            .map_err(|e| format!("Range read error: {}", e.without_url()))?;
             let expected_len = end - start + 1;
             // Defensive: a short read (network hiccup mid-Range)
             // would otherwise advance `start = end + 1` past where
@@ -769,7 +779,7 @@ async fn download_with_progress(
     let mut response = req
         .send()
         .await
-        .map_err(|e| format!("Request failed: {e}"))?;
+        .map_err(|e| format!("Request failed: {}", e.without_url()))?;
 
     if !response.status().is_success() {
         return Err(format!("HTTP {}", response.status()));
@@ -821,7 +831,7 @@ async fn download_with_progress(
         )
         .await
         .map_err(|_| format!("chunk timed out after {CHUNK_TIMEOUT_SECS}s"))?
-        .map_err(|e| format!("Read error: {e}"))?;
+        .map_err(|e| format!("Read error: {}", e.without_url()))?;
 
         let chunk = match chunk_result {
             Some(c) => c,

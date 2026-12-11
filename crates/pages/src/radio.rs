@@ -290,7 +290,7 @@ pub fn Radio(props: RadioProps) -> Element {
                                                                 expanded_stations.write().insert(station_id.clone());
                                                             }
                                                         },
-                                                        "+{station.streams.len() - 1}"
+                                                        "+{station.streams.len().saturating_sub(1)}"
                                                     }
                                                 }
                                             }

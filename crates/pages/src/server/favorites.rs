@@ -106,19 +106,21 @@ pub fn JellyfinFavorites(
             let user_id = server.user_id.clone().unwrap_or_default();
             let url = server.url.clone();
 
-            let ids: Vec<String> = match server.service {
+            // `None` = the fetch failed; the local favourites are then left
+            // alone instead of being overwritten with an empty list.
+            let ids: Option<Vec<String>> = match server.service {
                 MusicService::Jellyfin => {
                     let remote =
                         JellyfinClient::new(&url, Some(&token), &device_id, Some(&user_id));
                     remote
                         .get_favorite_items()
                         .await
-                        .map(|items| items.into_iter().map(|i| i.id).collect())
-                        .unwrap_or_default()
+                        .map(|items| items.into_iter().map(|i| i.id).collect::<Vec<String>>())
+                        .ok()
                 }
                 MusicService::Subsonic | MusicService::Custom => {
                     let remote = SubsonicClient::new(&url, &user_id, &token);
-                    remote.get_starred_song_ids().await.unwrap_or_default()
+                    remote.get_starred_song_ids().await.ok()
                 }
                 MusicService::YtMusic => {
                     let yt = ::server::ytmusic::YouTubeMusicClient::with_cookies(token);
@@ -185,17 +187,19 @@ pub fn JellyfinFavorites(
                                     ps.jellyfin_playlists.insert(0, liked_entry);
                                 }
                             }
-                            ids
+                            Some(ids)
                         }
                         Err(e) => {
                             eprintln!("[yt-favorites] sync failed: {e}");
-                            Vec::new()
+                            None
                         }
                     }
                 }
             };
 
-            favorites_store.write().jellyfin_favorites = ids;
+            if let Some(ids) = ids {
+                favorites_store.write().jellyfin_favorites = ids;
+            }
             is_syncing.set(false);
         });
     });

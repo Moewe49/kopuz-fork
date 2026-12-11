@@ -566,7 +566,7 @@ pub fn JellyfinAlbumDetails(
                             .filter(|(t, _)| selected.contains(&t.path))
                             .map(|(track, _)| track.clone())
                             .collect();
-                        if !album_tracks.is_empty() {
+                        if !tracks.is_empty() {
                             ctrl.add_to_queue(tracks);
                         }
                         is_selection_mode.set(false);

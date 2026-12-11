@@ -119,7 +119,7 @@ pub fn JellyfinPlaylists(
 
         last_fetch_key.set(fetch_key);
 
-        let request_id = *fetch_request_id.read() + 1;
+        let request_id = *fetch_request_id.peek() + 1;
         fetch_request_id.set(request_id);
 
         let Some((service, url, token, user_id, device_id)) = fetch_context else {
@@ -128,12 +128,16 @@ pub fn JellyfinPlaylists(
 
         spawn(async move {
             let mut server_playlists = Vec::new();
+            // Stays false when the playlist LIST request fails, so a network
+            // error doesn't wipe the cached playlists with an empty list.
+            let mut list_fetched = false;
 
             match service {
                 MusicService::Jellyfin => {
                     let remote =
                         JellyfinClient::new(&url, Some(&token), &device_id, Some(&user_id));
                     if let Ok(playlists) = remote.get_playlists().await {
+                        list_fetched = true;
                         for p in playlists {
                             let image_tag = p
                                 .image_tags
@@ -165,6 +169,7 @@ pub fn JellyfinPlaylists(
                 MusicService::Subsonic | MusicService::Custom => {
                     let remote = SubsonicClient::new(&url, &user_id, &token);
                     if let Ok(playlists) = remote.get_playlists().await {
+                        list_fetched = true;
                         for p in playlists {
                             let tracks = remote
                                 .get_playlist_entries(&p.id)
@@ -308,7 +313,7 @@ pub fn JellyfinPlaylists(
                 }
             }
 
-            if *fetch_request_id.read() != request_id {
+            if *fetch_request_id.read() != request_id || !list_fetched {
                 return;
             }
 

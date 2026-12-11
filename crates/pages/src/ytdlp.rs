@@ -312,7 +312,9 @@ fn build_command(
         cmd.arg("--js-runtimes").arg(opts.js_runtimes.trim());
     }
 
-    cmd.arg(url)
+    // `--` so a URL starting with `-` can never be parsed as a yt-dlp option.
+    cmd.arg("--")
+        .arg(url)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
 
@@ -491,6 +493,17 @@ pub fn YtdlpPage(config: Signal<AppConfig>, mut trigger_rescan: Signal<usize>) -
                     }
                 };
 
+                // Drain stderr concurrently: reading it only after stdout hit
+                // EOF can deadlock once yt-dlp fills the stderr pipe buffer.
+                let stderr_reader = child.stderr.take().map(|stderr| {
+                    std::thread::spawn(move || {
+                        std::io::BufReader::new(stderr)
+                            .lines()
+                            .map_while(Result::ok)
+                            .filter(|l| l.contains("ERROR"))
+                            .collect::<Vec<String>>()
+                    })
+                });
                 if let Some(stdout) = child.stdout.take() {
                     for line in std::io::BufReader::new(stdout).lines().map_while(Result::ok) {
                         if let Some(info) = parse_line(&line) {
@@ -498,12 +511,8 @@ pub fn YtdlpPage(config: Signal<AppConfig>, mut trigger_rescan: Signal<usize>) -
                         }
                     }
                 }
-                if let Some(stderr) = child.stderr.take() {
-                    let errs: Vec<String> = std::io::BufReader::new(stderr)
-                        .lines()
-                        .map_while(Result::ok)
-                        .filter(|l| l.contains("ERROR"))
-                        .collect();
+                if let Some(reader) = stderr_reader {
+                    let errs = reader.join().unwrap_or_default();
                     if !errs.is_empty() {
                         let _ = tx.send(LineInfo::Error(errs.join("\n")));
                     }

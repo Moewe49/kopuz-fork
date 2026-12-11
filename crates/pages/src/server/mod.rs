@@ -182,9 +182,13 @@ pub async fn download_track_to_cache(
     url: &str,
     ext_hint: &str,
 ) -> Result<PathBuf, String> {
+    // `without_url`: the URL carries the access token (`api_key=`), which must
+    // not end up in error messages. `error_for_status`: an HTTP error page must
+    // not be saved as if it were the audio file.
     let response = reqwest::get(url)
         .await
-        .map_err(|e| format!("Download failed: {e}"))?;
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| format!("Download failed: {}", e.without_url()))?;
 
     let ext = response
         .headers()
@@ -196,10 +200,19 @@ pub async fn download_track_to_cache(
     let bytes = response
         .bytes()
         .await
-        .map_err(|e| format!("Failed to read response: {e}"))?;
+        .map_err(|e| format!("Failed to read response: {}", e.without_url()))?;
 
     let dir = offline_cache_dir();
-    let file_path = dir.join(format!("{item_id}.{ext}"));
+    // The id comes from the server; never let it steer the path out of `dir`.
+    let safe_id: String = item_id
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    let file_path = dir.join(format!("{safe_id}.{ext}"));
     tokio::fs::write(&file_path, &bytes)
         .await
         .map_err(|e| format!("Failed to save file: {e}"))?;
