@@ -361,7 +361,7 @@ Qwen-Pakete aendern nie die Tests; widerspricht ein Test der Moduldoku -> `escal
 | SP-R11..R14 | audiobook group, chapters, mp4, scan (59) | Sonnet B | fertig: R12 944adf52, R13 bdf71b90, R11 570dc0f8, R14 00d0a7dc; gemergt 00d7dd00, 59 Tests gruen. Worktree kopuz-r15-fw ungenutzt -> kann weg |
 | SP-R15/R16 | spoken.rs: Track-Bau, Gate, Weiterhoeren-Regal (15) | Qwen-fw | offen (nach C2) |
 | SP-P1 | player/speed.rs WSOLA-Stretcher (16) | Qwen-pc, nach 2 Fehlversuchen Sonnet | fertig (Sonnet, a2054055), gemergt cef149fd; Handtest Klangqualitaet offen |
-| SP-S1..S3 | server/podcast.rs fetch, download, subscribe/refresh (25, 2 gruen) | Qwen-pc | offen (nach R4/R5/R8) |
+| SP-S1..S3 | server/podcast.rs fetch, download, subscribe/refresh (25, 2 gruen) | Sonnet D | fertig: S1 022f0d96, S2 9de48d3e, S3 55b355ed; gemergt 8eac9627, server 212 gruen. Folgepunkt: Redirect-Limit fest 5 pro Client, `FetchLimits::max_redirects` (3 fuer Kapitel) wird nicht pro Request angewandt |
 | SP-H1 | hooks/spoken_policy.rs (7) | Qwen-fw | offen (nach C1, R15) |
 | SP-H3, SP-T1 | Statistik-Gate, Scan-Ausschluss (Q1, exakte Fundstellen vorher per grep) | Qwen | offen |
 | SP-P4, H2, H4, H5, H6, U1-U6, X1 | Player-Integration, Android, Controller, Store-Hook, Hintergrund, UI, Review | Sonnet | offen (SP-P2 fertig: Sonnet 73482e73, gemergt cef149fd, player 51 Tests; Handtest 0,5x/1,5x/3x, Seek, Pause offen) |
