@@ -360,11 +360,11 @@ Qwen-Pakete aendern nie die Tests; widerspricht ein Test der Moduldoku -> `escal
 | SP-R6..R10 | opml, chapters-json, merge, paths, state (65) | Qwen-pc | R6 fertig (75a1dfdf, 11 Tests), R7 fertig (62eecf16, 7 Tests), R9 fertig (5e616098 + Bidi-Fix 5b3d964d, 12 Tests), R8 in Arbeit (Qwen-pc), R10 offen |
 | SP-R11..R14 | audiobook group, chapters, mp4, scan (59) | Qwen-fw (Worktree) | offen |
 | SP-R15/R16 | spoken.rs: Track-Bau, Gate, Weiterhoeren-Regal (15) | Qwen-fw | offen (nach C2) |
-| SP-P1 | player/speed.rs WSOLA-Stretcher (16) | Qwen-pc, nach 2 Fehlversuchen Sonnet | in Arbeit: Sonnet (Budget GRUEN), zusammen mit SP-P2, Branch r15/p1p2-speed (eigener Worktree), danach in feat/podcasts-r15 mergen |
+| SP-P1 | player/speed.rs WSOLA-Stretcher (16) | Qwen-pc, nach 2 Fehlversuchen Sonnet | fertig (Sonnet, a2054055), gemergt cef149fd; Handtest Klangqualitaet offen |
 | SP-S1..S3 | server/podcast.rs fetch, download, subscribe/refresh (25, 2 gruen) | Qwen-pc | offen (nach R4/R5/R8) |
 | SP-H1 | hooks/spoken_policy.rs (7) | Qwen-fw | offen (nach C1, R15) |
 | SP-H3, SP-T1 | Statistik-Gate, Scan-Ausschluss (Q1, exakte Fundstellen vorher per grep) | Qwen | offen |
-| SP-P2, P4, H2, H4, H5, H6, U1-U6, X1 | Player-Integration, Android, Controller, Store-Hook, Hintergrund, UI, Review | Sonnet | offen |
+| SP-P4, H2, H4, H5, H6, U1-U6, X1 | Player-Integration, Android, Controller, Store-Hook, Hintergrund, UI, Review | Sonnet | offen (SP-P2 fertig: Sonnet 73482e73, gemergt cef149fd, player 51 Tests; Handtest 0,5x/1,5x/3x, Seek, Pause offen) |
 | SP-P3, SP-U7 | Web-Speed (Q1), Texte (Q8) | Qwen | offen |
 
 Naechste Schritte fuer Qwen (Reihenfolge): PC: C1-C4, R1, R2, R3, R4, R6, R7, R9, R8, R10, R5, S1, S2, S3, P1. Framework: R11, R12, R13, R14, dann R15, R16, H1.
