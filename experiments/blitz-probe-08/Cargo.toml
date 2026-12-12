@@ -1,0 +1,22 @@
+# Same probe UI on Dioxus 0.8 alpha + Blitz 0.3 beta, with a choice of Blitz paint backend.
+[package]
+name = "blitz-probe-08"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+dioxus = { version = "=0.8.0-alpha.4", default-features = false, features = ["macro", "html", "signals", "hooks"] }
+dioxus-native = { version = "=0.8.0-alpha.4", default-features = false, features = ["prelude", "html", "system-fonts", "net"] }
+
+[features]
+gpu = ["dioxus-native/vello-gpu"]
+cpu = ["dioxus-native/vello-cpu-softbuffer"]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true

@@ -1,0 +1,23 @@
+# A/B probe: the same RSX UI rendered by the WebView (desktop) and by Blitz
+# (native), to compare RAM. Own workspace so it never touches kopuz's lockfile.
+[package]
+name = "blitz-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+dioxus = { version = "=0.7.9", default-features = false, features = ["launch", "macro", "html", "signals", "hooks"] }
+
+[features]
+default = []
+desktop = ["dioxus/desktop"]
+native = ["dioxus/native"]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
