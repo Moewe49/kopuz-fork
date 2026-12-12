@@ -211,8 +211,8 @@ impl PlayerController {
         if let Some(seek_secs) = req.restore_seek_secs
             && seek_secs > 0
         {
-            self.player.write().seek(Duration::from_secs(seek_secs));
-            if seek_updates_progress {
+            let accepted = self.player.write().seek(Duration::from_secs(seek_secs));
+            if accepted && seek_updates_progress {
                 self.current_song_progress.set(seek_secs);
             }
         }

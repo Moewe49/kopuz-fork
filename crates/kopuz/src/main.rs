@@ -4114,8 +4114,9 @@ fn App() -> Element {
                         if duration > 0 {
                             let current = *ctrl.current_song_progress.peek() as i64;
                             let pos = (current + delta).clamp(0, duration as i64) as u64;
-                            player.write().seek(std::time::Duration::from_secs(pos));
-                            ctrl.current_song_progress.set(pos);
+                            if player.write().seek(std::time::Duration::from_secs(pos)) {
+                                ctrl.current_song_progress.set(pos);
+                            }
                         }
                     }
                     ShortcutAction::VolumeBy(step) => {

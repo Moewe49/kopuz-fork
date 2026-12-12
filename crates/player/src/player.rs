@@ -163,6 +163,27 @@ struct GaplessShared {
     detached: AtomicBool,
 }
 
+/// Hands a seek to the decoder thread. Refused (`false`, `on_accept` not run) while a
+/// chained track is pending; otherwise `seek_to` is set and `on_accept` runs (ring flush,
+/// position) under the same state lock the decoder uses before chaining the next track,
+/// so the seek can no longer be dropped by a concurrent chain.
+#[cfg(not(target_arch = "wasm32"))]
+fn request_seek(
+    state: &Mutex<PlaybackState>,
+    gapless: &GaplessShared,
+    time: Duration,
+    on_accept: impl FnOnce(),
+) -> bool {
+    let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+    if gapless.boundaries_pending() > 0 {
+        return false;
+    }
+    st.seek_to = Some(time);
+    st.finished = false;
+    on_accept();
+    true
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 impl GaplessShared {
     fn new() -> Self {
@@ -1128,16 +1149,22 @@ impl Player {
         }
     }
 
-    pub fn seek(&mut self, time: Duration) {
+    /// Seeks the current track. `true` when the seek was accepted; `false` when it was
+    /// refused (nothing was flushed, the position is unchanged) and callers must not
+    /// update their own position display.
+    pub fn seek(&mut self, time: Duration) -> bool {
         // Android: seek the native ExoPlayer, not the idle cpal stream.
         #[cfg(target_os = "android")]
-        systemint::exo_seek(time.as_millis() as i64);
+        {
+            systemint::exo_seek(time.as_millis() as i64);
+            true
+        }
         #[cfg(not(target_os = "android"))]
-        self.seek_local(time);
+        self.seek_local(time)
     }
 
     #[cfg(not(target_os = "android"))]
-    fn seek_local(&mut self, time: Duration) {
+    fn seek_local(&mut self, time: Duration) -> bool {
         const END_GUARD: Duration = Duration::from_millis(2000);
         let duration = self
             .now_playing
@@ -1159,39 +1186,34 @@ impl Player {
             .as_ref()
             .is_none_or(std::thread::JoinHandle::is_finished)
         {
-            return;
+            return false;
         }
 
-        // The decoder already chained the next track behind this one (up to ~2 s before
-        // it becomes audible): a seek aimed at the old track would land in the new one.
-        if self
-            .gapless
-            .as_ref()
-            .is_some_and(|g| g.boundaries_pending() > 0)
-        {
-            return;
+        // Accept or refuse atomically against the decoder's gapless chaining: the ring is
+        // flushed and the position set only once the seek is guaranteed to be applied
+        // (a seek aimed at the old track must never land in an already chained one).
+        let accepted = match &self.gapless {
+            Some(gapless) => request_seek(&self.state, gapless, time, || {
+                self.position_micros
+                    .store(time.as_micros() as u64, Ordering::Relaxed);
+                if let Some(cons) = &self.ring_buf_consumer
+                    && let Ok(cons) = cons.lock()
+                {
+                    let mut dummy = [0.0f32; 2048];
+                    while cons.read(&mut dummy).unwrap_or(0) > 0 {}
+                }
+            }),
+            None => false,
+        };
+        if !accepted {
+            return false;
         }
         // Seeking flushes the ring; a queued next track is re-queued by the controller
         // once the new position is close to the end again.
         let _ = self.clear_queued_next();
-
         self.stop_fading_session();
-        {
-            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            st.seek_to = Some(time);
-            st.finished = false;
-            self.position_micros
-                .store(time.as_micros() as u64, Ordering::Relaxed);
-
-            if let Some(cons) = &self.ring_buf_consumer
-                && let Ok(cons) = cons.lock()
-            {
-                let mut dummy = [0.0f32; 2048];
-                while cons.read(&mut dummy).unwrap_or(0) > 0 {}
-            }
-        }
-
         self.update_now_playing_system();
+        true
     }
 
     pub fn is_empty(&self) -> bool {
@@ -1386,6 +1408,15 @@ struct TrackDecoder {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+enum Chain {
+    Next(TrackDecoder),
+    /// Nothing queued / failed to open: finish the normal way.
+    None,
+    /// A seek for the current track is pending; do not chain.
+    SeekPending,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 enum TrackEnd {
     /// The demuxer ran out of packets (natural end of the track).
     Eof,
@@ -1492,8 +1523,10 @@ impl DecoderRun {
                     return;
                 }
                 TrackEnd::Eof => match self.chain_next() {
-                    Some(next) => track = next,
-                    None => {
+                    Chain::Next(next) => track = next,
+                    // Seek on the old track instead; `play_track` applies it first thing.
+                    Chain::SeekPending => {}
+                    Chain::None => {
                         // Natural end of the last track. Wait until playback reached every
                         // track change already written, or the controller would see the
                         // end of the old track while the new one is the one that ended.
@@ -1529,9 +1562,9 @@ impl DecoderRun {
     /// Opens the queued next track, if any, and records where it starts. `None` means
     /// there is nothing to chain (or it failed to open, in which case the normal finish
     /// path lets the controller start it, and report the error, the usual way).
-    fn chain_next(&mut self) -> Option<TrackDecoder> {
+    fn chain_next(&mut self) -> Chain {
         if self.ctx.gapless.is_detached() {
-            return None;
+            return Chain::None;
         }
         let queued = self
             .ctx
@@ -1539,7 +1572,10 @@ impl DecoderRun {
             .next
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .take()?;
+            .take();
+        let Some(queued) = queued else {
+            return Chain::None;
+        };
         let QueuedNext {
             source,
             hint,
@@ -1550,9 +1586,16 @@ impl DecoderRun {
             Ok(track) => track,
             Err(e) => {
                 eprintln!("gapless: next track failed to open ({e}); falling back");
-                return None;
+                return Chain::None;
             }
         };
+        // A seek accepted while this track was being opened targets the old track: keep
+        // it instead of chaining (the seek flushed the ring, the controller re-queues).
+        // Checked under the state lock `request_seek` holds, so no seek slips past.
+        let st = self.ctx.state.lock().unwrap_or_else(|e| e.into_inner());
+        if st.seek_to.is_some() {
+            return Chain::SeekPending;
+        }
         // The new gain applies from the first decoded packet on; audio of the old track
         // already in the ring keeps the gain it was decoded with.
         self.ctx.replay_gain.store(gain.to_bits(), Ordering::Relaxed);
@@ -1562,7 +1605,8 @@ impl DecoderRun {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .push(self.written, meta);
-        Some(track)
+        drop(st);
+        Chain::Next(track)
     }
 
     /// Commits every track change playback has reached: resets the position to the audio
@@ -1906,8 +1950,9 @@ impl Player {
         let _ = self.audio.play();
     }
 
-    pub fn seek(&mut self, time: Duration) {
+    pub fn seek(&mut self, time: Duration) -> bool {
         self.audio.set_current_time(time.as_secs_f64());
+        true
     }
 
     pub fn stop(&mut self) {
@@ -2348,5 +2393,85 @@ mod gapless_tests {
         shared.detach();
         assert!(!shared.has_pending());
         assert!(shared.is_detached());
+    }
+
+    #[test]
+    fn seek_is_refused_without_side_effects_once_the_next_track_is_chained() {
+        let h = harness();
+        queue(&h.ctx, wav(B_FRAMES, |_| 2000), "B", 1.0);
+        let gapless = h.ctx.gapless.clone();
+        let state = h.ctx.state.clone();
+        let thread = std::thread::spawn({
+            let (ctx, producer) = (h.ctx, h.producer);
+            move || {
+                DecoderRun {
+                    ctx,
+                    producer,
+                    written: 0,
+                }
+                .run(source(wav(A_FRAMES, |_| 1000)), hint());
+            }
+        });
+        wait_for("the chain to be written", || {
+            gapless.boundaries_pending() == 1
+        });
+
+        let mut flushed = false;
+        let accepted = request_seek(&state, &gapless, Duration::from_secs(1), || flushed = true);
+        assert!(!accepted);
+        assert!(!flushed, "ring must not be flushed for a refused seek");
+        assert!(state.lock().unwrap().seek_to.is_none());
+
+        state.lock().unwrap().stopped = true;
+        thread.join().unwrap();
+    }
+
+    #[test]
+    fn accepted_seek_wins_over_gapless_chaining_at_eof() {
+        // The race: the seek was accepted (boundaries still 0) but the decoder reaches
+        // EOF before consuming it. It must keep the old track instead of chaining.
+        let h = harness();
+        queue(&h.ctx, wav(B_FRAMES, |_| 2000), "B", 1.0);
+        let gapless = h.ctx.gapless.clone();
+        let state = h.ctx.state.clone();
+
+        let mut flushed = false;
+        assert!(request_seek(&state, &gapless, Duration::ZERO, || flushed = true));
+        assert!(flushed);
+
+        let mut run = DecoderRun {
+            ctx: h.ctx,
+            producer: h.producer,
+            written: 0,
+        };
+        assert!(matches!(run.chain_next(), Chain::SeekPending));
+        assert_eq!(gapless.boundaries_pending(), 0, "must not chain over a seek");
+        assert_eq!(state.lock().unwrap().seek_to, Some(Duration::ZERO));
+    }
+
+    #[test]
+    fn seek_at_eof_replays_old_track_instead_of_advancing() {
+        let h = harness();
+        queue(&h.ctx, wav(B_FRAMES, |_| 2000), "B", 1.0);
+        let gapless = h.ctx.gapless.clone();
+        let state = h.ctx.state.clone();
+        // Seek pending before the decoder even starts: it is applied first, and the
+        // queued track is only chained after A ends (once, without losing audio).
+        assert!(request_seek(&state, &gapless, Duration::ZERO, || {}));
+        let thread = std::thread::spawn({
+            let (ctx, producer) = (h.ctx, h.producer);
+            move || {
+                DecoderRun {
+                    ctx,
+                    producer,
+                    written: 0,
+                }
+                .run(source(wav(A_FRAMES, |_| 1000)), hint());
+            }
+        });
+        let head = read_exact(&h.consumer, (A_FRAMES + 10) * CHANNELS);
+        assert!(head[..A_FRAMES * CHANNELS].iter().all(|&s| s == pcm(1000)));
+        state.lock().unwrap().stopped = true;
+        thread.join().unwrap();
     }
 }
