@@ -1783,6 +1783,7 @@ pub fn SpokenSettingsSection(config: Signal<AppConfig>) -> Element {
             control: rsx! {
                 div { class: "flex items-center gap-3 min-w-[220px]",
                     input {
+                        onkeydown: move |e| e.stop_propagation(),
                         r#type: "range",
                         min: "{MIN_SPEED}",
                         max: "{MAX_SPEED}",
