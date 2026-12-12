@@ -229,7 +229,9 @@ fn build<T: 'static>(target: &EventLoopWindowTarget<T>) -> Option<Minter> {
             let body = req.into_body();
             let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
             if v.get("ready").is_some() {
-                ready_ipc.set(true);
+                if !ready_ipc.replace(true) {
+                    tracing::info!("[pot-minter] ready (integrity token negotiated)");
+                }
                 return;
             }
             let Some(id) = v.get("id").and_then(|i| i.as_u64()) else {

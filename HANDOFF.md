@@ -1,3 +1,24 @@
+# HANDOFF – feat/webview-ram: WebView2-RAM senken + Blitz-Probe (2026-12-12)
+
+Basis: feat/player-features-r14 (3256fd3a). Messskript: `scripts/measure-ram.ps1 -Name kopuz` (RAM je WebView2-Profil).
+
+| ID | Ziel | Dateien | Wer | Status | Abnahme |
+|----|------|---------|-----|--------|---------|
+| M1 | Minter teilt WebView2-Environment des Hauptfensters (InPrivate statt eigenem Profil), Idle: low nach 60 s, Abbau nach 15 min, Neuaufbau bei Anfrage/Fenster wieder sichtbar, Anfragen warten auf `{"ready":1}` | kopuz/src/pot_minter.rs, mem_policy.rs | Claude | fertig 1af4c525 | `cargo test -p kopuz --bin kopuz mem_policy` (6); Log "[pot-minter] ready" ~3,6 s nach Start |
+| M2 | Hauptfenster: MemoryUsageTargetLevel low nach 10 s versteckt/minimiert, normal beim Zeigen | kopuz/src/webview_mem.rs, main.rs (App, custom_event_handler) | Claude | fertig 1af4c525 | Log "[webview-mem] ... low/normal"; Working Set minimiert ~110 MB |
+| M3 | Mini-Player nutzt dasselbe Profilverzeichnis (vorher 3. WebView2-Instanz) | kopuz/src/mini_player.rs, main.rs `webview_data_dir()` | Claude | fertig 1af4c525 | measure-ram.ps1 mit offenem Mini-Player: nur Profil "webview" |
+| B1 | Blitz-Probe: gleiche UI in WebView2 / Blitz 0.2 GPU / Blitz 0.3 GPU / Blitz 0.3 CPU | experiments/ (eigene Workspaces) | Claude | fertig 3bbd10b3 | experiments/measure-probes.ps1, Ergebnisse in experiments/README.md |
+
+Messung kopuz (privat, ganzer Prozessbaum): vorher ~980 MB in 2 WebView2-Instanzen (UI 413 + Minter 494); nachher 1 Instanz,
+~700 MB sichtbar nach Leerlauf, minimiert 615 MB privat bei nur ~110 MB Working Set; nach 15 min ohne Mint faellt der Minter-Renderer (~190 MB) weg.
+
+Offen / manuell: 15-min-Abbau + Neuaufbau live pruefen (Log "idle, dropping webview" → naechster Titel / Fenster zeigen → "installed" + "ready");
+Mini-Player oeffnen und messen; Linux/macOS nur kompiliert-ungeprueft (Windows-Pfade per cfg, sonst altes Verhalten + Idle-Abbau).
+Naechste Schritte (optional): `--renderer-process-limit`/`--disable-gpu` A/B per `Config::with_windows_browser_args` messen (gilt dann auch fuer den Minter,
+Args muessen identisch sein); Blitz erst mit Dioxus 0.8 stabil + CPU-Renderer erneut pruefen (52x eval() in kopuz, Minter braucht weiter WebView).
+
+---
+
 # HANDOFF – feat/player-features-r14 (Runde 14): Player-Features
 
 Start 2026-12-11. Ziele (User): Shortcuts (Qwen zuerst), Gapless, Smart Playlists, zensierte YT-Versionen (Eminem → Clean statt
