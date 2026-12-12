@@ -14,7 +14,7 @@ r15 (feat/podcasts-r15, Worktree C:/Users/nikla/kopuz-r15) enthaelt master + Rev
 | Fix A: Downloads nicht im Musik-Scan, Profil-Ordner-Schutz, Download-Abschluss pro Profil, Refresh-Merge | Sonnet | fertig 8fc8d9d7 |
 | Fix B: SP-H5 Hintergrund-Task (hooks/src/spoken_tasks.rs), Redirect-Policy oeffentlich->privat, max_redirects, Download-Mindestrate | Sonnet | fertig (Merge nach 8fc8d9d7) |
 | Klemme max_episodes_per_feed, OPML-Titel begrenzt | Claude | fertig b9e68d08 |
-| Q8-r15 Uebersetzungen | Qwen-PC | ro ru uk gr hu id ar he ja ko fertig; zh-CN laeuft; offen: tok tok-SP es fr it pt-BR pl tr |
+| Q8-r15 Uebersetzungen | Qwen-PC | fertig: alle 21 Locales (d18d96dc), Paritaet + i18n-Nutzung lokal geprueft |
 Pruefskript Uebersetzungen: `python .r15i18n/check.py <loc...>` (Vorlagen .r15i18n/en_new.ftl / de_new.ftl, git-ignoriert).
 FW-Server faellt ca. alle 25 min aus (Ping weg) -> FW fuer lange Pakete ungeeignet.
 
@@ -23,9 +23,9 @@ nicht erkannt; Feed-Encoding (Latin-1) ignoriert; Lofty liest Cover im Hoerbuch-
 Neustart; Auto-Download wiederholt abgebrochene Downloads nicht; Download-Ordner wechseln laesst Altdateien;
 jam_sync/SMTC-Seek ignorieren seek()-Ergebnis; bekannt: Flush beim Beenden, leerer Hoerbuch-Scan leert Katalog.
 
-Naechste Schritte: 1. restliche Uebersetzungen (Qwen-PC, je 1 Sprache pro Auftrag – mehrere Sprachen pro Auftrag
-fuehrten zu 50k Kontext/Kompaktierung). 2. r15 pushen, PR, CI. 3. Manuelle Testpfade r15 (User). 4. SP-U5
-"Weiterhoeren", SP-P4 Android.
+Lehre Q8: je 1 Sprache pro Qwen-Auftrag (~4-10 min); mehrere Sprachen pro Auftrag -> 50k Kontext, Kompaktierung, Haenger.
+Naechste Schritte: 1. PR #22 (Draft) bei gruener CI auf ready. 2. Manuelle Testpfade r15 (User, Liste im PR).
+3. SP-U5 "Weiterhoeren", SP-P4 Android, Folgepunkte oben.
 
 ---
 
