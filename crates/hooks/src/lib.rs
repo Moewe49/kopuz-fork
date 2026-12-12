@@ -8,6 +8,7 @@ pub mod shortcuts;
 pub mod sleep_timer;
 pub mod spoken_playback;
 pub mod spoken_policy;
+pub mod spoken_tasks;
 pub mod use_library_items;
 pub mod use_player_controller;
 pub mod use_player_task;

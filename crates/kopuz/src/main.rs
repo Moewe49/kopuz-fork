@@ -2698,6 +2698,7 @@ fn App() -> Element {
     #[cfg(target_arch = "wasm32")]
     let spoken_store = hooks::use_spoken::use_spoken_web(config);
     use_context_provider(move || spoken_store);
+    hooks::spoken_tasks::use_spoken_tasks(spoken_store);
     let mut ctrl = hooks::use_player_controller(
         player,
         is_playing,
