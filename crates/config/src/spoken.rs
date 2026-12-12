@@ -83,6 +83,18 @@ impl Default for SpokenSettings {
     }
 }
 
+/// Allowed range for `max_episodes_per_feed` (same as the settings field).
+pub const MAX_EPISODES_RANGE: (usize, usize) = (10, 2000);
+
+impl SpokenSettings {
+    /// `max_episodes_per_feed` clamped to [`MAX_EPISODES_RANGE`]: a hand-edited 0 would
+    /// drop every episode, a huge value would only be bounded by the feed size limit.
+    pub fn effective_max_episodes(&self) -> usize {
+        self.max_episodes_per_feed
+            .clamp(MAX_EPISODES_RANGE.0, MAX_EPISODES_RANGE.1)
+    }
+}
+
 // --- playback speed ----------------------------------------------------------
 
 /// `speed` rounded to the nearest [`SPEED_STEP`] and clamped to
@@ -405,6 +417,16 @@ mod tests {
     }
 
     // ---- SP-C1 speed ---------------------------------------------------------
+
+    #[test]
+    fn effective_max_episodes_is_clamped() {
+        let mut s = SpokenSettings::default();
+        assert_eq!(s.effective_max_episodes(), 300);
+        s.max_episodes_per_feed = 0;
+        assert_eq!(s.effective_max_episodes(), MAX_EPISODES_RANGE.0);
+        s.max_episodes_per_feed = usize::MAX;
+        assert_eq!(s.effective_max_episodes(), MAX_EPISODES_RANGE.1);
+    }
 
     #[test]
     fn clamp_speed_limits() {

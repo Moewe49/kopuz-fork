@@ -81,6 +81,7 @@ pub fn parse_opml(xml: &[u8]) -> Result<Vec<OpmlFeed>, OpmlError> {
                 let title = [attrs.title, attrs.text]
                     .into_iter()
                     .flatten()
+                    .map(|t| super::text::plain_text(&t, super::MAX_TITLE_CHARS))
                     .find(|t| !t.is_empty())
                     .or_else(|| host_of(&xml_url))
                     .unwrap_or_else(|| xml_url.clone());
@@ -359,5 +360,18 @@ mod tests {
             ("T", "https://example.com/f")
         );
         assert_eq!(f.html_url.as_deref(), Some("https://example.com/"));
+    }
+
+    #[test]
+    fn opml_titles_are_bounded() {
+        let long = "A".repeat(100_000);
+        let xml = format!(
+            r#"<opml version="2.0"><body><outline type="rss" title="Evil {long}" xmlUrl="https://example.com/feed.xml"/></body></opml>"#
+        );
+        let feeds = parse_opml(xml.as_bytes()).unwrap();
+        assert_eq!(feeds.len(), 1);
+        let title = &feeds[0].title;
+        assert!(title.chars().count() <= super::super::MAX_TITLE_CHARS);
+        assert!(title.starts_with("Evil"));
     }
 }

@@ -531,7 +531,7 @@ pub async fn subscribe(
     else {
         return Err(SubscribeError::UnexpectedNotModified);
     };
-    let max = settings.max_episodes_per_feed;
+    let max = settings.effective_max_episodes();
     let feed = parse_feed(&body, &feed_limits(max)).map_err(SubscribeError::Feed)?;
     let sub = apply_refresh(
         &subscription_from_feed(&feed_url, &feed, now),
@@ -596,7 +596,7 @@ pub async fn refresh_feed(
             subscription: apply_not_modified(sub, now),
         };
     };
-    let max = settings.max_episodes_per_feed;
+    let max = settings.effective_max_episodes();
     let feed = match parse_feed(&body, &feed_limits(max)) {
         Ok(feed) => feed,
         Err(e) => return failed(describe_feed_error(&e)),
