@@ -1,3 +1,34 @@
+# HANDOFF – Stand 2026-12-12 abends (r14 gemergt, r15 vor PR)
+
+r14 (feat/player-features-r14) ist als PR #21 nach master gemergt (CI gruen). Vorher Review-Fixes: Shortcuts in
+Eingabefeldern (alle input/select/textarea stoppen keydown, Pruefskript scratchpad kd.py: Muster `input {` ohne
+onkeydown-stop), tolerantes Laden kaputter Smart Playlists, Ueberlauf days*DAY_SECS, gecachte Sortierschluessel,
+Explicit-Album-Vergleich mit Kuenstler, Clean-Marker nur als ganze Woerter, atomarer Seek gegen Gapless-Ketten
+(seek() -> bool, Anzeige nur bei Erfolg). Offen r14: Leertaste auf fokussiertem Button wird von Play/Pause geschluckt.
+
+r15 (feat/podcasts-r15, Worktree C:/Users/nikla/kopuz-r15) enthaelt master + Review-Fixes:
+| Paket | Wer | Status |
+|---|---|---|
+| Merge master -> r15 (player.rs: Speed-Stage + atomarer Seek) | Sonnet | fertig fd89bdfb |
+| Review r15 (15 Funde) | Sonnet | fertig |
+| Fix A: Downloads nicht im Musik-Scan, Profil-Ordner-Schutz, Download-Abschluss pro Profil, Refresh-Merge | Sonnet | fertig 8fc8d9d7 |
+| Fix B: SP-H5 Hintergrund-Task (hooks/src/spoken_tasks.rs), Redirect-Policy oeffentlich->privat, max_redirects, Download-Mindestrate | Sonnet | fertig (Merge nach 8fc8d9d7) |
+| Klemme max_episodes_per_feed, OPML-Titel begrenzt | Claude | fertig b9e68d08 |
+| Q8-r15 Uebersetzungen | Qwen-PC | ro ru uk gr hu id ar he ja ko fertig; zh-CN laeuft; offen: tok tok-SP es fr it pt-BR pl tr |
+Pruefskript Uebersetzungen: `python .r15i18n/check.py <loc...>` (Vorlagen .r15i18n/en_new.ftl / de_new.ftl, git-ignoriert).
+FW-Server faellt ca. alle 25 min aus (Ping weg) -> FW fuer lange Pakete ungeeignet.
+
+Offene Review-Folgepunkte r15 (niedrig): Webview laedt Feed-Bilder direkt (IP-Leck, kein Limit); DNS-Rebinding
+nicht erkannt; Feed-Encoding (Latin-1) ignoriert; Lofty liest Cover im Hoerbuch-Scan mit; Smart-Rewind driftet bei
+Neustart; Auto-Download wiederholt abgebrochene Downloads nicht; Download-Ordner wechseln laesst Altdateien;
+jam_sync/SMTC-Seek ignorieren seek()-Ergebnis; bekannt: Flush beim Beenden, leerer Hoerbuch-Scan leert Katalog.
+
+Naechste Schritte: 1. restliche Uebersetzungen (Qwen-PC, je 1 Sprache pro Auftrag – mehrere Sprachen pro Auftrag
+fuehrten zu 50k Kontext/Kompaktierung). 2. r15 pushen, PR, CI. 3. Manuelle Testpfade r15 (User). 4. SP-U5
+"Weiterhoeren", SP-P4 Android.
+
+---
+
 # Naechste Schritte fuer Qwen (Stand 2026-12-12, Budget ROT)
 
 Branch feat/podcasts-r15, Worktree C:/Users/nikla/kopuz-r15, HEAD nach Merge 223ca918. Alles gruen:
