@@ -189,10 +189,13 @@ impl PlayerController {
         }
         let position = self.player.peek().get_position().as_secs();
         let target = position.saturating_sub(back);
-        self.player
+        if self
+            .player
             .write()
-            .seek(std::time::Duration::from_secs(target));
-        self.current_song_progress.set(target);
+            .seek(std::time::Duration::from_secs(target))
+        {
+            self.current_song_progress.set(target);
+        }
     }
 
     // ---- speed -----------------------------------------------------------------

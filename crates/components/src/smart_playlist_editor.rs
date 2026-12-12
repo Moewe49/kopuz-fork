@@ -123,6 +123,7 @@ pub fn SmartPlaylistEditor(
                     div { class: "mb-3 flex items-center gap-2 flex-wrap",
                         span { class: "text-sm text-white/70", "{i18n::t(\"smart_match\")}" }
                         select {
+                            onkeydown: move |e| e.stop_propagation(),
                             class: SELECT_CLASS,
                             value: "{model::match_mode_key(current.match_mode)}",
                             onchange: move |evt| {
@@ -170,6 +171,7 @@ pub fn SmartPlaylistEditor(
                         div {
                             div { class: LABEL_CLASS, "{i18n::t(\"smart_sort_by\")}" }
                             select {
+                                onkeydown: move |e| e.stop_propagation(),
                                 class: "w-full {SELECT_CLASS}",
                                 value: "{model::sort_key(current.sort)}",
                                 onchange: move |evt| {
@@ -252,6 +254,7 @@ fn RuleRow(
     rsx! {
         div { class: "flex items-center gap-2 flex-wrap bg-white/5 rounded-xl p-2",
             select {
+                onkeydown: move |e| e.stop_propagation(),
                 class: SELECT_CLASS,
                 value: "{rule.kind.key()}",
                 onchange: move |evt| {
@@ -266,6 +269,7 @@ fn RuleRow(
             match shape {
                 RuleShape::Text => rsx! {
                     select {
+                        onkeydown: move |e| e.stop_propagation(),
                         class: SELECT_CLASS,
                         value: "{model::text_op_key(rule.text_op)}",
                         onchange: move |evt| {
@@ -286,6 +290,7 @@ fn RuleRow(
                 },
                 RuleShape::Number => rsx! {
                     select {
+                        onkeydown: move |e| e.stop_propagation(),
                         class: SELECT_CLASS,
                         value: "{model::number_op_key(rule.number_op)}",
                         onchange: move |evt| {
@@ -310,6 +315,7 @@ fn RuleRow(
                 },
                 RuleShape::Flag => rsx! {
                     select {
+                        onkeydown: move |e| e.stop_propagation(),
                         class: SELECT_CLASS,
                         value: if rule.flag { "yes" } else { "no" },
                         onchange: move |evt| {

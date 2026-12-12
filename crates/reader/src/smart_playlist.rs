@@ -4,7 +4,7 @@
 //! `seed`), no I/O. Track keys are `Track::path` as a lossy string, the same
 //! key space as `AppConfig::play_history` and the favourites list.
 
-use std::cmp::Ordering;
+use std::cmp::{Ordering, Reverse};
 use std::collections::{HashMap, HashSet};
 
 use config::PlayRecord;
@@ -177,7 +177,8 @@ fn number_matches(
 
 fn played_within(days: u64, key: &str, input: &SmartInput) -> bool {
     input.history.get(key).is_some_and(|r| {
-        r.last_played != 0 && input.now.saturating_sub(r.last_played) <= days * DAY_SECS
+        r.last_played != 0
+            && input.now.saturating_sub(r.last_played) <= days.saturating_mul(DAY_SECS)
     })
 }
 
@@ -195,16 +196,12 @@ fn sort_tracks(tracks: &mut [Track], sort: SmartSort, albums: &AlbumIndex, input
         SmartSort::None => {}
         SmartSort::Title => tracks.sort_by_cached_key(|t| t.title.to_lowercase()),
         SmartSort::Artist => tracks.sort_by_cached_key(|t| t.artist.to_lowercase()),
-        SmartSort::Album => tracks.sort_by(|a, b| {
-            a.album
-                .to_lowercase()
-                .cmp(&b.album.to_lowercase())
-                .then_with(|| a.disc_number.unwrap_or(0).cmp(&b.disc_number.unwrap_or(0)))
-                .then_with(|| {
-                    a.track_number
-                        .unwrap_or(0)
-                        .cmp(&b.track_number.unwrap_or(0))
-                })
+        SmartSort::Album => tracks.sort_by_cached_key(|t| {
+            (
+                t.album.to_lowercase(),
+                t.disc_number.unwrap_or(0),
+                t.track_number.unwrap_or(0),
+            )
         }),
         SmartSort::YearDesc => tracks.sort_by(|a, b| {
             let ya = year_of(albums.get(a.album_id.as_str()).copied());
@@ -216,31 +213,24 @@ fn sort_tracks(tracks: &mut [Track], sort: SmartSort, albums: &AlbumIndex, input
                 (false, false) => yb.cmp(&ya),
             }
         }),
-        SmartSort::MostPlayed => tracks.sort_by(|a, b| {
-            let pa = plays_of(&track_key(a), input.history);
-            let pb = plays_of(&track_key(b), input.history);
-            pb.cmp(&pa)
+        SmartSort::MostPlayed => {
+            tracks.sort_by_cached_key(|t| Reverse(plays_of(&track_key(t), input.history)))
+        }
+        SmartSort::LeastPlayed => {
+            tracks.sort_by_cached_key(|t| plays_of(&track_key(t), input.history))
+        }
+        SmartSort::RecentlyPlayed => {
+            tracks.sort_by_cached_key(|t| Reverse(last_played_of(&track_key(t), input.history)))
+        }
+        // Tracks without a history entry come first, then oldest last_played.
+        SmartSort::LongestUnplayed => tracks.sort_by_cached_key(|t| {
+            let key = track_key(t);
+            (
+                input.history.contains_key(&key),
+                last_played_of(&key, input.history),
+            )
         }),
-        SmartSort::LeastPlayed => tracks.sort_by(|a, b| {
-            let pa = plays_of(&track_key(a), input.history);
-            let pb = plays_of(&track_key(b), input.history);
-            pa.cmp(&pb)
-        }),
-        SmartSort::RecentlyPlayed => tracks.sort_by(|a, b| {
-            let la = last_played_of(&track_key(a), input.history);
-            let lb = last_played_of(&track_key(b), input.history);
-            lb.cmp(&la)
-        }),
-        SmartSort::LongestUnplayed => tracks.sort_by(|a, b| {
-            let in_a = input.history.contains_key(&track_key(a));
-            let in_b = input.history.contains_key(&track_key(b));
-            // Tracks without a history entry come first, then oldest last_played.
-            in_a.cmp(&in_b).then_with(|| {
-                last_played_of(&track_key(a), input.history)
-                    .cmp(&last_played_of(&track_key(b), input.history))
-            })
-        }),
-        SmartSort::Random => tracks.sort_by_key(|t| {
+        SmartSort::Random => tracks.sort_by_cached_key(|t| {
             let mut bytes = input.seed.to_le_bytes().to_vec();
             bytes.extend_from_slice(track_key(t).as_bytes());
             fnv1a64(&bytes)

@@ -289,6 +289,7 @@ pub fn BottombarNormal(
                             div { class: "absolute -right-1.5 -top-1 w-3 h-3 bg-white rounded-full opacity-0 group-hover:opacity-100 transition-opacity" }
                         }
                         input {
+                            onkeydown: move |e| e.stop_propagation(),
                             r#type: "range",
                             min: "0",
                             max: "{*current_song_duration.read()}",
@@ -298,8 +299,9 @@ pub fn BottombarNormal(
                             disabled: is_radio,
                             onchange: move |evt| {
                                 if let Ok(val) = evt.value().parse::<f64>().map(|v| v as u64) {
-                                    player.write().seek(std::time::Duration::from_secs(val));
-                                    current_song_progress.set(val);
+                                    if player.write().seek(std::time::Duration::from_secs(val)) {
+                                        current_song_progress.set(val);
+                                    }
                                     drag_progress.set(val);
                                     is_dragging.set(false);
                                 }
@@ -368,6 +370,7 @@ pub fn BottombarNormal(
                             div { class: "absolute -right-1.5 -top-1 w-3 h-3 bg-white rounded-full opacity-0 group-hover/vol:opacity-100 transition-opacity" }
                         }
                         input {
+                            onkeydown: move |e| e.stop_propagation(),
                             r#type: "range",
                             min: "0",
                             max: "1",

@@ -664,7 +664,7 @@ pub struct AppConfig {
     #[serde(default)]
     pub play_history: HashMap<String, PlayRecord>,
     /// Rule-based playlists, evaluated against the library on open.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "smart_playlist::deserialize_lenient")]
     pub smart_playlists: Vec<smart_playlist::SmartPlaylist>,
     /// Podcast / audiobook settings (shared; subscriptions and progress are per
     /// profile, see `spoken::SpokenPaths`).

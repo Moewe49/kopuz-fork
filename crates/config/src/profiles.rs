@@ -230,7 +230,7 @@ pub struct ProfileListening {
     pub recently_played: Vec<String>,
     #[serde(default)]
     pub recently_played_server: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::smart_playlist::deserialize_lenient")]
     pub smart_playlists: Vec<crate::smart_playlist::SmartPlaylist>,
 }
 

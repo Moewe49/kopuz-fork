@@ -678,8 +678,9 @@ impl PlayerController {
                 player.set_volume(*ctrl.volume.peek());
                 if let Some(seek_secs) = req.restore_seek_secs {
                     if seek_secs > 0 && player.can_resume() {
-                        player.seek(Duration::from_secs(seek_secs));
-                        ctrl.current_song_progress.set(seek_secs);
+                        if player.seek(Duration::from_secs(seek_secs)) {
+                            ctrl.current_song_progress.set(seek_secs);
+                        }
                     }
                 }
                 player.can_resume()

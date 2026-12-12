@@ -129,8 +129,7 @@ pub fn normalize_title(title: &str) -> String {
     for c in title.chars() {
         if let Some(close) = closer {
             if c == close {
-                let lowered = group.to_lowercase();
-                if !CLEAN_MARKERS.iter().any(|m| lowered.contains(m)) {
+                if !is_clean_qualifier(&group) {
                     // A qualifier that matters ("Live", "Deluxe"): keep it.
                     push_alnum(&mut out, &group);
                 }
@@ -150,6 +149,21 @@ pub fn normalize_title(title: &str) -> String {
     // Unclosed bracket: treat its content as ordinary text.
     push_alnum(&mut out, &group);
     out
+}
+
+/// Whether a bracket group only says which variant this is ("Clean",
+/// "Explicit Version", "Dirty Edit"), as opposed to naming a different
+/// recording that happens to contain a marker word ("Clean Bandit Remix").
+fn is_clean_qualifier(group: &str) -> bool {
+    let lowered = group.to_lowercase();
+    let words: Vec<&str> = lowered
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    words.iter().any(|w| CLEAN_MARKERS.contains(w))
+        && words
+            .iter()
+            .all(|w| CLEAN_MARKERS.contains(w) || matches!(*w, "version" | "edit"))
 }
 
 fn push_alnum(out: &mut String, s: &str) {
@@ -209,13 +223,24 @@ fn album_parts(item: &DiscoverItem) -> Option<(String, bool)> {
     }
 }
 
+/// Normalized subtitle ("Album • Eminem • 2002"): tells same-titled albums of
+/// different artists apart in mixed search results.
+fn album_subtitle(item: &DiscoverItem) -> Option<String> {
+    match item {
+        DiscoverItem::Album { subtitle, .. } => Some(normalize_title(subtitle)),
+        _ => None,
+    }
+}
+
 /// Reorder album tiles so that, for equal titles, the preferred variant
 /// ranks first. Non-album items stay where they are.
 pub fn prefer_albums_with(items: &mut [DiscoverItem], prefer_explicit: bool) {
     promote(
         items,
         |a, b| match (album_parts(a), album_parts(b)) {
-            (Some((ta, _)), Some((tb, _))) => !ta.is_empty() && ta == tb,
+            (Some((ta, _)), Some((tb, _))) => {
+                !ta.is_empty() && ta == tb && album_subtitle(a) == album_subtitle(b)
+            }
             _ => false,
         },
         |item| album_parts(item).is_none_or(|(_, explicit)| explicit == prefer_explicit),
@@ -417,10 +442,14 @@ mod tests {
     }
 
     fn album(id: &str, title: &str, explicit: bool) -> DiscoverItem {
+        album_by(id, title, "Album", explicit)
+    }
+
+    fn album_by(id: &str, title: &str, subtitle: &str, explicit: bool) -> DiscoverItem {
         DiscoverItem::Album {
             browse_id: id.into(),
             title: title.into(),
-            subtitle: "Album".into(),
+            subtitle: subtitle.into(),
             thumbnail: None,
             explicit,
         }
@@ -477,5 +506,36 @@ mod tests {
         ];
         prefer_albums_with(&mut items, true);
         assert_eq!(album_ids(&items), ["loud", "clean"]);
+    }
+
+    #[test]
+    fn prefer_albums_does_not_swap_albums_of_different_artists() {
+        let mut items = vec![
+            album_by("abba", "Gold", "Album • ABBA • 1992", false),
+            album_by("other", "Gold", "Album • Someone • 2020", true),
+        ];
+        prefer_albums_with(&mut items, true);
+        assert_eq!(album_ids(&items), ["abba", "other"]);
+    }
+
+    #[test]
+    fn marker_words_inside_other_qualifiers_are_kept() {
+        assert_eq!(normalize_title("Song (Clean)"), normalize_title("Song"));
+        assert_eq!(
+            normalize_title("Song [Explicit Version]"),
+            normalize_title("Song")
+        );
+        assert_eq!(
+            normalize_title("Song (Dirty Edit)"),
+            normalize_title("Song")
+        );
+        assert_ne!(
+            normalize_title("Song (Clean Bandit Remix)"),
+            normalize_title("Song")
+        );
+        assert_ne!(
+            normalize_title("Song (Dirty Dancing Edit)"),
+            normalize_title("Song")
+        );
     }
 }

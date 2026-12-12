@@ -224,6 +224,7 @@ pub fn ThemeEditorPage(config: Signal<AppConfig>, #[props(default)] embedded: bo
                                         span { class: "text-sm text-white/70", "{label}" }
                                         div { class: "flex items-center gap-2 shrink-0",
                                             input {
+                                                onkeydown: move |e| e.stop_propagation(),
                                                 r#type: "color",
                                                 class: "w-8 h-8 shrink-0 rounded cursor-pointer  border border-white/10 bg-transparent",
                                                 value: "{picker_value}",

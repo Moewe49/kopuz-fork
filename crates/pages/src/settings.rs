@@ -886,6 +886,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                         let current_mode = config.read().titlebar_mode;
                                         rsx! {
                                             select {
+                                                onkeydown: move |e| e.stop_propagation(),
                                                 class: "bg-stone-800 text-white rounded-lg px-3 py-2 text-sm border border-white/10 focus:outline-none focus:border-indigo-500",
                                                 onchange: move |evt| {
                                                     config.write().titlebar_mode = match evt.value().as_str() {
@@ -945,6 +946,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                     let current_style = config.read().ui_style;
                                     rsx! {
                                         select {
+                                            onkeydown: move |e| e.stop_propagation(),
                                             class: "bg-stone-800 text-white rounded-lg px-3 py-2 text-sm border border-white/10 focus:outline-none focus:border-indigo-500",
                                             onchange: move |evt| {
                                                 config.write().ui_style = match evt.value().as_str() {
@@ -974,6 +976,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                     let current_position = config.read().player_bar_position;
                                     rsx! {
                                         select {
+                                            onkeydown: move |e| e.stop_propagation(),
                                             class: "bg-stone-800 text-white rounded-lg px-3 py-2 text-sm border border-white/10 focus:outline-none focus:border-indigo-500",
                                             onchange: move |evt| {
                                                 config.write().player_bar_position = match evt.value().as_str() {
@@ -1121,6 +1124,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                 title: i18n::t("download_quality"),
                                 control: rsx! {
                                     select {
+                                        onkeydown: move |e| e.stop_propagation(),
                                         class: "bg-stone-800 text-white rounded-lg px-3 py-2 text-sm border border-white/10 focus:outline-none focus:border-indigo-500",
                                         onchange: move |evt| {
                                             config.write().offline_quality = OfflineQuality::from_value_str(&evt.value());
@@ -1195,6 +1199,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                             control: rsx! {
                                 div { class: "flex items-center gap-3 min-w-[220px]",
                                     input {
+                                        onkeydown: move |e| e.stop_propagation(),
                                         r#type: "range",
                                         min: "-5000",
                                         max: "5000",
@@ -1239,6 +1244,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                     let current = config.read().cover_fetch_strategy;
                                     rsx! {
                                         select {
+                                            onkeydown: move |e| e.stop_propagation(),
                                             class: "bg-stone-800 text-white rounded-lg px-3 py-2 text-sm border border-white/10 focus:outline-none focus:border-indigo-500",
                                             onchange: move |evt| {
                                                 config.write().cover_fetch_strategy = match evt.value().as_str() {
@@ -1280,6 +1286,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                     let current = config.read().artist_photo_source;
                                     rsx! {
                                         select {
+                                            onkeydown: move |e| e.stop_propagation(),
                                             class: "bg-stone-800 text-white rounded-lg px-3 py-2 text-sm border border-white/10 focus:outline-none focus:border-indigo-500",
                                             onchange: move |evt| {
                                                 config.write().artist_photo_source = match evt.value().as_str() {
@@ -1317,6 +1324,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                             control: rsx! {
                                 div { class: "flex items-center gap-3 min-w-[220px]",
                                     input {
+                                        onkeydown: move |e| e.stop_propagation(),
                                         r#type: "range",
                                         min: "0",
                                         max: "12",
@@ -1355,6 +1363,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                             control: rsx! {
                                 div { class: "flex items-center gap-3 min-w-[220px]",
                                     input {
+                                        onkeydown: move |e| e.stop_propagation(),
                                         r#type: "range",
                                         min: "1",
                                         max: "50",

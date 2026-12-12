@@ -268,8 +268,9 @@ pub fn LyricsView(
                                                 // seek to where the offset makes this line the active one
                                                 let offset_secs = config.peek().lyrics_offset_for(&track_key.peek()) as f64 / 1000.0;
                                                 let target = (st + offset_secs).max(0.0);
-                                                ctrl.player.write().seek(std::time::Duration::from_secs_f64(target));
-                                                current_song_progress.set(target as u64);
+                                                if ctrl.player.write().seek(std::time::Duration::from_secs_f64(target)) {
+                                                    current_song_progress.set(target as u64);
+                                                }
                                             }
                                         },
                                         if line.chunks.is_empty() {

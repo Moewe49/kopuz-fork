@@ -444,8 +444,9 @@ impl PlayerController {
 
     #[cfg(not(target_os = "android"))]
     fn apply_restore_seek(&mut self, seek_secs: u64) {
-        self.player.write().seek(Duration::from_secs(seek_secs));
-        self.current_song_progress.set(seek_secs);
+        if self.player.write().seek(Duration::from_secs(seek_secs)) {
+            self.current_song_progress.set(seek_secs);
+        }
     }
 
     pub fn displayed_progress_secs_f64(&self) -> f64 {

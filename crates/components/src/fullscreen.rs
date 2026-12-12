@@ -54,6 +54,7 @@ fn ProgressBarControl(
                         style: "width: 12px; height: 12px; top: 4px; left: calc({progress_percent}% - 6px);"
                     }
                     input {
+                        onkeydown: move |e| e.stop_propagation(),
                         r#type: "range",
                         min: "0",
                         max: "{*current_song_duration.read()}",
@@ -63,8 +64,9 @@ fn ProgressBarControl(
                         disabled: is_radio,
                         onchange: move |evt| {
                             if let Ok(val) = evt.value().parse::<f64>().map(|v| v as u64) {
-                                player.write().seek(std::time::Duration::from_secs(val));
-                                current_song_progress.set(val);
+                                if player.write().seek(std::time::Duration::from_secs(val)) {
+                                    current_song_progress.set(val);
+                                }
                                 drag_progress.set(val);
                                 is_dragging.set(false);
                             }
@@ -127,6 +129,7 @@ fn VolumeControl(
                     style: "width: 12px; height: 12px; top: 4px; left: calc({volume_percent}% - 6px);"
                 }
                 input {
+                    onkeydown: move |e| e.stop_propagation(),
                     r#type: "range",
                     min: "0",
                     max: "1",

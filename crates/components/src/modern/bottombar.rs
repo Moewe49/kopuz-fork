@@ -291,6 +291,7 @@ pub fn BottombarModern(
                             style: "left: {progress_percent}%",
                         }
                         input {
+                            onkeydown: move |e| e.stop_propagation(),
                             r#type: "range",
                             min: "0",
                             max: "{*current_song_duration.read()}",
@@ -300,8 +301,9 @@ pub fn BottombarModern(
                             disabled: is_radio,
                             onchange: move |evt| {
                                 if let Ok(val) = evt.value().parse::<f64>().map(|v| v as u64) {
-                                    player.write().seek(std::time::Duration::from_secs(val));
-                                    current_song_progress.set(val);
+                                    if player.write().seek(std::time::Duration::from_secs(val)) {
+                                        current_song_progress.set(val);
+                                    }
                                     drag_progress.set(val);
                                     is_dragging.set(false);
                                 }
@@ -385,6 +387,7 @@ pub fn BottombarModern(
                             style: "left: {volume_percent}%",
                         }
                         input {
+                            onkeydown: move |e| e.stop_propagation(),
                             r#type: "range",
                             min: "0",
                             max: "1",

@@ -208,8 +208,10 @@ pub fn spoken_bar_data(ctrl: &PlayerController) -> Option<SpokenBar> {
 fn seek_to(ctrl: &PlayerController, secs: u64) {
     let mut player = ctrl.player;
     let mut progress = ctrl.current_song_progress;
-    player.write().seek(std::time::Duration::from_secs(secs));
-    progress.set(secs);
+    // Only show the new position when the player accepted the seek.
+    if player.write().seek(std::time::Duration::from_secs(secs)) {
+        progress.set(secs);
+    }
 }
 
 /// Seeks `delta` seconds from the current position (clamped like `skip_target`).

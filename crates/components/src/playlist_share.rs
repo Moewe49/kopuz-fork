@@ -328,6 +328,7 @@ pub fn PlaylistShareModal(
                             }
                         } else {
                             select {
+                                onkeydown: move |e| e.stop_propagation(),
                                 class: "w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-indigo-400",
                                 onchange: move |e| {
                                     let v = e.value();
@@ -375,6 +376,7 @@ pub fn PlaylistShareModal(
                                 let fits = len <= CHAT_MESSAGE_LIMIT;
                                 rsx! {
                                     textarea {
+                                        onkeydown: move |e| e.stop_propagation(),
                                         class: "w-full h-32 bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-white/70 text-[11px] font-mono resize-none focus:outline-none focus:border-indigo-400 break-all",
                                         readonly: true,
                                         value: "{code}",
@@ -416,6 +418,7 @@ pub fn PlaylistShareModal(
                         }
 
                         textarea {
+                            onkeydown: move |e| e.stop_propagation(),
                             class: "w-full h-32 bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-white text-[11px] font-mono resize-none placeholder:text-white/30 focus:outline-none focus:border-emerald-400 break-all",
                             placeholder: "Paste a kopuz:pl:… or kopuz:jam:… code here",
                             value: "{pasted}",
