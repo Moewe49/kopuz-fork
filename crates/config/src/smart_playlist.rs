@@ -114,3 +114,58 @@ pub enum SmartSort {
     /// Library order as given.
     None,
 }
+
+/// Deserializes a list of smart playlists, skipping entries that do not parse
+/// (unknown rule kind from a newer build, hand-edited JSON) instead of failing
+/// the whole config, which would reset every setting to its default.
+pub fn deserialize_lenient<'de, D>(deserializer: D) -> Result<Vec<SmartPlaylist>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = Vec::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(raw
+        .into_iter()
+        .filter_map(
+            |value| match serde_json::from_value::<SmartPlaylist>(value) {
+                Ok(playlist) => Some(playlist),
+                Err(err) => {
+                    eprintln!("[config] skipping unreadable smart playlist: {err}");
+                    None
+                }
+            },
+        )
+        .collect())
+}
+
+#[cfg(test)]
+mod lenient_tests {
+    use super::*;
+
+    #[derive(Deserialize)]
+    struct Holder {
+        #[serde(default, deserialize_with = "deserialize_lenient")]
+        smart_playlists: Vec<SmartPlaylist>,
+    }
+
+    #[test]
+    fn unknown_rule_kind_skips_only_that_playlist() {
+        let json = r#"{"smart_playlists":[
+            {"id":"smart-1","name":"ok"},
+            {"id":"smart-2","name":"future","rules":[{"kind":"FromTheFuture"}]},
+            {"id":"smart-3","name":"bad sort","sort":"Nope"}
+        ]}"#;
+        let holder: Holder = serde_json::from_str(json).unwrap();
+        let ids: Vec<_> = holder
+            .smart_playlists
+            .iter()
+            .map(|p| p.id.as_str())
+            .collect();
+        assert_eq!(ids, ["smart-1"]);
+    }
+
+    #[test]
+    fn missing_field_defaults_to_empty() {
+        let holder: Holder = serde_json::from_str("{}").unwrap();
+        assert!(holder.smart_playlists.is_empty());
+    }
+}

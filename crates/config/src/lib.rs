@@ -661,7 +661,7 @@ pub struct AppConfig {
     #[serde(default)]
     pub play_history: HashMap<String, PlayRecord>,
     /// Rule-based playlists, evaluated against the library on open.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "smart_playlist::deserialize_lenient")]
     pub smart_playlists: Vec<smart_playlist::SmartPlaylist>,
     /// Analyse how the library actually sounds, to group it into mixes.
     ///
