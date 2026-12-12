@@ -178,6 +178,46 @@ pub fn apply_refresh(
     out
 }
 
+/// Applies the result of a refresh (`fetched`, computed from a snapshot taken before the
+/// request) onto the CURRENT store state: only channel fields, validators and counters
+/// come from the fetch, the user's own settings (auto-download, auto-delete override,
+/// speed, identity, added date) stay as they are now.
+pub fn merge_refreshed_subscription(
+    current: &Subscription,
+    fetched: &Subscription,
+) -> Subscription {
+    Subscription {
+        title: fetched.title.clone(),
+        author: fetched.author.clone(),
+        description: fetched.description.clone(),
+        image_url: fetched.image_url.clone(),
+        link: fetched.link.clone(),
+        language: fetched.language.clone(),
+        last_checked: fetched.last_checked,
+        last_success: fetched.last_success,
+        etag: fetched.etag.clone(),
+        last_modified: fetched.last_modified.clone(),
+        fail_count: fetched.fail_count,
+        ..current.clone()
+    }
+}
+
+/// The fetched episode list with chapters that were stored in the meantime (`current`)
+/// kept for episodes the fetch delivers without chapters.
+pub fn merge_refreshed_episodes(current: &[Episode], fetched: Vec<Episode>) -> Vec<Episode> {
+    fetched
+        .into_iter()
+        .map(|mut ep| {
+            if ep.chapters.is_empty()
+                && let Some(known) = current.iter().find(|c| c.id == ep.id)
+            {
+                ep.chapters = known.chapters.clone();
+            }
+            ep
+        })
+        .collect()
+}
+
 /// `sub` after HTTP 304: `last_checked = last_success = now`, `fail_count = 0`,
 /// everything else untouched.
 pub fn apply_not_modified(sub: &Subscription, now: u64) -> Subscription {
@@ -218,6 +258,74 @@ pub fn due_for_refresh(sub: &Subscription, interval_hours: u32, now: u64) -> boo
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn refresh_merge_keeps_user_settings_and_takes_channel_fields() {
+        let current = Subscription {
+            id: "f".into(),
+            auto_download: true,
+            auto_delete_played: Some(true),
+            speed: Some(1.5),
+            added_at: 7,
+            title: "old".into(),
+            ..Default::default()
+        };
+        let fetched = Subscription {
+            id: "f".into(),
+            auto_download: false,
+            auto_delete_played: None,
+            speed: None,
+            added_at: 1,
+            title: "new".into(),
+            etag: Some("e".into()),
+            last_success: 99,
+            fail_count: 0,
+            ..Default::default()
+        };
+        let m = merge_refreshed_subscription(&current, &fetched);
+        assert_eq!(m.title, "new");
+        assert_eq!(m.etag.as_deref(), Some("e"));
+        assert_eq!(m.last_success, 99);
+        assert!(m.auto_download);
+        assert_eq!(m.auto_delete_played, Some(true));
+        assert_eq!(m.speed, Some(1.5));
+        assert_eq!(m.added_at, 7);
+    }
+
+    #[test]
+    fn refresh_merge_keeps_known_chapters() {
+        let ch = vec![config::podcast::Chapter {
+            start_ms: 0,
+            title: "Intro".into(),
+            ..Default::default()
+        }];
+        let current = vec![
+            Episode {
+                id: "a".into(),
+                chapters: ch.clone(),
+                ..Default::default()
+            },
+            Episode {
+                id: "b".into(),
+                ..Default::default()
+            },
+        ];
+        let fetched = vec![
+            Episode {
+                id: "a".into(),
+                title: "t".into(),
+                ..Default::default()
+            },
+            Episode {
+                id: "c".into(),
+                ..Default::default()
+            },
+        ];
+        let m = merge_refreshed_episodes(&current, fetched);
+        assert_eq!(m[0].chapters, ch);
+        assert_eq!(m[0].title, "t");
+        assert!(m[1].chapters.is_empty());
+    }
     use super::*;
 
     fn ep(id: &str, published: Option<i64>) -> Episode {

@@ -133,6 +133,30 @@ pub fn removed_ids(before: &[String], after: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// Download folders (direct children of `root`) of profiles that vanished from the list.
+/// An empty current list is never read as "all profiles deleted" (profiles unavailable
+/// or not loaded yet), the default profile and invalid ids are never touched.
+pub fn profile_dirs_to_remove(root: &Path, before: &[String], after: &[String]) -> Vec<PathBuf> {
+    if after.is_empty() {
+        return Vec::new();
+    }
+    removed_ids(before, after)
+        .into_iter()
+        .filter(|id| is_valid_spoken_id(id) && id != config::profiles::DEFAULT_PROFILE_ID)
+        .map(|id| root.join(id))
+        .collect()
+}
+
+/// Folders excluded from the music scan: audiobook folders and the podcast download
+/// root (the default download dir lies inside the music directory).
+pub fn scan_excluded_roots(audiobook_roots: &[PathBuf], download_root: &Path) -> Vec<PathBuf> {
+    let mut roots = audiobook_roots.to_vec();
+    if !download_root.as_os_str().is_empty() && !roots.iter().any(|r| r == download_root) {
+        roots.push(download_root.to_path_buf());
+    }
+    roots
+}
+
 /// `progress` without the episode entries of `feed_id`.
 pub fn without_feed_progress(progress: &SpokenProgress, feed_id: &str) -> SpokenProgress {
     let prefix = format!("spoken:podcast:{feed_id}:");
@@ -794,19 +818,17 @@ impl SpokenStore {
     /// Removes the download folders of profiles that no longer exist.
     fn forget_profiles(&self, current: &[String]) {
         let mut ctx = self.ctx;
-        let removed = {
-            let c = ctx.peek();
-            removed_ids(&c.known_profiles, current)
-        };
-        ctx.write().known_profiles = current.to_vec();
-        if removed.is_empty() {
-            return;
-        }
         let root = self.download_root();
-        for id in removed {
-            if is_valid_spoken_id(&id) {
-                submit(Job::RemoveDir(root.join(&id)));
-            }
+        let dirs = {
+            let c = ctx.peek();
+            profile_dirs_to_remove(&root, &c.known_profiles, current)
+        };
+        // An empty list (profiles unavailable) keeps the previous knowledge.
+        if !current.is_empty() {
+            ctx.write().known_profiles = current.to_vec();
+        }
+        for dir in dirs {
+            submit(Job::RemoveDir(dir));
         }
     }
 }
@@ -1067,6 +1089,33 @@ mod tests {
             downloaded_file_path(root, "default", "feed1", &EpisodeProgress::default()),
             None
         );
+    }
+
+    #[test]
+    fn empty_current_list_removes_nothing() {
+        let root = PathBuf::from("/dl");
+        let before = vec!["a".to_string(), "b".to_string()];
+        assert!(profile_dirs_to_remove(&root, &before, &[]).is_empty());
+    }
+
+    #[test]
+    fn only_vanished_valid_profiles_are_removed_inside_root() {
+        let root = PathBuf::from("/dl");
+        let before: Vec<String> = ["default", "a", "b", "../x"].map(String::from).to_vec();
+        let after = vec!["b".to_string()];
+        assert_eq!(
+            profile_dirs_to_remove(&root, &before, &after),
+            vec![root.join("a")]
+        );
+    }
+
+    #[test]
+    fn scan_excludes_download_root_once() {
+        let books = vec![PathBuf::from("/m/books")];
+        let dl = PathBuf::from("/m/Kopuz/Podcasts");
+        let roots = scan_excluded_roots(&books, &dl);
+        assert_eq!(roots, vec![books[0].clone(), dl.clone()]);
+        assert_eq!(scan_excluded_roots(&roots, &dl), roots);
     }
 
     #[test]
