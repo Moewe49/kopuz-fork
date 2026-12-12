@@ -39,6 +39,7 @@ pub mod clients;
 pub mod cookies;
 pub mod decipher;
 pub mod discover;
+pub mod explicit;
 pub mod innertube;
 pub mod isolated_profile;
 pub mod lyrics;

@@ -211,8 +211,8 @@ impl PlayerController {
         if let Some(seek_secs) = req.restore_seek_secs
             && seek_secs > 0
         {
-            self.player.write().seek(Duration::from_secs(seek_secs));
-            if seek_updates_progress {
+            let accepted = self.player.write().seek(Duration::from_secs(seek_secs));
+            if accepted && seek_updates_progress {
                 self.current_song_progress.set(seek_secs);
             }
         }
@@ -231,7 +231,7 @@ impl PlayerController {
 
     /// Path of the downloaded copy of server track `id`, if it exists and is usable.
     #[cfg(not(target_arch = "wasm32"))]
-    fn offline_path_for(&mut self, id: &str) -> Option<std::path::PathBuf> {
+    pub(super) fn offline_path_for(&mut self, id: &str) -> Option<std::path::PathBuf> {
         let local = self
             .config
             .read()
@@ -358,7 +358,7 @@ impl PlayerController {
 
     /// Cover file of `track`'s album in the library, for local-file artwork.
     #[cfg(not(target_arch = "wasm32"))]
-    fn album_cover_path(&self, track: &Track) -> Option<String> {
+    pub(super) fn album_cover_path(&self, track: &Track) -> Option<String> {
         let lib = self.library.peek();
         lib.albums
             .iter()

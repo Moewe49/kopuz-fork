@@ -426,6 +426,7 @@ fn DiscoverTile(
             title,
             subtitle,
             thumbnail,
+            ..
         } => {
             let title_for_click = title.clone();
             let bid_for_play = browse_id.clone();

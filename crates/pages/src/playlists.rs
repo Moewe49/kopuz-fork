@@ -121,6 +121,19 @@ pub fn PlaylistsPage(
                     config,
                     on_close: move |_| selected_folder.set(None),
                 }
+            } else if let Some(pid) = selected_playlist_id
+                .read()
+                .clone()
+                .filter(|id| components::smart_playlist_model::is_smart_id(id))
+            {
+                components::smart_playlist_view::SmartPlaylistDetail {
+                    key: "{pid}",
+                    playlist_id: pid,
+                    config,
+                    library,
+                    playlist_store,
+                    on_close: move |_| selected_playlist_id.set(None),
+                }
             } else if let Some(pid) = selected_playlist_id.read().clone() {
                 {
                     let pid_for_dl = pid.clone();
@@ -392,6 +405,11 @@ pub fn PlaylistsPage(
                             playlist_name.set(String::new());
                         },
                     }
+                }
+
+                components::smart_playlist_view::SmartPlaylistsSection {
+                    config,
+                    selected_playlist_id,
                 }
 
                 if is_server {

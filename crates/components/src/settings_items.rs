@@ -26,6 +26,7 @@ pub fn SettingItem(title: String, control: Element) -> Element {
 pub fn LanguageSelector(current_language: String, on_change: EventHandler<String>) -> Element {
     rsx! {
         select {
+            onkeydown: move |e| e.stop_propagation(),
             class: "bg-white/5 border border-white/10 rounded px-3 py-1 text-sm text-white focus:outline-none focus:border-white/20",
             onchange: move |evt| on_change.call(evt.value()),
             for (code, name) in i18n::available_languages() {
@@ -52,6 +53,7 @@ pub fn ThemeSelector(current_theme: String, on_change: EventHandler<String>) -> 
 
     rsx! {
         select {
+            onkeydown: move |e| e.stop_propagation(),
             class: "bg-white/5 border border-white/10 rounded px-3 py-1 text-sm text-white focus:outline-none focus:border-white/20",
             value: "{current_theme}",
             onchange: move |evt| on_change.call(evt.value()),
@@ -525,6 +527,7 @@ pub fn MusicBrainzSettings(current: String, on_save: EventHandler<String>) -> El
                     class: "bg-transparent w-full px-3 py-2 text-sm text-white placeholder:text-white/50 outline-none",
                     placeholder: "{i18n::t(\"listenbrainz_token_placeholder\")}",
                     value: "{input()}",
+                    onkeydown: move |e| e.stop_propagation(),
                     oninput: move |evt| {
                         input.set(evt.value());
                         on_save.call(evt.value());
@@ -557,6 +560,7 @@ pub fn LastFmSettings(
                     class: "bg-transparent w-full px-3 py-2 text-sm text-white placeholder:text-white/50 outline-none",
                     placeholder: "{i18n::t(\"lastfm_api_key_placeholder\")}",
                     value: "{api_key_input()}",
+                    onkeydown: move |e| e.stop_propagation(),
                     oninput: move |evt| {
                         let value = evt.value();
                         api_key_input.set(value.clone());
@@ -574,6 +578,7 @@ pub fn LastFmSettings(
                     class: "bg-transparent w-full px-3 py-2 text-sm text-white placeholder:text-white/50 outline-none",
                     placeholder: "{i18n::t(\"lastfm_api_secret_placeholder\")}",
                     value: "{api_secret_input()}",
+                    onkeydown: move |e| e.stop_propagation(),
                     oninput: move |evt| {
                         api_secret_input.set(evt.value());
                         on_api_secret_save.call(evt.value());
@@ -695,7 +700,11 @@ fn eq_apply_drag(base: &EqualizerConfig, index: usize, y: f64) -> EqualizerConfi
     eq_apply_band_gain(base, index, eq_y_to_gain(y))
 }
 
-fn eq_interpolate_bands(from: [f32; 5], to: [f32; 5], progress: f32) -> [f32; 5] {
+fn eq_interpolate_bands(
+    from: [f32; config::EQ_BAND_COUNT],
+    to: [f32; config::EQ_BAND_COUNT],
+    progress: f32,
+) -> [f32; config::EQ_BAND_COUNT] {
     std::array::from_fn(|index| from[index] + (to[index] - from[index]) * progress)
 }
 
@@ -722,7 +731,8 @@ pub fn EqualizerPanel(
     on_preview: EventHandler<EqualizerConfig>,
     on_commit: EventHandler<EqualizerConfig>,
 ) -> Element {
-    const BAND_LABELS: [&str; 5] = ["60 Hz", "250 Hz", "1 kHz", "4 kHz", "12 kHz"];
+        const BAND_LABELS: [&str; config::EQ_BAND_COUNT] =
+            ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"];
 
     let config = use_context::<Signal<AppConfig>>();
     let mut draft = use_signal(|| current.clone());
@@ -855,6 +865,7 @@ pub fn EqualizerPanel(
                 div { class: "flex items-center gap-2 bg-white/5 border border-white/10 rounded-xl px-3 py-2",
                     span { class: "text-xs uppercase tracking-[0.18em] text-slate-400", "{i18n::t(\"eq_preset\")}" }
                     select {
+                        onkeydown: move |e| e.stop_propagation(),
                         class: "bg-transparent text-sm text-white focus:outline-none",
                         value: "{draft.read().preset.as_storage()}",
                         onchange: move |evt| {
@@ -910,6 +921,7 @@ pub fn EqualizerPanel(
                         p { class: "text-[11px] text-slate-500", "{i18n::t(\"eq_preamp_desc\")}" }
                     }
                     input {
+                        onkeydown: move |e| e.stop_propagation(),
                         r#type: "range",
                         min: "-12",
                         max: "6",
@@ -1227,6 +1239,7 @@ fn channel_mode_label(mode: ChannelMode) -> String {
 pub fn ChannelModeSelector(current: ChannelMode, on_change: EventHandler<ChannelMode>) -> Element {
     rsx! {
         select {
+            onkeydown: move |e| e.stop_propagation(),
             class: "bg-white/5 border border-white/10 rounded px-3 py-1 text-sm text-white focus:outline-none focus:border-white/20",
             value: current.value_str(),
             onchange: move |evt| on_change.call(ChannelMode::from_value_str(&evt.value())),
@@ -1249,6 +1262,7 @@ pub fn ReplayGainModeSelector(
 ) -> Element {
     rsx! {
         select {
+            onkeydown: move |e| e.stop_propagation(),
             class: "bg-white/5 border border-white/10 rounded px-3 py-1 text-sm text-white focus:outline-none focus:border-white/20",
             value: current.value_str(),
             onchange: move |evt| on_change.call(ReplayGainMode::from_value_str(&evt.value())),
@@ -1269,6 +1283,7 @@ pub fn GainSlider(value: f32, on_change: EventHandler<f32>) -> Element {
     rsx! {
         div { class: "flex items-center gap-3 min-w-[220px]",
             input {
+                onkeydown: move |e| e.stop_propagation(),
                 r#type: "range",
                 min: "-15",
                 max: "15",
@@ -1348,6 +1363,7 @@ pub fn RadioRegistryDropdown(
                                 div { key: "{row_key}",
                                     class: "flex items-center gap-3 bg-white/5 p-2 rounded w-full",
                                     input {
+                                        onkeydown: move |e| e.stop_propagation(),
                                         r#type: "checkbox",
                                         checked: is_enabled,
                                         onchange: move |_| on_toggle.call(i),
@@ -1481,6 +1497,7 @@ pub fn RelaySetting(config: Signal<config::AppConfig>) -> Element {
                         class: "bg-transparent w-full px-3 py-2 text-sm text-white placeholder:text-white/50 outline-none",
                         placeholder: "ms-01:8484  or  paste a code",
                         value: "{url()}",
+                        onkeydown: move |e| e.stop_propagation(),
                         oninput: move |evt| take_url_input(evt.value()),
                     }
                 }
@@ -1494,6 +1511,7 @@ pub fn RelaySetting(config: Signal<config::AppConfig>) -> Element {
                         placeholder: "shared secret",
                         value: "{token()}",
                         r#type: if show_token() { "text" } else { "password" },
+                        onkeydown: move |e| e.stop_propagation(),
                         oninput: move |evt| {
                             token.set(evt.value());
                             config.write().relay_token = evt.value().trim().to_string();

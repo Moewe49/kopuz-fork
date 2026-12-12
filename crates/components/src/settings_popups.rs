@@ -443,6 +443,7 @@ fn ServerServiceFields(
                     if !one_click_only {
                         label { class: "flex items-center gap-2 text-sm text-white cursor-pointer",
                             input {
+                                onkeydown: move |e| e.stop_propagation(),
                                 r#type: "radio",
                                 name: "yt-auth-method",
                                 checked: method == YtAuthMethod::BrowserSignin,
@@ -459,6 +460,7 @@ fn ServerServiceFields(
                     // OAuth. The code path stays for if/when Google reopens it.
                     label { class: "flex items-center gap-2 text-sm text-white cursor-pointer",
                         input {
+                            onkeydown: move |e| e.stop_propagation(),
                             r#type: "radio",
                             name: "yt-auth-method",
                             checked: method == YtAuthMethod::PasteCookies,
@@ -468,6 +470,7 @@ fn ServerServiceFields(
                     }
                     label { class: "flex items-center gap-2 text-sm text-white cursor-pointer",
                         input {
+                            onkeydown: move |e| e.stop_propagation(),
                             r#type: "radio",
                             name: "yt-auth-method",
                             checked: method == YtAuthMethod::Anonymous,
@@ -617,6 +620,7 @@ fn ServerServiceFields(
                             if let Some(mut cfg) = try_consume_context::<Signal<config::AppConfig>>() {
                                 label { class: "flex items-start gap-2 mt-3 text-xs text-white cursor-pointer",
                                     input {
+                                        onkeydown: move |e| e.stop_propagation(),
                                         r#type: "checkbox",
                                         class: "mt-0.5",
                                         checked: cfg.read().yt_auto_refresh,

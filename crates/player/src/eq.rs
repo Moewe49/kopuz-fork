@@ -1,7 +1,6 @@
-use config::EqualizerSettings;
+use config::{EQ_BAND_COUNT, EQ_FREQUENCIES, EqualizerSettings};
 
-const BAND_FREQUENCIES: [f32; 5] = [60.0, 250.0, 1_000.0, 4_000.0, 12_000.0];
-const BAND_Q: [f32; 5] = [0.9, 1.0, 1.0, 0.9, 0.8];
+const BAND_Q: [f32; EQ_BAND_COUNT] = [1.41; EQ_BAND_COUNT];
 
 #[derive(Clone, Copy)]
 struct Coefficients {
@@ -121,7 +120,7 @@ pub struct Equalizer {
     settings: EqualizerSettings,
     sample_rate: u32,
     channels: usize,
-    bands: [Band; 5],
+    bands: [Band; EQ_BAND_COUNT],
     output_gain: f32,
 }
 
@@ -132,7 +131,7 @@ impl Equalizer {
             sample_rate: sample_rate.max(1),
             channels: channels.max(1),
             bands: std::array::from_fn(|index| {
-                Band::new(channels.max(1), BAND_FREQUENCIES[index], BAND_Q[index])
+                Band::new(channels.max(1), EQ_FREQUENCIES[index], BAND_Q[index])
             }),
             output_gain: 1.0,
         };
@@ -257,5 +256,14 @@ mod tests {
         equalizer.process_in_place(&mut samples);
 
         assert_ne!(samples, original);
+    }
+
+    #[test]
+    fn bands_match_config_frequencies() {
+        let equalizer = Equalizer::new(48_000, 2);
+        assert_eq!(equalizer.bands.len(), config::EQ_BAND_COUNT);
+        for (index, band) in equalizer.bands.iter().enumerate() {
+            assert_eq!(band.frequency, config::EQ_FREQUENCIES[index]);
+        }
     }
 }

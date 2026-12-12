@@ -47,6 +47,9 @@ pub enum DiscoverItem {
         title: String,
         subtitle: String,
         thumbnail: Option<String>,
+        /// Carries YT's explicit badge. The clean release of the same album
+        /// is a separate item with its own `browse_id`.
+        explicit: bool,
     },
     Artist {
         channel_id: String,
@@ -301,9 +304,23 @@ fn parse_artist(channel_id: &str, resp: &Value) -> YtArtist {
 
     let mut sections = Vec::new();
     for section in album_section_contents(resp) {
-        if let Some(shelf) = parse_artist_carousel(section) {
+        if let Some(mut shelf) = parse_artist_carousel(section) {
+            // Explicit and clean releases of one album are separate tiles;
+            // show only the preferred one.
+            shelf.items = super::explicit::collapse_album_variants(shelf.items);
             sections.push(shelf);
-        } else if let Some(shelf) = parse_artist_song_list(section) {
+        } else if let Some(mut shelf) = parse_artist_song_list(section) {
+            // Same for songs: explicit first when both versions are listed.
+            let mut tracks: Vec<Track> = shelf
+                .items
+                .iter()
+                .filter_map(|i| match i {
+                    DiscoverItem::Song(t) => Some(t.clone()),
+                    _ => None,
+                })
+                .collect();
+            super::explicit::prefer_tracks(&mut tracks);
+            shelf.items = tracks.into_iter().map(DiscoverItem::Song).collect();
             sections.push(shelf);
         }
     }
@@ -467,6 +484,7 @@ fn parse_artist_song_row(row: &Value) -> Option<Track> {
     if title.is_empty() {
         return None;
     }
+    super::explicit::note_row(row, &video_id);
     let duration = fixed_columns_duration(row).or(flex_duration).unwrap_or(0);
 
     let thumbnail = row
@@ -790,6 +808,7 @@ fn parse_album_row(
     if title.is_empty() {
         return None;
     }
+    super::explicit::note_row(row, &video_id);
     let primary_artist = row_artist
         .or_else(|| album_artist.map(|s| s.to_string()))
         .unwrap_or_default();
@@ -1041,6 +1060,7 @@ fn parse_tile(item: &Value) -> Option<DiscoverItem> {
         .pointer("/navigationEndpoint/watchEndpoint/videoId")
         .and_then(|v| v.as_str())
     {
+        super::explicit::note_row(r, video_id);
         return Some(DiscoverItem::Song(build_song_track(
             video_id,
             &title,
@@ -1079,6 +1099,7 @@ fn parse_tile(item: &Value) -> Option<DiscoverItem> {
                 title,
                 subtitle,
                 thumbnail,
+                explicit: super::explicit::has_explicit_badge(r),
             });
         }
         if browse_id.starts_with("UC") {
@@ -1403,6 +1424,91 @@ mod tests {
             playlist_item_id: None,
             artists: vec!["a".into()],
         }
+    }
+
+    fn explicit_badges() -> Value {
+        json!([{"musicInlineBadgeRenderer": {"icon": {"iconType": "MUSIC_EXPLICIT_BADGE"}}}])
+    }
+
+    fn album_tile(browse_id: &str, title: &str, explicit: bool) -> Value {
+        let mut tile = json!({
+            "title": {"runs": [{"text": title}]},
+            "subtitle": {"runs": [{"text": "Album"}, {"text": " • "}, {"text": "2002"}]},
+            "navigationEndpoint": {"browseEndpoint": {"browseId": browse_id}}
+        });
+        if explicit {
+            tile["subtitleBadges"] = explicit_badges();
+        }
+        json!({"musicTwoRowItemRenderer": tile})
+    }
+
+    fn song_row(video_id: &str, title: &str, explicit: bool) -> Value {
+        let mut row = json!({
+            "playlistItemData": {"videoId": video_id},
+            "flexColumns": [{"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{
+                "text": title,
+                "navigationEndpoint": {"watchEndpoint": {"videoId": video_id}}
+            }]}}}],
+            "fixedColumns": [{"musicResponsiveListItemFixedColumnRenderer": {"text": {"runs": [{"text": "4:50"}]}}}]
+        });
+        if explicit {
+            row["badges"] = explicit_badges();
+        }
+        json!({"musicResponsiveListItemRenderer": row})
+    }
+
+    fn artist_response(sections: Vec<Value>) -> Value {
+        json!({"contents": {"singleColumnBrowseResultsRenderer": {"tabs": [
+            {"tabRenderer": {"content": {"sectionListRenderer": {"contents": sections}}}}
+        ]}}})
+    }
+
+    #[test]
+    fn artist_albums_show_only_the_explicit_variant_when_both_exist() {
+        let carousel = json!({"musicCarouselShelfRenderer": {
+            "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": "Albums"}]}}},
+            "contents": [
+                album_tile("MPREb_clean", "The Eminem Show", false),
+                album_tile("MPREb_recovery", "Recovery", false),
+                album_tile("MPREb_loud", "The Eminem Show", true),
+            ]
+        }});
+        let artist = parse_artist("UCx", &artist_response(vec![carousel]));
+        let ids: Vec<&str> = artist.sections[0]
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                DiscoverItem::Album { browse_id, .. } => Some(browse_id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ids, ["MPREb_recovery", "MPREb_loud"]);
+    }
+
+    #[test]
+    fn artist_top_songs_rows_record_explicit_badge() {
+        let shelf = json!({"musicShelfRenderer": {
+            "title": {"runs": [{"text": "Top songs"}]},
+            "contents": [
+                song_row("artist_loud_1", "Without Me", true),
+                song_row("artist_clean_1", "Stan", false),
+            ]
+        }});
+        let artist = parse_artist("UCx", &artist_response(vec![shelf]));
+        assert_eq!(artist.sections[0].items.len(), 2);
+        assert!(super::super::explicit::is_explicit_id("artist_loud_1"));
+        assert!(!super::super::explicit::is_explicit_id("artist_clean_1"));
+    }
+
+    #[test]
+    fn album_track_rows_record_explicit_badge() {
+        let loud = song_row("album_loud_1", "Without Me", true);
+        let clean = song_row("album_clean_1", "Without Me", false);
+        let row = |v: &Value| v["musicResponsiveListItemRenderer"].clone();
+        assert!(parse_album_row(&row(&loud), "The Eminem Show", Some("Eminem"), None).is_some());
+        assert!(parse_album_row(&row(&clean), "The Eminem Show", Some("Eminem"), None).is_some());
+        assert!(super::super::explicit::is_explicit_id("album_loud_1"));
+        assert!(!super::super::explicit::is_explicit_id("album_clean_1"));
     }
 
     #[test]

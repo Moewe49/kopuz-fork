@@ -810,6 +810,16 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                             }
                         }
                         SettingItem {
+                            title: i18n::t("prefer_explicit"),
+                            control: rsx! {
+                                ToggleSetting {
+                                    enabled: config.read().prefer_explicit,
+                                    on_change: move |val| config.write().prefer_explicit = val,
+                                }
+                            }
+                        }
+                        p { class: "text-xs text-white/50 -mt-2", "{i18n::t(\"prefer_explicit_description\")}" }
+                        SettingItem {
                             title: i18n::t("autoradio_setting"),
                             control: rsx! {
                                 ToggleSetting {
@@ -875,6 +885,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                         let current_mode = config.read().titlebar_mode;
                                         rsx! {
                                             select {
+                                                onkeydown: move |e| e.stop_propagation(),
                                                 class: "bg-stone-800 text-white rounded-lg px-3 py-2 text-sm border border-white/10 focus:outline-none focus:border-indigo-500",
                                                 onchange: move |evt| {
                                                     config.write().titlebar_mode = match evt.value().as_str() {
@@ -904,6 +915,29 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                 }
                             }
                         }
+                        if cfg!(any(target_os = "linux", target_os = "windows", target_os = "macos")) {
+                            SettingItem {
+                                title: i18n::t("close_to_tray"),
+                                control: rsx! {
+                                    ToggleSetting {
+                                        enabled: config.read().close_to_tray,
+                                        on_change: move |val| config.write().close_to_tray = val,
+                                    }
+                                }
+                            }
+                            if cfg!(target_os = "linux") {
+                                p { class: "text-white/50 text-xs -mt-1 mb-2", "{i18n::t(\"close_to_tray_linux_hint\")}" }
+                            }
+                            SettingItem {
+                                title: i18n::t("mini_player_on_top"),
+                                control: rsx! {
+                                    ToggleSetting {
+                                        enabled: config.read().mini_player_on_top,
+                                        on_change: move |val| config.write().mini_player_on_top = val,
+                                    }
+                                }
+                            }
+                        }
                         SettingItem {
                             title: i18n::t("ui_style"),
                             control: rsx! {
@@ -911,6 +945,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                     let current_style = config.read().ui_style;
                                     rsx! {
                                         select {
+                                            onkeydown: move |e| e.stop_propagation(),
                                             class: "bg-stone-800 text-white rounded-lg px-3 py-2 text-sm border border-white/10 focus:outline-none focus:border-indigo-500",
                                             onchange: move |evt| {
                                                 config.write().ui_style = match evt.value().as_str() {
@@ -940,6 +975,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                     let current_position = config.read().player_bar_position;
                                     rsx! {
                                         select {
+                                            onkeydown: move |e| e.stop_propagation(),
                                             class: "bg-stone-800 text-white rounded-lg px-3 py-2 text-sm border border-white/10 focus:outline-none focus:border-indigo-500",
                                             onchange: move |evt| {
                                                 config.write().player_bar_position = match evt.value().as_str() {
@@ -1087,6 +1123,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                 title: i18n::t("download_quality"),
                                 control: rsx! {
                                     select {
+                                        onkeydown: move |e| e.stop_propagation(),
                                         class: "bg-stone-800 text-white rounded-lg px-3 py-2 text-sm border border-white/10 focus:outline-none focus:border-indigo-500",
                                         onchange: move |evt| {
                                             config.write().offline_quality = OfflineQuality::from_value_str(&evt.value());
@@ -1161,6 +1198,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                             control: rsx! {
                                 div { class: "flex items-center gap-3 min-w-[220px]",
                                     input {
+                                        onkeydown: move |e| e.stop_propagation(),
                                         r#type: "range",
                                         min: "-5000",
                                         max: "5000",
@@ -1205,6 +1243,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                     let current = config.read().cover_fetch_strategy;
                                     rsx! {
                                         select {
+                                            onkeydown: move |e| e.stop_propagation(),
                                             class: "bg-stone-800 text-white rounded-lg px-3 py-2 text-sm border border-white/10 focus:outline-none focus:border-indigo-500",
                                             onchange: move |evt| {
                                                 config.write().cover_fetch_strategy = match evt.value().as_str() {
@@ -1246,6 +1285,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                     let current = config.read().artist_photo_source;
                                     rsx! {
                                         select {
+                                            onkeydown: move |e| e.stop_propagation(),
                                             class: "bg-stone-800 text-white rounded-lg px-3 py-2 text-sm border border-white/10 focus:outline-none focus:border-indigo-500",
                                             onchange: move |evt| {
                                                 config.write().artist_photo_source = match evt.value().as_str() {
@@ -1283,6 +1323,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                             control: rsx! {
                                 div { class: "flex items-center gap-3 min-w-[220px]",
                                     input {
+                                        onkeydown: move |e| e.stop_propagation(),
                                         r#type: "range",
                                         min: "0",
                                         max: "12",
@@ -1303,11 +1344,25 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                 }
                             }
                         }
+                        // The native engine chains local tracks itself; Android plays
+                        // through ExoPlayer, which is gapless already.
+                        if !cfg!(target_os = "android") {
+                            SettingItem {
+                                title: i18n::t("gapless"),
+                                control: rsx! {
+                                    ToggleSetting {
+                                        enabled: config.read().gapless,
+                                        on_change: move |val| config.write().gapless = val,
+                                    }
+                                }
+                            }
+                        }
                         SettingItem {
                             title: i18n::t("volume_scroll_step"),
                             control: rsx! {
                                 div { class: "flex items-center gap-3 min-w-[220px]",
                                     input {
+                                        onkeydown: move |e| e.stop_propagation(),
                                         r#type: "range",
                                         min: "1",
                                         max: "50",

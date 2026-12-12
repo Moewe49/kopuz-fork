@@ -54,6 +54,7 @@ fn ProgressBarControl(
                         style: "width: 12px; height: 12px; top: 4px; left: calc({progress_percent}% - 6px);"
                     }
                     input {
+                        onkeydown: move |e| e.stop_propagation(),
                         r#type: "range",
                         min: "0",
                         max: "{*current_song_duration.read()}",
@@ -63,8 +64,9 @@ fn ProgressBarControl(
                         disabled: is_radio,
                         onchange: move |evt| {
                             if let Ok(val) = evt.value().parse::<f64>().map(|v| v as u64) {
-                                player.write().seek(std::time::Duration::from_secs(val));
-                                current_song_progress.set(val);
+                                if player.write().seek(std::time::Duration::from_secs(val)) {
+                                    current_song_progress.set(val);
+                                }
                                 drag_progress.set(val);
                                 is_dragging.set(false);
                             }
@@ -127,6 +129,7 @@ fn VolumeControl(
                     style: "width: 12px; height: 12px; top: 4px; left: calc({volume_percent}% - 6px);"
                 }
                 input {
+                    onkeydown: move |e| e.stop_propagation(),
                     r#type: "range",
                     min: "0",
                     max: "1",
@@ -154,6 +157,26 @@ fn VolumeControl(
 #[component]
 fn PlaybackControl(mut is_playing: Signal<bool>) -> Element {
     let mut ctrl = use_context::<PlayerController>();
+    let mut state = use_context::<hooks::ab_repeat::AbRepeatState>().0;
+    let ab_active = *state.read() != hooks::ab_repeat::AbRepeat::Off;
+    let ab_button = if cfg!(not(target_os = "android")) {
+        Some(rsx! {
+            button {
+                class: format!("{} transition-all active:scale-95 relative flex-shrink-0",
+                    if ab_active { "text-white" } else { "text-white/50 hover:text-white" }
+                ),
+                title: i18n::t("ab_repeat"),
+                onclick: move |_| {
+                    let ms = ctrl.player.peek().get_position().as_millis() as u64;
+                    let next = state.peek().press(ms);
+                    state.set(next);
+                },
+                "{state.read().label()}"
+            }
+        })
+    } else {
+        None
+    };
 
     rsx! {
         div {
@@ -216,6 +239,7 @@ fn PlaybackControl(mut is_playing: Signal<bool>) -> Element {
                      }
                 }
             }
+            {ab_button}
         }
     }
 }

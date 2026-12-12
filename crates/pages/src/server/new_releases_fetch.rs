@@ -77,6 +77,7 @@ fn releases_from(
                 title,
                 subtitle,
                 thumbnail,
+                ..
             } = item
             else {
                 return None;

@@ -11,12 +11,17 @@ use tokio::task::JoinSet;
 
 use super::{SpotifyPlaylist, SpotifyTrack};
 use crate::ytmusic::YouTubeMusicClient;
+use crate::ytmusic::explicit;
 
 /// Reject matches scoring below this. Tuned conservative: a wrong
 /// song in a cloned playlist is worse than a gap the user can fill.
 const MIN_SCORE: f64 = 0.55;
 /// How many YT search candidates to score per Spotify track.
 const CANDIDATE_LIMIT: usize = 8;
+/// The clean and the explicit upload of a song score almost the same (only the
+/// duration term differs). The preferred variant wins over the top scorer when
+/// it is the same song and within this much of its score.
+const VARIANT_SLACK: f64 = 0.1;
 /// Parallel YT searches during the match phase.
 const MATCH_CONCURRENCY: usize = 4;
 /// Videos sent inline with the playlist/create call.
@@ -125,13 +130,7 @@ async fn match_one(_cookies: Option<String>, sp: &SpotifyTrack) -> TrackMatch {
     let query = format!("{} {}", sp.title, sp.artists.join(" "));
     let candidates = client.search_tracks(&query).await.unwrap_or_default();
 
-    let mut best: Option<(f64, &Track)> = None;
-    for cand in candidates.iter().take(CANDIDATE_LIMIT) {
-        let s = score(sp, cand);
-        if best.as_ref().is_none_or(|(b, _)| s > *b) {
-            best = Some((s, cand));
-        }
-    }
+    let best = pick_best(sp, &candidates);
     match best {
         Some((s, t)) if s >= MIN_SCORE => TrackMatch {
             spotify: sp.clone(),
@@ -185,14 +184,53 @@ pub async fn match_external_to_yt(
     let client = YouTubeMusicClient::new();
     let query = format!("{} {}", title, artists.join(" "));
     let candidates = client.search_tracks(&query).await.unwrap_or_default();
-    let mut best: Option<(f64, Track)> = None;
-    for cand in candidates.into_iter().take(CANDIDATE_LIMIT) {
-        let s = score(&sp, &cand);
-        if best.as_ref().is_none_or(|(b, _)| s > *b) {
-            best = Some((s, cand));
+    pick_best(&sp, &candidates)
+        .filter(|(s, _)| *s >= MIN_SCORE)
+        .map(|(_, t)| t.clone())
+}
+
+/// Highest-scoring candidate, upgraded to the preferred explicit/clean variant
+/// of the same song (see [`VARIANT_SLACK`]) when one was found.
+fn pick_best<'a>(sp: &SpotifyTrack, candidates: &'a [Track]) -> Option<(f64, &'a Track)> {
+    pick_best_with(
+        sp,
+        candidates,
+        explicit::prefer_explicit(),
+        explicit::is_explicit_track,
+    )
+}
+
+fn pick_best_with<'a>(
+    sp: &SpotifyTrack,
+    candidates: &'a [Track],
+    prefer_explicit: bool,
+    is_explicit: impl Fn(&Track) -> bool,
+) -> Option<(f64, &'a Track)> {
+    let scored: Vec<(f64, &Track)> = candidates
+        .iter()
+        .take(CANDIDATE_LIMIT)
+        .map(|c| (score(sp, c), c))
+        .collect();
+    let mut best: Option<(f64, &Track)> = None;
+    for &(s, c) in &scored {
+        if best.is_none_or(|(b, _)| s > b) {
+            best = Some((s, c));
         }
     }
-    best.filter(|(s, _)| *s >= MIN_SCORE).map(|(_, t)| t)
+    let (best_score, best_track) = best?;
+    if is_explicit(best_track) == prefer_explicit {
+        return best;
+    }
+    let sibling = scored
+        .iter()
+        .filter(|(s, c)| {
+            *s >= MIN_SCORE
+                && *s >= best_score - VARIANT_SLACK
+                && is_explicit(c) == prefer_explicit
+                && explicit::same_song(best_track, c)
+        })
+        .max_by(|a, b| a.0.total_cmp(&b.0));
+    Some(sibling.copied().unwrap_or((best_score, best_track)))
 }
 
 /// Create the playlist on the signed-in YT Music account. Returns the
@@ -395,6 +433,59 @@ mod tests {
             artists: artists.iter().map(|s| s.to_string()).collect(),
             duration_secs: dur,
         }
+    }
+
+    fn yt_id(id: &str, title: &str, artist: &str, duration: u64) -> Track {
+        let mut t = yt(title, artist, duration);
+        t.path = PathBuf::from(format!("ytmusic:{id}"));
+        t
+    }
+
+    fn id_of(t: &Track) -> String {
+        video_id_of(t).unwrap_or_default()
+    }
+
+    #[test]
+    fn explicit_sibling_beats_slightly_better_scoring_clean_version() {
+        // The clean cut matches the Spotify duration exactly, the explicit one
+        // is 4 s off — it still wins when explicit is preferred.
+        let want = sp("Without Me", &["Eminem"], 290);
+        let cands = vec![
+            yt_id("clean", "Without Me", "Eminem", 290),
+            yt_id("loud", "Without Me", "Eminem", 294),
+        ];
+        let is_loud = |t: &Track| id_of(t) == "loud";
+        let (_, picked) = pick_best_with(&want, &cands, true, is_loud).unwrap();
+        assert_eq!(id_of(picked), "loud");
+        let (_, picked) = pick_best_with(&want, &cands, false, is_loud).unwrap();
+        assert_eq!(id_of(picked), "clean");
+    }
+
+    #[test]
+    fn variant_preference_never_picks_a_different_song() {
+        let want = sp("Without Me", &["Eminem"], 290);
+        let cands = vec![
+            yt_id("clean", "Without Me", "Eminem", 290),
+            // explicit but a different recording (30 s longer) and a cover
+            yt_id("live", "Without Me", "Eminem", 320),
+            yt_id("cover", "Without Me", "Cover Band", 290),
+        ];
+        let is_explicit = |t: &Track| id_of(t) != "clean";
+        let (_, picked) = pick_best_with(&want, &cands, true, is_explicit).unwrap();
+        assert_eq!(id_of(picked), "clean");
+    }
+
+    #[test]
+    fn clean_preference_keeps_clean_when_explicit_sibling_exists() {
+        let want = sp("Without Me", &["Eminem"], 290);
+        let cands = vec![
+            yt_id("clean", "Without Me", "Eminem", 290),
+            yt_id("loud", "Without Me", "Eminem", 295),
+        ];
+        // Explicit sibling exists but is wanted-off: preference false keeps clean.
+        let (_, picked) = pick_best_with(&want, &cands, false, |t| id_of(t) == "loud").unwrap();
+        assert_eq!(id_of(picked), "clean");
+        assert!(pick_best_with(&want, &[], true, |_| false).is_none());
     }
 
     #[test]
