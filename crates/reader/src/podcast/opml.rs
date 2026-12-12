@@ -29,6 +29,20 @@ pub enum OpmlError {
     Malformed(String),
 }
 
+/// OPML titles are plain attribute text (not HTML, "<show>" is part of the name):
+/// drop control characters, trim, and bound the length like feed titles.
+fn clean_title(title: &str) -> String {
+    let cleaned: String = title.chars().filter(|c| !c.is_control()).collect();
+    let cleaned = cleaned.trim();
+    let max = super::MAX_TITLE_CHARS;
+    if cleaned.chars().count() <= max {
+        return cleaned.to_string();
+    }
+    let mut out: String = cleaned.chars().take(max.saturating_sub(1)).collect();
+    out.push('\u{2026}');
+    out
+}
+
 /// Feeds listed in an OPML document, in document order.
 ///
 /// * Feeds are `<outline>` elements with an `xmlUrl` attribute (attribute names
@@ -81,7 +95,7 @@ pub fn parse_opml(xml: &[u8]) -> Result<Vec<OpmlFeed>, OpmlError> {
                 let title = [attrs.title, attrs.text]
                     .into_iter()
                     .flatten()
-                    .map(|t| super::text::plain_text(&t, super::MAX_TITLE_CHARS))
+                    .map(|t| clean_title(&t))
                     .find(|t| !t.is_empty())
                     .or_else(|| host_of(&xml_url))
                     .unwrap_or_else(|| xml_url.clone());
