@@ -61,7 +61,11 @@ const MAX_LOG_FILES: usize = 7;
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 mod desktop_shell;
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+mod mem_policy;
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 mod mini_player;
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+mod webview_mem;
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 mod window_state;
 #[cfg(target_os = "windows")]
@@ -2049,10 +2053,7 @@ fn main() {
             window = window.with_decorations(initial_titlebar_mode == config::TitlebarMode::System);
         }
 
-        let webview_data_dir = directories::ProjectDirs::from("com", "temidaradev", "kopuz")
-            .map(|dirs| dirs.cache_dir().join("webview"))
-            .unwrap_or_else(|| std::path::PathBuf::from("./cache/webview"));
-        let _ = std::fs::create_dir_all(&webview_data_dir);
+        let webview_data_dir = webview_data_dir();
 
         let config = dioxus::desktop::Config::new()
             .with_custom_head(
@@ -2069,6 +2070,7 @@ fn main() {
             // once we have the event-loop target (issue #349).
             .with_custom_event_handler(|_event, _target| {
                 window_state::flush_on_close(_event);
+                crate::webview_mem::pump();
                 crate::pot_minter::install_if_wanted(_target);
                 crate::pot_minter::pump();
                 // Drive the in-app YouTube sign-in WebView (needs the event and
@@ -2171,6 +2173,18 @@ fn main() {
     }
 }
 
+/// The WebView2 / WebKit profile directory shared by every app window. All
+/// windows must use the same one: on Windows a different directory means a
+/// separate WebView2 instance with its own browser and GPU process (~200 MB).
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+pub(crate) fn webview_data_dir() -> std::path::PathBuf {
+    let dir = directories::ProjectDirs::from("com", "temidaradev", "kopuz")
+        .map(|dirs| dirs.cache_dir().join("webview"))
+        .unwrap_or_else(|| std::path::PathBuf::from("./cache/webview"));
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
 #[component]
 fn App() -> Element {
     #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
@@ -2178,6 +2192,19 @@ fn App() -> Element {
         let win = dioxus::desktop::use_window();
         dioxus::desktop::use_wry_event_handler(move |event, _| {
             window_state::track(&win.window, event);
+        });
+        // WebView2 memory hints: hand the main webview to `webview_mem` (low
+        // memory target while hidden, environment shared with the minter) and
+        // wake the event loop every few seconds so the idle rules run even when
+        // nothing else happens (hidden in the tray, nothing playing).
+        use_hook(|| {
+            let ctx = dioxus::desktop::window();
+            webview_mem::register_main(&ctx.webview, ctx.window.clone());
+        });
+        use_future(|| async {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            }
         });
     }
 

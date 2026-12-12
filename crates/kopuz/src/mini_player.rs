@@ -101,6 +101,9 @@ pub fn build(
 
     let cfg = Config::new()
         .with_window(window)
+        // Same profile dir as the main window, or WebView2 starts a second
+        // instance (own browser + GPU process) just for the mini player.
+        .with_data_directory(crate::webview_data_dir())
         .with_menu(None)
         .with_disable_context_menu(true)
         .with_background_color((13, 13, 18, 255))
