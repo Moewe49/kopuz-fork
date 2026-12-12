@@ -1,3 +1,37 @@
+# HANDOFF – feat/player-features-r14 (Runde 14): Player-Features
+
+Start 2026-12-11. Ziele (User): Shortcuts (Qwen zuerst), Gapless, Smart Playlists, zensierte YT-Versionen (Eminem → Clean statt
+Explicit), Podcasts/Hoerbuecher, EQ 10-Band/parametrisch, Ausgabegeraet/Exclusive, Stop-nach-Titel + A-B-Repeat,
+Visualizer/Waveform, Schliessen-in-Tray, Mini-Player (Option). Queue-Restore existiert schon (f69b9c53) → entfaellt.
+Schnittstellen + Abnahmetests: 10efb6c5. NIE `cargo fmt` crate-weit (master ist nicht rustfmt-sauber → Fremd-Diff); nur
+`rustfmt --edition 2024 <neue Datei>`.
+
+| ID | Ziel | Dateien | Wer | Status | Abnahme |
+|----|------|---------|-----|--------|---------|
+| K1 | Q2: `hooks::shortcuts::action_for` implementieren (Tabelle in Moduldoku) | hooks/src/shortcuts.rs | Qwen-pc | fertig (1. Versuch Guard-STOP: zu breit; enger neu) | cargo test -p hooks --lib shortcuts → 11 gruen |
+| K2 | Q2: Shortcuts im Root-onkeydown verdrahten (main.rs ~4052) | kopuz/src/main.rs | Claude | fertig 546b08eb; K3 Eingabefelder stoppen keydown (Qwen-pc) fertig 4893e634 | cargo check -p kopuz; manuell |
+| S1 | Q2: `reader::smart_playlist::evaluate` implementieren | reader/src/smart_playlist.rs | Qwen-fw abgebrochen (45 min ohne Edit, FW zu langsam bei ~32k Prompt) → Qwen-pc nach AB1 | cargo test -p reader --lib smart_playlist → 15 gruen |
+| S2 | Smart-Playlist-UI: Editor (Regeln, Match, Sortierung, Limit), Liste in Playlists-Seite/Seitenleiste, Detailansicht ueber TrackListView, Abspielen/Shuffle | components/pages (neu: components/src/smart_playlist_editor.rs) | Sonnet (Worktree t3/smart-playlists-ui) | fertig, wartet auf S1 zum Mergen | cargo check -p kopuz; Testpfad |
+| G1 | Gapless (Desktop): Player::queue_next + Decoder-Uebergang im selben Ring-Buffer, Sample-genauer Wechsel im Callback, enable_gapless (Encoder-Delay/Padding) | player/src/player.rs | Sonnet (Worktree, G1+G2 zusammen) | gemergt (98141049, cab2128e): nur lokal/offline; Streams noch mit Luecke | cargo test -p player; manuell Live-Album |
+| G2 | Gapless: Controller laedt naechsten Titel ~10 s vor Ende vor und uebernimmt "advanced"-Ereignis ohne play() | hooks/src/use_player_task.rs, use_player_controller.rs | s. G1 | gemergt | cargo check -p kopuz; manuell |
+| E1 | Analyse+Fix: YT liefert Clean- statt Explicit-Version | server/src/ytmusic/* | Sonnet (Worktree) | gemergt f811a851 (Badge-Parser, Ranking, Spotify-Matcher, E-Badge, Setting) | Repro-Test mit Parser-Fixture |
+| EQ0 | 10 ISO-Baender + Migration 5→10 (config) | config/src/lib.rs | Claude | fertig | cargo test -p config --lib eq_band (6) |
+| EQ1 | Q1: eq.rs, wasm-Player, Settings-UI auf 10 Baender | player/src/eq.rs, player.rs (85/87/1392/1551), components/src/settings_items.rs | Qwen-pc | fertig (zusammen mit EQ0 committet) | cargo check -p kopuz; cargo test -p player |
+| T1 | Schliessen-in-Tray + Mini-Player (Option) | kopuz/src/main.rs (nicht onkeydown), config, settings | Sonnet (Worktree) | gemergt (c4525b67, 731b6d7b); manuell offen; Linux/GNOME ohne AppIndicator: Fenster evtl. unerreichbar | cargo check -p kopuz |
+| AB0 | A-B-Repeat Schnittstelle + 6 Tests | hooks/src/ab_repeat.rs | Claude | fertig (uncommitted bis AB1) | cargo test -p hooks --lib ab_repeat |
+| AB1 | Q2: A-B implementieren + Context in main.rs:3839 + Tick in use_player_task.rs:~829 + Button fullscreen.rs + en/de | s. links | Qwen-pc | in Arbeit | Tests + cargo check -p kopuz |
+| P0 | Podcasts/Hoerbuecher: Design-Doku + Schnittstellen + Abnahmetests (inkl. Wiedergabegeschwindigkeit) | docs/podcasts-audiobooks-plan.md + neue Module | Sonnet (Worktree) | fertig: eigener Branch feat/podcasts-r15 (Worktree C:/Users/nikla/kopuz-r15, efc2fbf9), ~40 Pakete SP-*, Tabelle in docs/podcasts-audiobooks-plan.md §9; r14 bleibt gruen | Bericht |
+| – | "Stop nach aktuellem Titel" existiert schon (Sleep-Timer EndOfTrack) | – | – | entfaellt | – |
+| S1b | Smart-Playlist-Evaluator (Qwen-pc) + Index-Lookups (Claude) | reader/src/smart_playlist.rs | Qwen-pc | fertig 2878398a; S2 gemergt d6a31610 | 15 Tests |
+| SD1 | Dauer-Regel als m:ss | components/src/smart_playlist_model.rs | Qwen-pc | fertig 5a7c2a5a | 5 Tests |
+| Q8a | 71 Keys in es/fr/it/pt-BR/ro/ru/uk/pl/tr/gr | locales | Qwen-pc | fertig 779f5257 | Checker OK |
+| Q8b | 71 Keys in ar/he/hu/id/ja/ko/zh-CN/tok/tok-SP | locales | Qwen-pc (Q8b2) fertig 9bd9ff72; alle 21 Sprachen vollstaendig | Checker (scratchpad/check_r14_locales.py) |
+| r15 | Podcasts: SP-C1..C4 (899c8af9), SP-R1 (0ad03e01), SP-R2 (4ff1781d) fertig (Qwen-pc). SP-R12 auf FW abgebrochen: FW-Server 19:16 nicht erreichbar (APIError) → offen, Worktree C:/Users/nikla/kopuz-r15-fw | feat/podcasts-r15 | Qwen | laufend | docs/podcasts-audiobooks-plan.md §9 |
+| OFFEN r14 | Ausgabegeraet/Exclusive-Modus, Visualizer/Waveform, Track.explicit-Feld (statt globaler ID-Menge), Gapless fuer Streams, Adversariales Gesamtreview (Sonnet, X1-Stil) vor PR, manuelle Testpfade (s. Abschlussbericht) | – | Sonnet bei GRUEN | offen | – |
+| (Welle 2) | Podcasts/Hoerbuecher (erst Design), Ausgabegeraet/Exclusive (nach G1), Visualizer/Waveform | – | Planung | offen | – |
+
+---
+
 # HANDOFF – feat/playlist-sidebar-actions (Runde 13): Playlist-Kontextmenue + gemischte Playlists
 
 Ziel: Playlists links in der Seitenleiste (und auf der Playlists-Seite, im Playlist-Kopf) per Rechtsklick verwalten

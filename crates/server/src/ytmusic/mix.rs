@@ -185,6 +185,8 @@ fn walk_queue(resp: &Value) -> Vec<Track> {
             out.push(track);
         }
     }
+    // A radio can list both the clean and the explicit cut of one song.
+    super::explicit::prefer_tracks(&mut out);
     out
 }
 
@@ -208,6 +210,7 @@ fn parse_queue_row(row: &Value) -> Option<Track> {
         mvt,
         Some("MUSIC_VIDEO_TYPE_ATV" | "MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC")
     );
+    super::explicit::note_row(row, &video_id);
 
     let title = row
         .pointer("/title/runs/0/text")
@@ -362,5 +365,41 @@ mod byline_tests {
         let segs = byline_segments(Some(&runs));
         assert_eq!(segs[0], vec!["A"]);
         assert!(byline_segments(None).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod explicit_queue_tests {
+    use super::parse_queue_row;
+    use crate::ytmusic::explicit::is_explicit_id;
+    use serde_json::{Value, json};
+
+    fn queue_row(video_id: &str, badges: Option<Value>) -> Value {
+        let mut row = json!({
+            "videoId": video_id,
+            "title": {"runs": [{"text": "Without Me"}]},
+            "longBylineText": {"runs": [{"text": "Eminem"}, {"text": " • "}, {"text": "The Eminem Show"}]},
+            "lengthText": {"runs": [{"text": "4:50"}]},
+            "navigationEndpoint": {"watchEndpoint": {"watchEndpointMusicSupportedConfigs": {
+                "watchEndpointMusicConfig": {"musicVideoType": "MUSIC_VIDEO_TYPE_ATV"}
+            }}}
+        });
+        if let Some(b) = badges {
+            row["badges"] = b;
+        }
+        row
+    }
+
+    #[test]
+    fn queue_row_with_badge_is_explicit() {
+        let badges = json!([{"musicInlineBadgeRenderer": {"icon": {"iconType": "MUSIC_EXPLICIT_BADGE"}}}]);
+        assert!(parse_queue_row(&queue_row("queue_loud_1", Some(badges))).is_some());
+        assert!(is_explicit_id("queue_loud_1"));
+    }
+
+    #[test]
+    fn queue_row_without_badge_is_clean() {
+        assert!(parse_queue_row(&queue_row("queue_clean_1", None)).is_some());
+        assert!(!is_explicit_id("queue_clean_1"));
     }
 }

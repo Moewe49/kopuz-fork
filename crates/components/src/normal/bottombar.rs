@@ -381,6 +381,7 @@ pub fn BottombarNormal(
                     },
                     i { class: "fa-solid fa-share-nodes text-xs" }
                 }
+                crate::mini_player_button::MiniPlayerButton { size_class: "" }
                 button {
                     class: "text-slate-400 hover:text-white",
                     "aria-label": i18n::t("player_fullscreen"),

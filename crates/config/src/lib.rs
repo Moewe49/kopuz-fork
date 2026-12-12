@@ -5,6 +5,7 @@ pub use replay_gain::{ReplayGainInfo, ReplayGainMode, ReplayGainSettings, album_
 pub mod plays;
 pub mod profiles;
 pub mod services;
+pub mod smart_playlist;
 
 pub use profiles::{
     DEFAULT_PROFILE_ID, MigrationOutcome, Profile, ProfileAccounts, ProfileData, ProfileError,
@@ -333,7 +334,13 @@ impl EqPreset {
         }
     }
 
-    pub const fn gains(self) -> [f32; 5] {
+    /// Gains of the preset on the [`EQ_FREQUENCIES`] bands.
+    pub fn gains(self) -> [f32; EQ_BAND_COUNT] {
+        upgrade_legacy_bands(self.legacy_gains())
+    }
+
+    /// The original 5-band (60/250/1k/4k/12k Hz) curve of the preset.
+    const fn legacy_gains(self) -> [f32; 5] {
         match self {
             Self::Flat | Self::Custom => [0.0, 0.0, 0.0, 0.0, 0.0],
             Self::BassBoost => [6.0, 4.5, 2.0, -0.5, -1.5],
@@ -355,8 +362,49 @@ impl EqPreset {
     }
 }
 
-fn default_eq_bands() -> [f32; 5] {
-    [0.0, 0.0, 0.0, 0.0, 0.0]
+/// Number of equalizer bands.
+pub const EQ_BAND_COUNT: usize = 10;
+/// Centre frequencies (Hz) of the bands: ISO octave bands.
+pub const EQ_FREQUENCIES: [f32; EQ_BAND_COUNT] = [
+    31.0, 62.0, 125.0, 250.0, 500.0, 1_000.0, 2_000.0, 4_000.0, 8_000.0, 16_000.0,
+];
+/// Centre frequencies (Hz) of the former 5-band equalizer.
+const LEGACY_EQ_FREQUENCIES: [f32; 5] = [60.0, 250.0, 1_000.0, 4_000.0, 12_000.0];
+
+fn default_eq_bands() -> [f32; EQ_BAND_COUNT] {
+    [0.0; EQ_BAND_COUNT]
+}
+
+/// Maps a former 5-band curve onto [`EQ_FREQUENCIES`]: linear in
+/// log-frequency between the old centres, held flat beyond the outer ones.
+pub fn upgrade_legacy_bands(old: [f32; 5]) -> [f32; EQ_BAND_COUNT] {
+    std::array::from_fn(|i| {
+        let f = EQ_FREQUENCIES[i].ln();
+        let lf = LEGACY_EQ_FREQUENCIES.map(f32::ln);
+        if f <= lf[0] {
+            return old[0];
+        }
+        if f >= lf[4] {
+            return old[4];
+        }
+        let k = (0..4).find(|&k| f <= lf[k + 1]).unwrap_or(3);
+        let t = (f - lf[k]) / (lf[k + 1] - lf[k]);
+        old[k] + (old[k + 1] - old[k]) * t
+    })
+}
+
+/// Accepts the current 10-band list, a saved 5-band list (upgraded) or
+/// anything else (flat), so old configs keep loading.
+fn deserialize_eq_bands<'de, D>(deserializer: D) -> Result<[f32; EQ_BAND_COUNT], D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw: Vec<f32> = Vec::deserialize(deserializer).unwrap_or_default();
+    Ok(match raw.len() {
+        EQ_BAND_COUNT => std::array::from_fn(|i| raw[i]),
+        5 => upgrade_legacy_bands([raw[0], raw[1], raw[2], raw[3], raw[4]]),
+        _ => default_eq_bands(),
+    })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -365,14 +413,14 @@ pub struct EqualizerSettings {
     pub enabled: bool,
     #[serde(default)]
     pub preset: EqPreset,
-    #[serde(default = "default_eq_bands")]
-    pub bands: [f32; 5],
+    #[serde(default = "default_eq_bands", deserialize_with = "deserialize_eq_bands")]
+    pub bands: [f32; EQ_BAND_COUNT],
     #[serde(default)]
     pub preamp_db: f32,
 }
 
 impl EqualizerSettings {
-    pub fn resolved_bands(&self) -> [f32; 5] {
+    pub fn resolved_bands(&self) -> [f32; EQ_BAND_COUNT] {
         if self.preset == EqPreset::Custom {
             self.bands
         } else {
@@ -612,6 +660,9 @@ pub struct AppConfig {
     /// "not heard in months" becomes expressible at all.
     #[serde(default)]
     pub play_history: HashMap<String, PlayRecord>,
+    /// Rule-based playlists, evaluated against the library on open.
+    #[serde(default)]
+    pub smart_playlists: Vec<smart_playlist::SmartPlaylist>,
     /// Analyse how the library actually sounds, to group it into mixes.
     ///
     /// Off unless asked for. Turning it on fetches ~96 MB — an inference
@@ -687,6 +738,10 @@ pub struct AppConfig {
     pub volume_scroll_step: f32,
     #[serde(default = "default_crossfade_seconds")]
     pub crossfade_seconds: u8,
+    /// Chain local/offline tracks with no gap (native engine). Ignored while
+    /// crossfade is on or loop mode is "repeat one".
+    #[serde(default = "default_gapless")]
+    pub gapless: bool,
     #[serde(default)]
     pub custom_themes: HashMap<String, CustomTheme>,
     #[serde(default)]
@@ -710,6 +765,12 @@ pub struct AppConfig {
     pub window_height: Option<f64>,
     #[serde(default)]
     pub window_maximized: bool,
+    /// Desktop: closing the window hides it to a tray icon and keeps playing.
+    #[serde(default)]
+    pub close_to_tray: bool,
+    /// Desktop: the mini player window stays above all other windows.
+    #[serde(default = "default_true")]
+    pub mini_player_on_top: bool,
     #[serde(default)]
     pub offline_quality: OfflineQuality,
     #[serde(default)]
@@ -782,6 +843,10 @@ pub struct AppConfig {
     /// Show a Latin reading under lyric lines written in other scripts.
     #[serde(default)]
     pub romanize_lyrics: bool,
+    /// YouTube Music: when a clean and an explicit version of the same song or
+    /// album exist, pick the explicit one. `false` prefers the clean version.
+    #[serde(default = "default_prefer_explicit")]
+    pub prefer_explicit: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
@@ -874,6 +939,7 @@ impl std::fmt::Debug for AppConfig {
             .field("artist_view_order", &self.artist_view_order)
             .field("listen_counts_len", &self.listen_counts.len())
             .field("play_history_len", &self.play_history.len())
+            .field("smart_playlists_len", &self.smart_playlists.len())
             .field("audio_analysis", &self.audio_analysis)
             .field("relay_url", &self.relay_url)
             .field("relay_token", &secret(&self.relay_token))
@@ -901,6 +967,7 @@ impl std::fmt::Debug for AppConfig {
             .field("volume", &self.volume)
             .field("volume_scroll_step", &self.volume_scroll_step)
             .field("crossfade_seconds", &self.crossfade_seconds)
+            .field("gapless", &self.gapless)
             .field("custom_themes", &self.custom_themes)
             .field("back_behavior", &self.back_behavior)
             .field("channel_mode", &self.channel_mode)
@@ -912,6 +979,8 @@ impl std::fmt::Debug for AppConfig {
             .field("window_width", &self.window_width)
             .field("window_height", &self.window_height)
             .field("window_maximized", &self.window_maximized)
+            .field("close_to_tray", &self.close_to_tray)
+            .field("mini_player_on_top", &self.mini_player_on_top)
             .field("offline_quality", &self.offline_quality)
             .field("offline_tracks_len", &self.offline_tracks.len())
             .field("download_directory", &self.download_directory)
@@ -941,6 +1010,7 @@ impl std::fmt::Debug for AppConfig {
             .field("lyrics_track_offsets_len", &self.lyrics_track_offsets.len())
             .field("prefer_word_synced_lyrics", &self.prefer_word_synced_lyrics)
             .field("romanize_lyrics", &self.romanize_lyrics)
+            .field("prefer_explicit", &self.prefer_explicit)
             .finish()
     }
 }
@@ -1108,6 +1178,10 @@ fn default_auto_check_updates() -> bool {
     true
 }
 
+fn default_prefer_explicit() -> bool {
+    true
+}
+
 pub fn default_sidebar_order() -> Vec<String> {
     vec![
         "home".to_string(),
@@ -1133,6 +1207,10 @@ fn default_volume_scroll_step() -> f32 {
 
 fn default_crossfade_seconds() -> u8 {
     0
+}
+
+fn default_gapless() -> bool {
+    true
 }
 
 fn default_language() -> String {
@@ -1174,6 +1252,7 @@ impl Default for AppConfig {
             artist_view_order: default_artist_view_order(),
             listen_counts: HashMap::new(),
             play_history: HashMap::new(),
+            smart_playlists: Vec::new(),
             audio_analysis: false,
             relay_url: String::new(),
             relay_token: String::new(),
@@ -1195,6 +1274,7 @@ impl Default for AppConfig {
             volume: default_volume(),
             volume_scroll_step: default_volume_scroll_step(),
             crossfade_seconds: default_crossfade_seconds(),
+            gapless: default_gapless(),
             custom_themes: HashMap::new(),
             back_behavior: BackBehavior::RewindThenPrev,
             channel_mode: ChannelMode::Stereo,
@@ -1206,6 +1286,8 @@ impl Default for AppConfig {
             window_width: None,
             window_height: None,
             window_maximized: false,
+            close_to_tray: false,
+            mini_player_on_top: true,
             offline_quality: OfflineQuality::default(),
             offline_tracks: HashMap::new(),
             download_directory: None,
@@ -1235,6 +1317,7 @@ impl Default for AppConfig {
             lyrics_track_offsets: HashMap::new(),
             prefer_word_synced_lyrics: false,
             romanize_lyrics: false,
+            prefer_explicit: true,
         }
     }
 }
@@ -1652,6 +1735,65 @@ mod lyrics_offset_tests {
 }
 
 #[cfg(test)]
+mod eq_band_tests {
+    use super::*;
+
+    fn close(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-3
+    }
+
+    #[test]
+    fn upgrade_keeps_values_at_shared_frequencies() {
+        let up = upgrade_legacy_bands([6.0, 4.5, 2.0, -0.5, -1.5]);
+        assert!(close(up[3], 4.5)); // 250 Hz
+        assert!(close(up[5], 2.0)); // 1 kHz
+        assert!(close(up[7], -0.5)); // 4 kHz
+        assert!(close(up[0], 6.0)); // 31 Hz: held at the 60 Hz value
+        assert!(close(up[9], -1.5)); // 16 kHz: held at the 12 kHz value
+        // 125 Hz lies between 60 Hz (6.0) and 250 Hz (4.5).
+        assert!(up[2] < 6.0 && up[2] > 4.5);
+    }
+
+    #[test]
+    fn flat_stays_flat() {
+        assert_eq!(upgrade_legacy_bands([0.0; 5]), [0.0; EQ_BAND_COUNT]);
+        assert_eq!(EqPreset::Flat.gains(), [0.0; EQ_BAND_COUNT]);
+    }
+
+    #[test]
+    fn saved_five_band_settings_load_upgraded() {
+        let json = r#"{"enabled":true,"preset":"Custom","bands":[1,2,3,4,5],"preamp_db":-1}"#;
+        let eq: EqualizerSettings = serde_json::from_str(json).unwrap();
+        assert!(eq.enabled);
+        assert_eq!(eq.bands, upgrade_legacy_bands([1.0, 2.0, 3.0, 4.0, 5.0]));
+    }
+
+    #[test]
+    fn ten_band_settings_roundtrip() {
+        let mut eq = EqualizerSettings::default();
+        eq.bands = std::array::from_fn(|i| i as f32 - 4.0);
+        let back: EqualizerSettings =
+            serde_json::from_str(&serde_json::to_string(&eq).unwrap()).unwrap();
+        assert_eq!(back, eq);
+    }
+
+    #[test]
+    fn odd_band_lists_fall_back_to_flat() {
+        for bands in ["[1,2,3]", "[]", "\"x\""] {
+            let json = format!(r#"{{"bands":{bands}}}"#);
+            let eq: EqualizerSettings = serde_json::from_str(&json).unwrap();
+            assert_eq!(eq.bands, [0.0; EQ_BAND_COUNT], "{bands}");
+        }
+    }
+
+    #[test]
+    fn missing_bands_default_flat() {
+        let eq: EqualizerSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(eq.bands, [0.0; EQ_BAND_COUNT]);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::AppConfig;
     use std::path::PathBuf;
@@ -1679,6 +1821,20 @@ mod tests {
             config.music_directory,
             vec![PathBuf::from("/music"), PathBuf::from("/archive")]
         );
+    }
+
+    #[test]
+    fn prefer_explicit_defaults_to_true() {
+        assert!(AppConfig::default().prefer_explicit);
+        // Old config files without the key keep the new default.
+        let config: AppConfig = serde_json::from_str("{}").unwrap();
+        assert!(config.prefer_explicit);
+    }
+
+    #[test]
+    fn prefer_explicit_can_be_turned_off() {
+        let config: AppConfig = serde_json::from_str(r#"{"prefer_explicit": false}"#).unwrap();
+        assert!(!config.prefer_explicit);
     }
 
     fn keys(c: &AppConfig) -> Vec<&str> {
@@ -1869,5 +2025,54 @@ mod tests {
         l.migrate_home_sections();
         assert_eq!(keys(&l)[2], "continue_listening");
         assert_eq!(keys(&l)[3], "listen_now");
+    }
+}
+
+#[cfg(test)]
+mod gapless_setting_tests {
+    use super::*;
+
+    #[test]
+    fn gapless_is_on_by_default() {
+        assert!(AppConfig::default().gapless);
+    }
+
+    #[test]
+    fn config_saved_before_the_setting_existed_gets_gapless_on() {
+        let c: AppConfig = serde_json::from_str("{}").expect("empty config parses");
+        assert!(c.gapless);
+    }
+
+    #[test]
+    fn explicit_off_survives_a_round_trip() {
+        let mut c = AppConfig::default();
+        c.gapless = false;
+        let json = serde_json::to_string(&c).expect("serializes");
+        let back: AppConfig = serde_json::from_str(&json).expect("parses");
+        assert!(!back.gapless);
+    }
+
+    #[test]
+    fn debug_output_lists_the_setting() {
+        assert!(format!("{:?}", AppConfig::default()).contains("gapless: true"));
+    }
+}
+
+#[cfg(test)]
+mod window_option_tests {
+    use super::AppConfig;
+
+    #[test]
+    fn tray_defaults_off_and_mini_player_defaults_on_top() {
+        let c = AppConfig::default();
+        assert!(!c.close_to_tray);
+        assert!(c.mini_player_on_top);
+    }
+
+    #[test]
+    fn old_config_without_window_options_gets_the_defaults() {
+        let c: AppConfig = serde_json::from_str("{}").expect("empty object deserializes");
+        assert!(!c.close_to_tray);
+        assert!(c.mini_player_on_top);
     }
 }

@@ -396,6 +396,7 @@ pub fn BottombarModern(
                     },
                     i { class: "fa-solid fa-share-nodes text-[10px]" }
                 }
+                crate::mini_player_button::MiniPlayerButton {}
                 button {
                     class: "w-7 h-7 flex items-center justify-center text-slate-500 hover:text-white transition-colors",
                     "aria-label": i18n::t("player_fullscreen"),

@@ -53,6 +53,23 @@ pub(crate) fn copy_to_clipboard(text: &str) {
     let _ = dioxus::document::eval(&js);
 }
 
+/// Small "E" tag next to the title of a YouTube Music track that carries
+/// YT's explicit badge. Empty for everything else, so call sites can place it
+/// unconditionally.
+fn explicit_badge(track: &reader::models::Track) -> Element {
+    if !server::ytmusic::explicit::is_explicit_track(track) {
+        return rsx! {};
+    }
+    rsx! {
+        span {
+            class: "ml-1.5 shrink-0 inline-flex items-center justify-center rounded-sm text-[9px] font-bold leading-none px-1 py-[2px]",
+            style: "background: rgba(255,255,255,0.18); color: var(--color-white); opacity: 0.75;",
+            title: "Explicit",
+            "E"
+        }
+    }
+}
+
 pub(crate) fn share_to_musicbrainz(release_id: Option<String>, artist: String, title: String) {
     spawn(async move {
         if let Some(url) =
@@ -474,6 +491,7 @@ pub fn TrackRow(
                         ondoubleclick: move |evt| evt.stop_propagation(),
                         "{track.title}"
                     }
+                    {explicit_badge(&track)}
                     if is_downloaded {
                         i {
                             class: "fa-solid fa-arrow-down-to-line text-[9px] shrink-0",
@@ -772,6 +790,7 @@ pub fn TrackRow(
                     },
                     ondoubleclick: move |evt| evt.stop_propagation(),
                     "{track.title}"
+                    {explicit_badge(&track)}
                 }
             }
 

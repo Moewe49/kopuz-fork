@@ -525,6 +525,7 @@ pub fn MusicBrainzSettings(current: String, on_save: EventHandler<String>) -> El
                     class: "bg-transparent w-full px-3 py-2 text-sm text-white placeholder:text-white/50 outline-none",
                     placeholder: "{i18n::t(\"listenbrainz_token_placeholder\")}",
                     value: "{input()}",
+                    onkeydown: move |e| e.stop_propagation(),
                     oninput: move |evt| {
                         input.set(evt.value());
                         on_save.call(evt.value());
@@ -557,6 +558,7 @@ pub fn LastFmSettings(
                     class: "bg-transparent w-full px-3 py-2 text-sm text-white placeholder:text-white/50 outline-none",
                     placeholder: "{i18n::t(\"lastfm_api_key_placeholder\")}",
                     value: "{api_key_input()}",
+                    onkeydown: move |e| e.stop_propagation(),
                     oninput: move |evt| {
                         let value = evt.value();
                         api_key_input.set(value.clone());
@@ -574,6 +576,7 @@ pub fn LastFmSettings(
                     class: "bg-transparent w-full px-3 py-2 text-sm text-white placeholder:text-white/50 outline-none",
                     placeholder: "{i18n::t(\"lastfm_api_secret_placeholder\")}",
                     value: "{api_secret_input()}",
+                    onkeydown: move |e| e.stop_propagation(),
                     oninput: move |evt| {
                         api_secret_input.set(evt.value());
                         on_api_secret_save.call(evt.value());
@@ -695,7 +698,11 @@ fn eq_apply_drag(base: &EqualizerConfig, index: usize, y: f64) -> EqualizerConfi
     eq_apply_band_gain(base, index, eq_y_to_gain(y))
 }
 
-fn eq_interpolate_bands(from: [f32; 5], to: [f32; 5], progress: f32) -> [f32; 5] {
+fn eq_interpolate_bands(
+    from: [f32; config::EQ_BAND_COUNT],
+    to: [f32; config::EQ_BAND_COUNT],
+    progress: f32,
+) -> [f32; config::EQ_BAND_COUNT] {
     std::array::from_fn(|index| from[index] + (to[index] - from[index]) * progress)
 }
 
@@ -722,7 +729,8 @@ pub fn EqualizerPanel(
     on_preview: EventHandler<EqualizerConfig>,
     on_commit: EventHandler<EqualizerConfig>,
 ) -> Element {
-    const BAND_LABELS: [&str; 5] = ["60 Hz", "250 Hz", "1 kHz", "4 kHz", "12 kHz"];
+        const BAND_LABELS: [&str; config::EQ_BAND_COUNT] =
+            ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"];
 
     let config = use_context::<Signal<AppConfig>>();
     let mut draft = use_signal(|| current.clone());
@@ -1481,6 +1489,7 @@ pub fn RelaySetting(config: Signal<config::AppConfig>) -> Element {
                         class: "bg-transparent w-full px-3 py-2 text-sm text-white placeholder:text-white/50 outline-none",
                         placeholder: "ms-01:8484  or  paste a code",
                         value: "{url()}",
+                        onkeydown: move |e| e.stop_propagation(),
                         oninput: move |evt| take_url_input(evt.value()),
                     }
                 }
@@ -1494,6 +1503,7 @@ pub fn RelaySetting(config: Signal<config::AppConfig>) -> Element {
                         placeholder: "shared secret",
                         value: "{token()}",
                         r#type: if show_token() { "text" } else { "password" },
+                        onkeydown: move |e| e.stop_propagation(),
                         oninput: move |evt| {
                             token.set(evt.value());
                             config.write().relay_token = evt.value().trim().to_string();

@@ -230,6 +230,8 @@ pub struct ProfileListening {
     pub recently_played: Vec<String>,
     #[serde(default)]
     pub recently_played_server: Vec<String>,
+    #[serde(default)]
+    pub smart_playlists: Vec<crate::smart_playlist::SmartPlaylist>,
 }
 
 /// The `AppConfig` fields that belong to a profile, as one bundle.
@@ -261,6 +263,7 @@ impl AppConfig {
                 play_history: self.play_history.clone(),
                 recently_played: self.recently_played.clone(),
                 recently_played_server: self.recently_played_server.clone(),
+                smart_playlists: self.smart_playlists.clone(),
             },
         }
     }
@@ -287,6 +290,7 @@ impl AppConfig {
             play_history: listening.play_history,
             recently_played: listening.recently_played,
             recently_played_server: listening.recently_played_server,
+            smart_playlists: listening.smart_playlists,
             ..self
         }
     }

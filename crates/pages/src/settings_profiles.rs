@@ -254,13 +254,16 @@ pub fn ProfileSettings() -> Element {
                                                             }
                                                         });
                                                     },
-                                                    onkeydown: move |e| match e.key() {
-                                                        Key::Enter => commit_rename(),
-                                                        Key::Escape => {
-                                                            renaming.set(None);
-                                                            error.set(None);
+                                                    onkeydown: move |e| {
+                                                        e.stop_propagation();
+                                                        match e.key() {
+                                                            Key::Enter => commit_rename(),
+                                                            Key::Escape => {
+                                                                renaming.set(None);
+                                                                error.set(None);
+                                                            }
+                                                            _ => {}
                                                         }
-                                                        _ => {}
                                                     },
                                                 }
                                                 button {
@@ -345,13 +348,16 @@ pub fn ProfileSettings() -> Element {
                             autofocus: true,
                             value: "{draft}",
                             oninput: move |e| new_local.set(Some(e.value())),
-                            onkeydown: move |e| match e.key() {
-                                Key::Enter => commit_new_local(),
-                                Key::Escape => {
-                                    new_local.set(None);
-                                    error.set(None);
+                            onkeydown: move |e| {
+                                e.stop_propagation();
+                                match e.key() {
+                                    Key::Enter => commit_new_local(),
+                                    Key::Escape => {
+                                        new_local.set(None);
+                                        error.set(None);
+                                    }
+                                    _ => {}
                                 }
-                                _ => {}
                             },
                         }
                         button { class: BUTTON, onclick: move |_| commit_new_local(), "{i18n::t(\"create\")}" }

@@ -810,6 +810,16 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                             }
                         }
                         SettingItem {
+                            title: i18n::t("prefer_explicit"),
+                            control: rsx! {
+                                ToggleSetting {
+                                    enabled: config.read().prefer_explicit,
+                                    on_change: move |val| config.write().prefer_explicit = val,
+                                }
+                            }
+                        }
+                        p { class: "text-xs text-white/50 -mt-2", "{i18n::t(\"prefer_explicit_description\")}" }
+                        SettingItem {
                             title: i18n::t("autoradio_setting"),
                             control: rsx! {
                                 ToggleSetting {
@@ -900,6 +910,29 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                                 }
                                             }
                                         }
+                                    }
+                                }
+                            }
+                        }
+                        if cfg!(any(target_os = "linux", target_os = "windows", target_os = "macos")) {
+                            SettingItem {
+                                title: i18n::t("close_to_tray"),
+                                control: rsx! {
+                                    ToggleSetting {
+                                        enabled: config.read().close_to_tray,
+                                        on_change: move |val| config.write().close_to_tray = val,
+                                    }
+                                }
+                            }
+                            if cfg!(target_os = "linux") {
+                                p { class: "text-white/50 text-xs -mt-1 mb-2", "{i18n::t(\"close_to_tray_linux_hint\")}" }
+                            }
+                            SettingItem {
+                                title: i18n::t("mini_player_on_top"),
+                                control: rsx! {
+                                    ToggleSetting {
+                                        enabled: config.read().mini_player_on_top,
+                                        on_change: move |val| config.write().mini_player_on_top = val,
                                     }
                                 }
                             }
@@ -1299,6 +1332,19 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                     span {
                                         class: "text-xs font-mono text-white/80 w-16 text-right",
                                         "{crossfade_label}"
+                                    }
+                                }
+                            }
+                        }
+                        // The native engine chains local tracks itself; Android plays
+                        // through ExoPlayer, which is gapless already.
+                        if !cfg!(target_os = "android") {
+                            SettingItem {
+                                title: i18n::t("gapless"),
+                                control: rsx! {
+                                    ToggleSetting {
+                                        enabled: config.read().gapless,
+                                        on_change: move |val| config.write().gapless = val,
                                     }
                                 }
                             }

@@ -82,9 +82,9 @@ fn apply_channel_mode_in_place(samples: &mut [f32], channels: usize, mode: Chann
 }
 
 #[cfg(target_arch = "wasm32")]
-const WEB_EQ_BAND_FREQUENCIES: [f32; 5] = [60.0, 250.0, 1_000.0, 4_000.0, 12_000.0];
+const WEB_EQ_BAND_FREQUENCIES: [f32; config::EQ_BAND_COUNT] = config::EQ_FREQUENCIES;
 #[cfg(target_arch = "wasm32")]
-const WEB_EQ_BAND_Q: [f32; 5] = [0.9, 1.0, 1.0, 0.9, 0.8];
+const WEB_EQ_BAND_Q: [f32; config::EQ_BAND_COUNT] = [1.41; config::EQ_BAND_COUNT];
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::eq::Equalizer;
@@ -96,7 +96,9 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 #[cfg(not(target_arch = "wasm32"))]
 use rb::{RB, RbConsumer, RbInspector, RbProducer, SpscRb};
 #[cfg(not(target_arch = "wasm32"))]
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use crate::gapless::{BoundaryTracker, consumed_samples, samples_to_micros};
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Arc, Mutex};
 #[cfg(target_arch = "wasm32")]
@@ -111,7 +113,7 @@ use symphonia::core::codecs::registry::RegisterableAudioDecoder;
 #[cfg(not(target_arch = "wasm32"))]
 use symphonia::core::formats::probe::Hint;
 #[cfg(not(target_arch = "wasm32"))]
-use symphonia::core::formats::{FormatOptions, SeekMode, SeekTo};
+use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
 #[cfg(not(target_arch = "wasm32"))]
 use symphonia::core::io::MediaSourceStream;
 #[cfg(not(target_arch = "wasm32"))]
@@ -132,6 +134,85 @@ struct PlaybackState {
 struct CrossfadeState {
     total_frames: u64,
     progress_frames: u64,
+}
+
+/// The track queued behind the one that is playing, waiting for the decoder thread.
+#[cfg(not(target_arch = "wasm32"))]
+struct QueuedNext {
+    source: Box<dyn symphonia::core::io::MediaSource>,
+    hint: Hint,
+    meta: NowPlayingMeta,
+    /// Linear ReplayGain factor, kept current by `set_replay_gain` while queued.
+    gain: f32,
+}
+
+/// Gapless state shared between [`Player`] and the decoder thread of one session.
+///
+/// The decoder thread chains the queued track into the same ring buffer at natural EOF
+/// and records where it starts (`boundaries`); once playback has consumed that many
+/// samples it commits the change (position, `now_playing`, `advanced`).
+#[cfg(not(target_arch = "wasm32"))]
+struct GaplessShared {
+    next: Mutex<Option<QueuedNext>>,
+    /// Track changes already written into the ring buffer but not yet played.
+    boundaries: Mutex<BoundaryTracker<NowPlayingMeta>>,
+    /// Committed track changes the controller has not picked up yet.
+    advanced: AtomicUsize,
+    /// The session was replaced or handed to a crossfade; the decoder must not touch
+    /// the shared position / metadata any more.
+    detached: AtomicBool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl GaplessShared {
+    fn new() -> Self {
+        Self {
+            next: Mutex::new(None),
+            boundaries: Mutex::new(BoundaryTracker::new()),
+            advanced: AtomicUsize::new(0),
+            detached: AtomicBool::new(false),
+        }
+    }
+
+    /// Drops the queued track; true when there was one.
+    fn clear_next(&self) -> bool {
+        self.next
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .is_some()
+    }
+
+    fn is_detached(&self) -> bool {
+        self.detached.load(Ordering::Acquire)
+    }
+
+    /// Cuts the session loose: nothing queued, nothing pending, no further commits.
+    fn detach(&self) {
+        self.detached.store(true, Ordering::Release);
+        self.clear_next();
+        // Taking the boundaries lock waits out a commit already in flight.
+        self.boundaries
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+
+    fn boundaries_pending(&self) -> usize {
+        self.boundaries
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .len()
+    }
+
+    fn has_pending(&self) -> bool {
+        self.next
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+            || self.boundaries_pending() > 0
+            || self.advanced.load(Ordering::Acquire) > 0
+    }
 }
 
 /// State the audio callback reads; kept so the stream can be rebuilt on a new device.
@@ -165,15 +246,19 @@ pub struct Player {
     fading_consumer: Arc<Mutex<Option<Arc<Mutex<rb::Consumer<f32>>>>>>,
     crossfade_state: Arc<Mutex<Option<CrossfadeState>>>,
     ring_buf_consumer: Option<Arc<Mutex<rb::Consumer<f32>>>>,
-    ring_buf: Option<SpscRb<f32>>,
+    ring_buf: Option<Arc<SpscRb<f32>>>,
     decoder_handle: Option<std::thread::JoinHandle<()>>,
     fading_session_state: Arc<Mutex<Option<Arc<Mutex<PlaybackState>>>>>,
-    fading_ring_buf: Option<SpscRb<f32>>,
+    fading_ring_buf: Option<Arc<SpscRb<f32>>>,
     fading_decoder_handle: Option<std::thread::JoinHandle<()>>,
 
-    now_playing: Option<NowPlayingMeta>,
+    /// Shared with the decoder thread, which swaps it at a gapless track change.
+    now_playing: Arc<Mutex<Option<NowPlayingMeta>>>,
     position_micros: Arc<AtomicU64>,
     finish_callback: Option<Arc<dyn Fn() + Send + Sync + 'static>>,
+    advanced_callback: Option<Arc<dyn Fn() + Send + Sync + 'static>>,
+    /// Gapless state of the active session (`None` while idle).
+    gapless: Option<Arc<GaplessShared>>,
 
     position_thread_handle: Option<std::thread::JoinHandle<()>>,
     position_thread_stop: Arc<AtomicBool>,
@@ -514,9 +599,11 @@ impl Player {
             fading_session_state,
             fading_ring_buf: None,
             fading_decoder_handle: None,
-            now_playing: None,
+            now_playing: Arc::new(Mutex::new(None)),
             position_micros,
             finish_callback: None,
+            advanced_callback: None,
+            gapless: None,
             position_thread_handle: None,
             position_thread_stop: Arc::default(),
             equalizer,
@@ -543,6 +630,14 @@ impl Player {
     /// on the Dioxus event loop being active.
     pub fn set_finish_callback(&mut self, f: impl Fn() + Send + Sync + 'static) {
         self.finish_callback = Some(Arc::new(f));
+    }
+
+    /// Register a callback that fires (from the decoder thread) when playback crosses
+    /// into a track that was chained gaplessly via [`Player::queue_next`]. The finish
+    /// callback does NOT fire for such a transition. Like the finish callback it should
+    /// only wake the controller; pick the change up with [`Player::take_track_advanced`].
+    pub fn set_track_advanced_callback(&mut self, f: impl Fn() + Send + Sync + 'static) {
+        self.advanced_callback = Some(Arc::new(f));
     }
 
     /// Ring buffer length between the decoder thread and the audio callback.
@@ -581,42 +676,30 @@ impl Player {
 
         // Ring buffer between the decoder thread and the audio callback (see RING_BUF_SECONDS).
         let ring_buf_size = device_sample_rate as usize * channels * Self::RING_BUF_SECONDS;
-        let ring_buf = SpscRb::new(ring_buf_size);
+        let ring_buf = Arc::new(SpscRb::new(ring_buf_size));
         let (producer, consumer) = (ring_buf.producer(), ring_buf.consumer());
         let consumer = Arc::new(Mutex::new(consumer));
         self.ring_buf_consumer = Some(consumer.clone());
-        self.ring_buf = Some(ring_buf);
+        self.ring_buf = Some(ring_buf.clone());
         if let Ok(mut active_consumer) = self.active_consumer.lock() {
             *active_consumer = Some(consumer);
         }
 
         self.start_position_thread();
 
-        let decoder_state = self.state.clone();
-        let decoder_channels = channels;
-        let decoder_sample_rate = device_sample_rate;
-        let finish_cb = self.finish_callback.clone();
         let gain = self.new_gain_session(&meta);
+        let ctx = self.new_decoder_ctx(self.state.clone(), ring_buf, gain);
 
         if let Ok(mut eq) = self.equalizer.lock() {
             eq.update_output_format(device_sample_rate, channels);
         }
 
         let handle = std::thread::spawn(move || {
-            Self::decoder_thread(
-                source,
-                hint,
-                producer,
-                decoder_state,
-                decoder_channels,
-                decoder_sample_rate,
-                finish_cb,
-                gain,
-            );
+            Self::decoder_thread(source, hint, producer, ctx);
         });
         self.decoder_handle = Some(handle);
 
-        self.now_playing = Some(meta);
+        self.set_now_playing(Some(meta));
         self.play_output_stream();
 
         self.update_now_playing_system();
@@ -632,6 +715,8 @@ impl Player {
         duration: Duration,
     ) -> Result<(), String> {
         self.cleanup_finished_fading_session();
+        // A queued gapless track must not chain into the session that is about to fade.
+        let _ = self.clear_queued_next();
 
         if duration.is_zero()
             || self.ring_buf_consumer.is_none()
@@ -646,6 +731,9 @@ impl Player {
 
         let previous_volume = { self.state.lock().unwrap_or_else(|e| e.into_inner()).volume };
         let old_state = self.state.clone();
+        if let Some(old_gapless) = self.gapless.take() {
+            old_gapless.detach();
+        }
         let old_consumer = self.ring_buf_consumer.take();
         let old_ring_buf = self.ring_buf.take();
         let old_decoder_handle = self.decoder_handle.take();
@@ -678,11 +766,11 @@ impl Player {
         let device_sample_rate = self.stream_config.sample_rate;
         // Ring buffer between the decoder thread and the audio callback (see RING_BUF_SECONDS).
         let ring_buf_size = device_sample_rate as usize * channels * Self::RING_BUF_SECONDS;
-        let ring_buf = SpscRb::new(ring_buf_size);
+        let ring_buf = Arc::new(SpscRb::new(ring_buf_size));
         let (producer, consumer) = (ring_buf.producer(), ring_buf.consumer());
         let consumer = Arc::new(Mutex::new(consumer));
         self.ring_buf_consumer = Some(consumer.clone());
-        self.ring_buf = Some(ring_buf);
+        self.ring_buf = Some(ring_buf.clone());
         if let Ok(mut active_consumer) = self.active_consumer.lock() {
             *active_consumer = Some(consumer);
         }
@@ -696,26 +784,17 @@ impl Player {
 
         self.start_position_thread();
 
-        let finish_cb = self.finish_callback.clone();
         let gain = self.new_gain_session(&meta);
+        let ctx = self.new_decoder_ctx(new_state, ring_buf, gain);
         if let Ok(mut eq) = self.equalizer.lock() {
             eq.update_output_format(device_sample_rate, channels);
         }
 
         let handle = std::thread::spawn(move || {
-            Self::decoder_thread(
-                source,
-                hint,
-                producer,
-                new_state,
-                channels,
-                device_sample_rate,
-                finish_cb,
-                gain,
-            );
+            Self::decoder_thread(source, hint, producer, ctx);
         });
         self.decoder_handle = Some(handle);
-        self.now_playing = Some(meta);
+        self.set_now_playing(Some(meta));
         self.play_output_stream();
         self.update_now_playing_system();
 
@@ -782,7 +861,7 @@ impl Player {
 
     fn spawn_cleanup(
         decoder_handle: Option<std::thread::JoinHandle<()>>,
-        ring_buf: Option<SpscRb<f32>>,
+        ring_buf: Option<Arc<SpscRb<f32>>>,
         position_handle: Option<std::thread::JoinHandle<()>>,
     ) {
         if decoder_handle.is_none() && ring_buf.is_none() && position_handle.is_none() {
@@ -822,216 +901,124 @@ impl Player {
         Self::spawn_cleanup(fading_decoder_handle, fading_ring_buf, None);
     }
 
+    /// Context for a new decoder session; also creates the session's gapless state.
+    fn new_decoder_ctx(
+        &mut self,
+        state: Arc<Mutex<PlaybackState>>,
+        ring: Arc<SpscRb<f32>>,
+        replay_gain: Arc<AtomicU32>,
+    ) -> DecoderCtx {
+        let gapless = Arc::new(GaplessShared::new());
+        self.gapless = Some(gapless.clone());
+        DecoderCtx {
+            state,
+            target_channels: self.stream_config.channels as usize,
+            target_sample_rate: self.stream_config.sample_rate,
+            finish_cb: self.finish_callback.clone(),
+            advanced_cb: self.advanced_callback.clone(),
+            replay_gain,
+            gapless,
+            ring,
+            position_micros: self.position_micros.clone(),
+            now_playing: self.now_playing.clone(),
+        }
+    }
+
+    fn set_now_playing(&self, meta: Option<NowPlayingMeta>) {
+        *self.now_playing.lock().unwrap_or_else(|e| e.into_inner()) = meta;
+    }
+
+    /// Queue `source` to start the moment the current track ends, with no gap: the
+    /// decoder thread opens it at natural EOF and keeps writing into the same ring
+    /// buffer. Replaces a previously queued track. The finish callback does not fire for
+    /// this transition; [`Player::set_track_advanced_callback`] does instead.
+    ///
+    /// Fails when nothing is playing (or the session already reached its end).
+    pub fn queue_next(
+        &self,
+        source: Box<dyn symphonia::core::io::MediaSource>,
+        meta: NowPlayingMeta,
+        hint: Hint,
+    ) -> Result<(), String> {
+        let gapless = self
+            .gapless
+            .clone()
+            .ok_or_else(|| "no active playback session".to_string())?;
+        let alive = self
+            .decoder_handle
+            .as_ref()
+            .is_some_and(|h| !h.is_finished())
+            && !self.state.lock().unwrap_or_else(|e| e.into_inner()).finished;
+        if !alive || gapless.is_detached() {
+            return Err("playback session already ended".to_string());
+        }
+        let gain = self
+            .replay_gain_settings
+            .linear_gain(meta.replay_gain, meta.album_context);
+        *gapless.next.lock().unwrap_or_else(|e| e.into_inner()) = Some(QueuedNext {
+            source,
+            hint,
+            meta,
+            gain,
+        });
+        Ok(())
+    }
+
+    /// Drops a track queued with [`Player::queue_next`] that the decoder has not opened
+    /// yet; returns whether there was one. Once the decoder chained it (up to ~2 s
+    /// before it becomes audible) it can no longer be retracted.
+    pub fn clear_queued_next(&self) -> bool {
+        self.gapless.as_ref().is_some_and(|g| g.clear_next())
+    }
+
+    /// True while a gapless transition is pending: a track is queued, chained but not
+    /// yet audible, or committed but not yet picked up by [`Player::take_track_advanced`].
+    pub fn has_queued_next(&self) -> bool {
+        let finished = self.state.lock().unwrap_or_else(|e| e.into_inner()).finished;
+        !finished && self.gapless.as_ref().is_some_and(|g| g.has_pending())
+    }
+
+    /// Number of gapless track changes since the last call (normally 0 or 1). On a
+    /// change it also refreshes the system media info for the new track.
+    pub fn take_track_advanced(&self) -> usize {
+        let Some(gapless) = &self.gapless else {
+            return 0;
+        };
+        let advanced = gapless.advanced.swap(0, Ordering::AcqRel);
+        if advanced > 0 {
+            self.update_now_playing_system();
+        }
+        advanced
+    }
+
+    /// ReplayGain inputs of the track the decoder is writing right now: the newest
+    /// chained track while a transition is pending, else the playing one.
+    fn decoding_gain_inputs(&self) -> Option<(ReplayGainInfo, bool)> {
+        if let Some(gapless) = &self.gapless {
+            let boundaries = gapless.boundaries.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(newest) = boundaries.newest() {
+                return Some((newest.replay_gain, newest.album_context));
+            }
+        }
+        self.now_playing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|m| (m.replay_gain, m.album_context))
+    }
+
     fn decoder_thread(
         source: Box<dyn symphonia::core::io::MediaSource>,
         hint: Hint,
         producer: rb::Producer<f32>,
-        state: Arc<Mutex<PlaybackState>>,
-        target_channels: usize,
-        target_sample_rate: u32,
-        finish_cb: Option<Arc<dyn Fn() + Send + Sync + 'static>>,
-        replay_gain: Arc<AtomicU32>,
+        ctx: DecoderCtx,
     ) {
-        let mss = MediaSourceStream::new(source, Default::default());
-
-        let finish_natural = |state: &Arc<Mutex<PlaybackState>>| {
-            state.lock().unwrap_or_else(|e| e.into_inner()).finished = true;
-            if let Some(cb) = &finish_cb {
-                cb();
-            }
-            // Android: wake the background player loop immediately so auto-advance fires
-            // without waiting for the next poll tick — this lets the loop sleep on a long
-            // idle interval instead of busy-polling while the app is backgrounded.
-            #[cfg(target_os = "android")]
-            {
-                systemint::bg_wake();
-                systemint::wake_run_loop();
-            }
-        };
-
-        let mut format = match symphonia::default::get_probe().probe(
-            &hint,
-            mss,
-            FormatOptions::default(),
-            MetadataOptions::default(),
-        ) {
-            Ok(f) => f,
-            Err(e) => {
-                eprintln!("symphonia probe error: {}", e);
-                finish_natural(&state);
-                return;
-            }
-        };
-
-        let track = match format
-            .tracks()
-            .iter()
-            .find(|t| t.codec_params.as_ref().and_then(|p| p.audio()).is_some())
-        {
-            Some(t) => t,
-            None => {
-                eprintln!("no supported audio tracks found");
-                finish_natural(&state);
-                return;
-            }
-        };
-
-        let track_id = track.id;
-        // YouTube Music WebM/Opus streams reach the codec layer with
-        // channels empty — symphonia's matroska demuxer doesn't always
-        // propagate it, and both the built-in Opus decoder and the
-        // libopus adapter then bail with "channels required." Parse
-        // OpusHead from extra_data, or fall back to stereo at 48 kHz.
-        let mut audio_params = track
-            .codec_params
-            .as_ref()
-            .and_then(|p| p.audio())
-            .cloned()
-            .unwrap();
-        if audio_params.channels.is_none() {
-            let ch = audio_params
-                .extra_data
-                .as_deref()
-                .and_then(parse_opushead_channels)
-                .unwrap_or(2);
-            audio_params.channels = Some(symphonia::core::audio::Channels::Discrete(ch as u16));
-            if audio_params.sample_rate.is_none() {
-                audio_params.sample_rate = Some(48_000);
-            }
+        DecoderRun {
+            ctx,
+            producer,
+            written: 0,
         }
-        let source_sample_rate = audio_params.sample_rate.unwrap_or(target_sample_rate);
-
-        let mut decoder: Box<dyn AudioDecoder> = match symphonia::default::get_codecs()
-            .make_audio_decoder(&audio_params, &AudioDecoderOptions::default())
-        {
-            Ok(d) => d,
-            Err(_) => match symphonia_adapter_libopus::OpusDecoder::try_registry_new(
-                &audio_params,
-                &AudioDecoderOptions::default(),
-            ) {
-                Ok(d) => d,
-                Err(e) => {
-                    eprintln!("symphonia codec error: {}", e);
-                    finish_natural(&state);
-                    return;
-                }
-            },
-        };
-
-        loop {
-            {
-                let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
-                if st.stopped {
-                    st.finished = true;
-                    return;
-                }
-
-                if let Some(seek_time) = st.seek_to.take() {
-                    let time = Time::try_from_secs_f64(seek_time.as_secs_f64()).unwrap_or_default();
-                    let seek_to = SeekTo::Time {
-                        time,
-                        track_id: Some(track_id),
-                    };
-                    drop(st);
-                    let seek_result =
-                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            format.seek(SeekMode::Coarse, seek_to)
-                        }));
-                    match seek_result {
-                        Ok(Ok(_)) => decoder.reset(),
-                        Ok(Err(e)) => eprintln!("seek error: {}", e),
-                        Err(_) => {
-                            eprintln!(
-                                "seek panicked inside symphonia demuxer; continuing playback"
-                            );
-                            decoder.reset();
-                        }
-                    }
-                    continue;
-                }
-
-                while st.paused && !st.stopped {
-                    drop(st);
-                    std::thread::sleep(Duration::from_millis(10));
-                    st = state.lock().unwrap_or_else(|e| e.into_inner());
-                }
-                if st.stopped {
-                    st.finished = true;
-                    return;
-                }
-            }
-
-            let packet = match format.next_packet() {
-                Ok(Some(p)) => p,
-                Ok(None) => {
-                    // Natural end of track — fire the finish callback.
-                    finish_natural(&state);
-                    return;
-                }
-                Err(symphonia::core::errors::Error::IoError(ref e))
-                    if e.kind() == std::io::ErrorKind::UnexpectedEof =>
-                {
-                    finish_natural(&state);
-                    return;
-                }
-                Err(symphonia::core::errors::Error::ResetRequired) => {
-                    decoder.reset();
-                    continue;
-                }
-                Err(e) => {
-                    eprintln!("format error: {}", e);
-                    finish_natural(&state);
-                    return;
-                }
-            };
-
-            if packet.track_id != track_id {
-                continue;
-            }
-
-            let decoded = match decoder.decode(&packet) {
-                Ok(d) => d,
-                Err(symphonia::core::errors::Error::DecodeError(e)) => {
-                    eprintln!("decode error: {}", e);
-                    continue;
-                }
-                Err(e) => {
-                    eprintln!("fatal decode error: {}", e);
-                    finish_natural(&state);
-                    return;
-                }
-            };
-
-            let mut samples = Self::audio_buf_to_f32_interleaved(
-                &decoded,
-                target_channels,
-                source_sample_rate,
-                target_sample_rate,
-            );
-            // Applied before the ring buffer so a crossfading session keeps its own gain
-            // and the user volume stays untouched. A settings change reaches the audio
-            // only once the ~2 s already buffered has drained.
-            crate::replaygain::apply_gain(
-                &mut samples,
-                f32::from_bits(replay_gain.load(Ordering::Relaxed)),
-            );
-
-            let mut offset = 0;
-            while offset < samples.len() {
-                {
-                    let st = state.lock().unwrap_or_else(|e| e.into_inner());
-                    if st.stopped {
-                        return;
-                    }
-                }
-                match producer.write(&samples[offset..]) {
-                    Ok(written) => offset += written,
-                    Err(_) => {
-                        std::thread::sleep(Duration::from_millis(5));
-                    }
-                }
-            }
-        }
+        .run(source, hint);
     }
 
     fn audio_buf_to_f32_interleaved(
@@ -1152,15 +1139,16 @@ impl Player {
     #[cfg(not(target_os = "android"))]
     fn seek_local(&mut self, time: Duration) {
         const END_GUARD: Duration = Duration::from_millis(2000);
-        let time = if let Some(meta) = &self.now_playing {
-            if meta.duration > END_GUARD {
-                let max = meta.duration - END_GUARD;
-                if time > max { max } else { time }
-            } else {
-                Duration::ZERO
-            }
-        } else {
-            time
+        let duration = self
+            .now_playing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|meta| meta.duration);
+        let time = match duration {
+            Some(duration) if duration > END_GUARD => time.min(duration - END_GUARD),
+            Some(_) => Duration::ZERO,
+            None => time,
         };
 
         // The decoder thread has already returned (natural end / fatal error): nothing
@@ -1173,6 +1161,19 @@ impl Player {
         {
             return;
         }
+
+        // The decoder already chained the next track behind this one (up to ~2 s before
+        // it becomes audible): a seek aimed at the old track would land in the new one.
+        if self
+            .gapless
+            .as_ref()
+            .is_some_and(|g| g.boundaries_pending() > 0)
+        {
+            return;
+        }
+        // Seeking flushes the ring; a queued next track is re-queued by the controller
+        // once the new position is close to the end again.
+        let _ = self.clear_queued_next();
 
         self.stop_fading_session();
         {
@@ -1221,7 +1222,7 @@ impl Player {
 
     pub fn stop(&mut self) {
         self.stop_internal();
-        self.now_playing = None;
+        self.set_now_playing(None);
         // Tear down the Android foreground service + media notification so the OS can
         // reclaim the process; otherwise the dismissed-notification state lingers.
         #[cfg(target_os = "android")]
@@ -1253,6 +1254,9 @@ impl Player {
             *active_consumer = None;
         }
         self.ring_buf_consumer = None;
+        if let Some(gapless) = self.gapless.take() {
+            gapless.detach();
+        }
         let ring_buf = self.ring_buf.take();
         let decoder_handle = self.decoder_handle.take();
         let position_handle = self.position_thread_handle.take();
@@ -1281,86 +1285,473 @@ impl Player {
 
     pub fn set_replay_gain(&mut self, settings: ReplayGainSettings) {
         self.replay_gain_settings = settings;
-        if let (Some(cell), Some(meta)) = (&self.current_gain, &self.now_playing) {
-            let gain = settings.linear_gain(meta.replay_gain, meta.album_context);
+        if let Some(gapless) = &self.gapless
+            && let Some(queued) = gapless
+                .next
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_mut()
+        {
+            queued.gain = settings.linear_gain(queued.meta.replay_gain, queued.meta.album_context);
+        }
+        if let (Some(cell), Some((info, album_context))) =
+            (&self.current_gain, self.decoding_gain_inputs())
+        {
+            let gain = settings.linear_gain(info, album_context);
             cell.store(gain.to_bits(), Ordering::Relaxed);
         }
     }
 
     pub fn update_metadata(&mut self, mut meta: NowPlayingMeta) {
         // Same track, refreshed display info: keep the gain inputs of the live session.
-        if let Some(prev) = &self.now_playing {
+        if let Some(prev) = self
+            .now_playing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
             meta.replay_gain = prev.replay_gain;
             meta.album_context = prev.album_context;
         }
-        self.now_playing = Some(meta);
+        self.set_now_playing(Some(meta));
         self.update_now_playing_system();
     }
 
     fn update_now_playing_system(&self) {
-        #[cfg(target_os = "macos")]
-        if let Some(meta) = &self.now_playing {
-            systemint::update_now_playing(
-                &meta.title,
-                &meta.artist,
-                &meta.album,
-                meta.duration.as_secs_f64(),
-                self.get_position().as_secs_f64(),
-                !self.is_paused(),
-                meta.artwork.as_deref(),
-            );
-        }
-
-        #[cfg(target_os = "linux")]
-        if let Some(meta) = &self.now_playing {
-            systemint::update_now_playing(
-                &meta.title,
-                &meta.artist,
-                &meta.album,
-                meta.duration.as_secs_f64(),
-                self.get_position().as_secs_f64(),
-                !self.is_paused(),
-                meta.artwork.as_deref(),
-            );
-        }
-
-        #[cfg(target_os = "windows")]
-        if let Some(meta) = &self.now_playing {
-            systemint::update_now_playing(
-                &meta.title,
-                &meta.artist,
-                &meta.album,
-                meta.duration.as_secs_f64(),
-                self.get_position().as_secs_f64(),
-                !self.is_paused(),
-                meta.artwork.as_deref(),
-            );
-        }
-
-        #[cfg(target_os = "android")]
-        if let Some(meta) = &self.now_playing {
-            systemint::update_now_playing(
-                &meta.title,
-                &meta.artist,
-                &meta.album,
-                meta.duration.as_secs_f64(),
-                self.get_position().as_secs_f64(),
-                !self.is_paused(),
-                meta.artwork.as_deref(),
-            );
+        #[cfg(any(
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "windows",
+            target_os = "android"
+        ))]
+        {
+            // Position and play state first: both take their own locks.
+            let position = self.get_position().as_secs_f64();
+            let playing = !self.is_paused();
+            let now_playing = self.now_playing.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(meta) = now_playing.as_ref() {
+                systemint::update_now_playing(
+                    &meta.title,
+                    &meta.artist,
+                    &meta.album,
+                    meta.duration.as_secs_f64(),
+                    position,
+                    playing,
+                    meta.artwork.as_deref(),
+                );
+            }
         }
     }
 
     pub fn get_position(&self) -> Duration {
         let raw = Duration::from_micros(self.position_micros.load(Ordering::Relaxed));
 
-        if let Some(meta) = &self.now_playing
-            && meta.duration > Duration::ZERO
-            && raw > meta.duration
-        {
-            return meta.duration;
+        let duration = self
+            .now_playing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|meta| meta.duration);
+        match duration {
+            Some(duration) if duration > Duration::ZERO && raw > duration => duration,
+            _ => raw,
         }
-        raw
+    }
+}
+
+/// Everything the decoder thread needs besides the source and the ring producer.
+#[cfg(not(target_arch = "wasm32"))]
+struct DecoderCtx {
+    state: Arc<Mutex<PlaybackState>>,
+    target_channels: usize,
+    target_sample_rate: u32,
+    finish_cb: Option<Arc<dyn Fn() + Send + Sync + 'static>>,
+    advanced_cb: Option<Arc<dyn Fn() + Send + Sync + 'static>>,
+    /// Linear ReplayGain of the track being decoded (swapped at a gapless change).
+    replay_gain: Arc<AtomicU32>,
+    gapless: Arc<GaplessShared>,
+    /// Same ring the audio callback drains; only inspected, to count consumed samples.
+    ring: Arc<SpscRb<f32>>,
+    position_micros: Arc<AtomicU64>,
+    now_playing: Arc<Mutex<Option<NowPlayingMeta>>>,
+}
+
+/// One opened track: demuxer plus decoder.
+#[cfg(not(target_arch = "wasm32"))]
+struct TrackDecoder {
+    format: Box<dyn FormatReader>,
+    decoder: Box<dyn AudioDecoder>,
+    track_id: u32,
+    source_sample_rate: u32,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+enum TrackEnd {
+    /// The demuxer ran out of packets (natural end of the track).
+    Eof,
+    /// Unrecoverable demux/decode error.
+    Failed,
+    /// Playback was stopped; the session is being torn down.
+    Stopped,
+}
+
+/// Probes `source` and builds the decoder for its first audio track.
+///
+/// Encoder delay / padding trimming (LAME header, Opus pre-skip, Vorbis) is symphonia's
+/// `AudioDecoderOptions::gapless`; it is on by default but set explicitly because
+/// gapless playback depends on it.
+#[cfg(not(target_arch = "wasm32"))]
+fn open_track(
+    source: Box<dyn symphonia::core::io::MediaSource>,
+    hint: Hint,
+    target_sample_rate: u32,
+) -> Result<TrackDecoder, String> {
+    let mss = MediaSourceStream::new(source, Default::default());
+    let format = symphonia::default::get_probe()
+        .probe(
+            &hint,
+            mss,
+            FormatOptions::default(),
+            MetadataOptions::default(),
+        )
+        .map_err(|e| format!("symphonia probe error: {e}"))?;
+
+    let (track_id, mut audio_params) = format
+        .tracks()
+        .iter()
+        .find_map(|t| {
+            let params = t.codec_params.as_ref()?.audio()?;
+            Some((t.id, params.clone()))
+        })
+        .ok_or_else(|| "no supported audio tracks found".to_string())?;
+
+    // YouTube Music WebM/Opus streams reach the codec layer with
+    // channels empty — symphonia's matroska demuxer doesn't always
+    // propagate it, and both the built-in Opus decoder and the
+    // libopus adapter then bail with "channels required." Parse
+    // OpusHead from extra_data, or fall back to stereo at 48 kHz.
+    if audio_params.channels.is_none() {
+        let ch = audio_params
+            .extra_data
+            .as_deref()
+            .and_then(parse_opushead_channels)
+            .unwrap_or(2);
+        audio_params.channels = Some(symphonia::core::audio::Channels::Discrete(ch as u16));
+        if audio_params.sample_rate.is_none() {
+            audio_params.sample_rate = Some(48_000);
+        }
+    }
+    let source_sample_rate = audio_params.sample_rate.unwrap_or(target_sample_rate);
+
+    let options = AudioDecoderOptions::default().gapless(true);
+    let decoder: Box<dyn AudioDecoder> = match symphonia::default::get_codecs()
+        .make_audio_decoder(&audio_params, &options)
+    {
+        Ok(d) => d,
+        Err(_) => symphonia_adapter_libopus::OpusDecoder::try_registry_new(&audio_params, &options)
+            .map_err(|e| format!("symphonia codec error: {e}"))?,
+    };
+
+    Ok(TrackDecoder {
+        format,
+        decoder,
+        track_id,
+        source_sample_rate,
+    })
+}
+
+/// The decoder thread's loop: decodes the first track and any chained gaplessly behind it
+/// into one ring buffer.
+#[cfg(not(target_arch = "wasm32"))]
+struct DecoderRun {
+    ctx: DecoderCtx,
+    producer: rb::Producer<f32>,
+    /// Samples written into the ring since the session started (see `gapless`).
+    written: u64,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl DecoderRun {
+    fn run(&mut self, source: Box<dyn symphonia::core::io::MediaSource>, hint: Hint) {
+        let mut track = match open_track(source, hint, self.ctx.target_sample_rate) {
+            Ok(track) => track,
+            Err(e) => {
+                eprintln!("{e}");
+                self.finish_natural();
+                return;
+            }
+        };
+
+        loop {
+            match self.play_track(&mut track) {
+                TrackEnd::Stopped => return,
+                TrackEnd::Failed => {
+                    if self.drain_boundaries() {
+                        self.finish_natural();
+                    }
+                    return;
+                }
+                TrackEnd::Eof => match self.chain_next() {
+                    Some(next) => track = next,
+                    None => {
+                        // Natural end of the last track. Wait until playback reached every
+                        // track change already written, or the controller would see the
+                        // end of the old track while the new one is the one that ended.
+                        if self.drain_boundaries() {
+                            self.finish_natural();
+                        }
+                        return;
+                    }
+                },
+            }
+        }
+    }
+
+    fn finish_natural(&self) {
+        self.ctx
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .finished = true;
+        if let Some(cb) = &self.ctx.finish_cb {
+            cb();
+        }
+        // Android: wake the background player loop immediately so auto-advance fires
+        // without waiting for the next poll tick — this lets the loop sleep on a long
+        // idle interval instead of busy-polling while the app is backgrounded.
+        #[cfg(target_os = "android")]
+        {
+            systemint::bg_wake();
+            systemint::wake_run_loop();
+        }
+    }
+
+    /// Opens the queued next track, if any, and records where it starts. `None` means
+    /// there is nothing to chain (or it failed to open, in which case the normal finish
+    /// path lets the controller start it, and report the error, the usual way).
+    fn chain_next(&mut self) -> Option<TrackDecoder> {
+        if self.ctx.gapless.is_detached() {
+            return None;
+        }
+        let queued = self
+            .ctx
+            .gapless
+            .next
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()?;
+        let QueuedNext {
+            source,
+            hint,
+            meta,
+            gain,
+        } = queued;
+        let track = match open_track(source, hint, self.ctx.target_sample_rate) {
+            Ok(track) => track,
+            Err(e) => {
+                eprintln!("gapless: next track failed to open ({e}); falling back");
+                return None;
+            }
+        };
+        // The new gain applies from the first decoded packet on; audio of the old track
+        // already in the ring keeps the gain it was decoded with.
+        self.ctx.replay_gain.store(gain.to_bits(), Ordering::Relaxed);
+        self.ctx
+            .gapless
+            .boundaries
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(self.written, meta);
+        Some(track)
+    }
+
+    /// Commits every track change playback has reached: resets the position to the audio
+    /// already played of the new track, swaps `now_playing`, and wakes the controller.
+    fn poll_advance(&self) {
+        let gapless = &self.ctx.gapless;
+        let mut boundaries = gapless.boundaries.lock().unwrap_or_else(|e| e.into_inner());
+        if boundaries.is_empty() || gapless.is_detached() {
+            return;
+        }
+        let consumed = consumed_samples(self.written, self.ctx.ring.count() as u64);
+        let crossed = boundaries.take_crossed(consumed);
+        let Some(past) = crossed.last().map(|c| c.past) else {
+            return;
+        };
+        let advanced = crossed.len();
+        // Position first: with the new metadata already in place a stale, large position
+        // would be clamped to the new track's duration for an instant.
+        self.ctx.position_micros.store(
+            samples_to_micros(past, self.ctx.target_channels, self.ctx.target_sample_rate),
+            Ordering::Relaxed,
+        );
+        if let Some(newest) = crossed.into_iter().last() {
+            *self
+                .ctx
+                .now_playing
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = Some(newest.item);
+        }
+        gapless.advanced.fetch_add(advanced, Ordering::AcqRel);
+        drop(boundaries);
+        if let Some(cb) = &self.ctx.advanced_cb {
+            cb();
+        }
+    }
+
+    /// Waits until playback has reached every chained track. `false` when playback was
+    /// stopped meanwhile (the caller must not report a natural finish then).
+    fn drain_boundaries(&self) -> bool {
+        loop {
+            if self.ctx.gapless.boundaries_pending() == 0 {
+                return true;
+            }
+            if self
+                .ctx
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .stopped
+            {
+                return false;
+            }
+            self.poll_advance();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Writes all of `samples` into the ring, waiting for room. `false` on stop.
+    fn write_all(&mut self, samples: &[f32]) -> bool {
+        let mut offset = 0;
+        while offset < samples.len() {
+            if self
+                .ctx
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .stopped
+            {
+                return false;
+            }
+            match self.producer.write(&samples[offset..]) {
+                Ok(written) => {
+                    offset += written;
+                    self.written += written as u64;
+                }
+                Err(_) => {
+                    self.poll_advance();
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        }
+        true
+    }
+
+    /// Decodes `track` into the ring until it ends.
+    fn play_track(&mut self, track: &mut TrackDecoder) -> TrackEnd {
+        let state = self.ctx.state.clone();
+        loop {
+            self.poll_advance();
+            {
+                let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+                if st.stopped {
+                    st.finished = true;
+                    return TrackEnd::Stopped;
+                }
+
+                if let Some(seek_time) = st.seek_to.take() {
+                    if self.ctx.gapless.boundaries_pending() > 0 {
+                        // This thread already moved on to the next track while the old one
+                        // is still audible; a seek aimed at the old one would land in the
+                        // new one. `Player::seek` refuses these too; this covers the race.
+                        continue;
+                    }
+                    let time = Time::try_from_secs_f64(seek_time.as_secs_f64()).unwrap_or_default();
+                    let seek_to = SeekTo::Time {
+                        time,
+                        track_id: Some(track.track_id),
+                    };
+                    drop(st);
+                    let seek_result =
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            track.format.seek(SeekMode::Coarse, seek_to)
+                        }));
+                    match seek_result {
+                        Ok(Ok(_)) => track.decoder.reset(),
+                        Ok(Err(e)) => eprintln!("seek error: {}", e),
+                        Err(_) => {
+                            eprintln!(
+                                "seek panicked inside symphonia demuxer; continuing playback"
+                            );
+                            track.decoder.reset();
+                        }
+                    }
+                    continue;
+                }
+
+                while st.paused && !st.stopped {
+                    drop(st);
+                    std::thread::sleep(Duration::from_millis(10));
+                    st = state.lock().unwrap_or_else(|e| e.into_inner());
+                }
+                if st.stopped {
+                    st.finished = true;
+                    return TrackEnd::Stopped;
+                }
+            }
+
+            let packet = match track.format.next_packet() {
+                Ok(Some(p)) => p,
+                Ok(None) => return TrackEnd::Eof,
+                Err(symphonia::core::errors::Error::IoError(ref e))
+                    if e.kind() == std::io::ErrorKind::UnexpectedEof =>
+                {
+                    return TrackEnd::Eof;
+                }
+                Err(symphonia::core::errors::Error::ResetRequired) => {
+                    track.decoder.reset();
+                    continue;
+                }
+                Err(e) => {
+                    eprintln!("format error: {}", e);
+                    return TrackEnd::Failed;
+                }
+            };
+
+            if packet.track_id != track.track_id {
+                continue;
+            }
+
+            let decoded = match track.decoder.decode(&packet) {
+                Ok(d) => d,
+                Err(symphonia::core::errors::Error::DecodeError(e)) => {
+                    eprintln!("decode error: {}", e);
+                    continue;
+                }
+                Err(e) => {
+                    eprintln!("fatal decode error: {}", e);
+                    return TrackEnd::Failed;
+                }
+            };
+
+            let mut samples = Player::audio_buf_to_f32_interleaved(
+                &decoded,
+                self.ctx.target_channels,
+                track.source_sample_rate,
+                self.ctx.target_sample_rate,
+            );
+            // Applied before the ring buffer so a crossfading session keeps its own gain
+            // and the user volume stays untouched. A settings change reaches the audio
+            // only once the ~2 s already buffered has drained.
+            crate::replaygain::apply_gain(
+                &mut samples,
+                f32::from_bits(self.ctx.replay_gain.load(Ordering::Relaxed)),
+            );
+
+            if !self.write_all(&samples) {
+                return TrackEnd::Stopped;
+            }
+        }
     }
 }
 
@@ -1389,7 +1780,7 @@ pub struct Player {
     audio_context: web_sys::AudioContext,
     _source_node: web_sys::MediaElementAudioSourceNode,
     preamp_node: web_sys::GainNode,
-    eq_filters: [web_sys::BiquadFilterNode; 5],
+    eq_filters: [web_sys::BiquadFilterNode; config::EQ_BAND_COUNT],
     _channel_splitter: web_sys::ChannelSplitterNode,
     _channel_merger: web_sys::ChannelMergerNode,
     routing_gains: [[web_sys::GainNode; 2]; 2],
@@ -1548,7 +1939,7 @@ impl Player {
         let resolved_bands = if settings.enabled {
             settings.resolved_bands()
         } else {
-            [0.0; 5]
+            [0.0; config::EQ_BAND_COUNT]
         };
         let max_boost = resolved_bands
             .iter()
@@ -1613,5 +2004,349 @@ impl Player {
 impl Default for Player {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Decoder-thread tests: real symphonia decoding of in-memory WAVs into a real ring
+/// buffer, no audio device involved.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod gapless_tests {
+    use super::*;
+    use std::io::Cursor;
+    use std::time::Instant;
+
+    const RATE: u32 = 44_100;
+    const CHANNELS: usize = 2;
+
+    /// 16-bit PCM stereo WAV; frame `i` has both channels equal to `value(i)`.
+    fn wav(frames: usize, value: impl Fn(usize) -> i16) -> Vec<u8> {
+        let data_len = (frames * CHANNELS * 2) as u32;
+        let mut out = Vec::new();
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&(36 + data_len).to_le_bytes());
+        out.extend_from_slice(b"WAVEfmt ");
+        out.extend_from_slice(&16u32.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        out.extend_from_slice(&(CHANNELS as u16).to_le_bytes());
+        out.extend_from_slice(&RATE.to_le_bytes());
+        out.extend_from_slice(&(RATE * CHANNELS as u32 * 2).to_le_bytes());
+        out.extend_from_slice(&(CHANNELS as u16 * 2).to_le_bytes());
+        out.extend_from_slice(&16u16.to_le_bytes());
+        out.extend_from_slice(b"data");
+        out.extend_from_slice(&data_len.to_le_bytes());
+        for i in 0..frames {
+            for _ in 0..CHANNELS {
+                out.extend_from_slice(&value(i).to_le_bytes());
+            }
+        }
+        out
+    }
+
+    fn source(bytes: Vec<u8>) -> Box<dyn symphonia::core::io::MediaSource> {
+        Box::new(Cursor::new(bytes))
+    }
+
+    fn hint() -> Hint {
+        let mut hint = Hint::new();
+        hint.with_extension("wav");
+        hint
+    }
+
+    fn meta(title: &str) -> NowPlayingMeta {
+        NowPlayingMeta {
+            title: title.to_string(),
+            artist: String::new(),
+            album: String::new(),
+            duration: Duration::from_secs(1),
+            artwork: None,
+            replay_gain: Default::default(),
+            album_context: false,
+        }
+    }
+
+    struct Harness {
+        ctx: DecoderCtx,
+        producer: rb::Producer<f32>,
+        consumer: rb::Consumer<f32>,
+        finished: Arc<AtomicUsize>,
+        advanced: Arc<AtomicUsize>,
+    }
+
+    fn harness() -> Harness {
+        let ring = Arc::new(SpscRb::new(RATE as usize * CHANNELS * 10));
+        let (producer, consumer) = (ring.producer(), ring.consumer());
+        let finished = Arc::new(AtomicUsize::new(0));
+        let advanced = Arc::new(AtomicUsize::new(0));
+        let (f, a) = (finished.clone(), advanced.clone());
+        let ctx = DecoderCtx {
+            state: Arc::new(Mutex::new(PlaybackState {
+                paused: false,
+                stopped: false,
+                volume: 1.0,
+                seek_to: None,
+                finished: false,
+            })),
+            target_channels: CHANNELS,
+            target_sample_rate: RATE,
+            finish_cb: Some(Arc::new(move || {
+                f.fetch_add(1, Ordering::SeqCst);
+            })),
+            advanced_cb: Some(Arc::new(move || {
+                a.fetch_add(1, Ordering::SeqCst);
+            })),
+            replay_gain: Arc::new(AtomicU32::new(1.0f32.to_bits())),
+            gapless: Arc::new(GaplessShared::new()),
+            ring,
+            position_micros: Arc::new(AtomicU64::new(0)),
+            now_playing: Arc::new(Mutex::new(Some(meta("A")))),
+        };
+        Harness {
+            ctx,
+            producer,
+            consumer,
+            finished,
+            advanced,
+        }
+    }
+
+    fn queue(ctx: &DecoderCtx, bytes: Vec<u8>, title: &str, gain: f32) {
+        *ctx.gapless.next.lock().unwrap() = Some(QueuedNext {
+            source: source(bytes),
+            hint: hint(),
+            meta: meta(title),
+            gain,
+        });
+    }
+
+    fn read_exact(consumer: &rb::Consumer<f32>, want: usize) -> Vec<f32> {
+        let mut out = Vec::with_capacity(want);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while out.len() < want {
+            assert!(Instant::now() < deadline, "timed out reading the ring");
+            let mut buf = vec![0.0f32; (want - out.len()).min(4096)];
+            match consumer.read(&mut buf) {
+                Ok(n) => out.extend_from_slice(&buf[..n]),
+                Err(_) => std::thread::sleep(Duration::from_millis(1)),
+            }
+        }
+        out
+    }
+
+    fn wait_for(what: &str, cond: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !cond() {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn pcm(v: i16) -> f32 {
+        f32::from(v) / 32768.0
+    }
+
+    const A_FRAMES: usize = 4410;
+    const B_FRAMES: usize = 2205;
+
+    #[test]
+    fn chained_track_follows_without_a_single_missing_or_extra_sample() {
+        let h = harness();
+        queue(&h.ctx, wav(B_FRAMES, |_| 2000), "B", 1.0);
+        let gapless = h.ctx.gapless.clone();
+        let (position, now_playing) = (h.ctx.position_micros.clone(), h.ctx.now_playing.clone());
+        let state = h.ctx.state.clone();
+        let (finished, advanced) = (h.finished.clone(), h.advanced.clone());
+
+        let thread = std::thread::spawn({
+            let (ctx, producer) = (h.ctx, h.producer);
+            move || {
+                DecoderRun {
+                    ctx,
+                    producer,
+                    written: 0,
+                }
+                .run(source(wav(A_FRAMES, |_| 1000)), hint());
+            }
+        });
+
+        // Play out track A plus 100 frames of B.
+        let head = read_exact(&h.consumer, (A_FRAMES + 100) * CHANNELS);
+        assert!(head[..A_FRAMES * CHANNELS].iter().all(|&s| s == pcm(1000)));
+        assert!(head[A_FRAMES * CHANNELS..].iter().all(|&s| s == pcm(2000)));
+
+        wait_for("the track change commit", || {
+            advanced.load(Ordering::SeqCst) == 1
+        });
+        assert_eq!(gapless.advanced.load(Ordering::SeqCst), 1);
+        assert_eq!(now_playing.lock().unwrap().as_ref().unwrap().title, "B");
+        // 100 frames of B were played: 100 / 44100 s, within one 5 ms poll of decoding.
+        let micros = position.load(Ordering::Relaxed);
+        assert!(
+            (2_267..2_267 + 12_000).contains(&micros),
+            "position after boundary was {micros} µs"
+        );
+        // The finish callback must not fire for a gapless transition...
+        assert_eq!(finished.load(Ordering::SeqCst), 0);
+
+        // ...only once, at the end of the last track.
+        let tail = read_exact(&h.consumer, (B_FRAMES - 100) * CHANNELS);
+        assert!(tail.iter().all(|&s| s == pcm(2000)));
+        thread.join().unwrap();
+        assert_eq!(finished.load(Ordering::SeqCst), 1);
+        assert_eq!(advanced.load(Ordering::SeqCst), 1);
+        assert!(state.lock().unwrap().finished);
+        assert!(h.consumer.read(&mut [0.0f32; 8]).is_err(), "ring not empty");
+    }
+
+    #[test]
+    fn metadata_and_position_stay_until_the_boundary_is_played() {
+        let h = harness();
+        queue(&h.ctx, wav(B_FRAMES, |_| 2000), "B", 1.0);
+        let (now_playing, advanced) = (h.ctx.now_playing.clone(), h.advanced.clone());
+        let gapless = h.ctx.gapless.clone();
+        let state = h.ctx.state.clone();
+
+        let thread = std::thread::spawn({
+            let (ctx, producer) = (h.ctx, h.producer);
+            move || {
+                DecoderRun {
+                    ctx,
+                    producer,
+                    written: 0,
+                }
+                .run(source(wav(A_FRAMES, |_| 1000)), hint());
+            }
+        });
+
+        // Everything is decoded into the big ring almost at once, yet only A was played.
+        read_exact(&h.consumer, (A_FRAMES - 1) * CHANNELS);
+        wait_for("the chain to be written", || {
+            gapless.boundaries_pending() == 1
+        });
+        std::thread::sleep(Duration::from_millis(30));
+        assert_eq!(advanced.load(Ordering::SeqCst), 0);
+        assert_eq!(now_playing.lock().unwrap().as_ref().unwrap().title, "A");
+
+        // One more frame reaches the boundary exactly.
+        read_exact(&h.consumer, CHANNELS);
+        wait_for("the commit at the exact boundary", || {
+            advanced.load(Ordering::SeqCst) == 1
+        });
+        assert_eq!(now_playing.lock().unwrap().as_ref().unwrap().title, "B");
+
+        state.lock().unwrap().stopped = true;
+        thread.join().unwrap();
+    }
+
+    #[test]
+    fn next_track_gain_applies_only_to_the_next_track() {
+        let h = harness();
+        queue(&h.ctx, wav(B_FRAMES, |_| 2000), "B", 0.5);
+        let thread = std::thread::spawn({
+            let (ctx, producer) = (h.ctx, h.producer);
+            move || {
+                DecoderRun {
+                    ctx,
+                    producer,
+                    written: 0,
+                }
+                .run(source(wav(A_FRAMES, |_| 1000)), hint());
+            }
+        });
+        let all = read_exact(&h.consumer, (A_FRAMES + B_FRAMES) * CHANNELS);
+        assert!(all[..A_FRAMES * CHANNELS].iter().all(|&s| s == pcm(1000)));
+        assert!(
+            all[A_FRAMES * CHANNELS..]
+                .iter()
+                .all(|&s| (s - pcm(2000) * 0.5).abs() < 1e-6)
+        );
+        thread.join().unwrap();
+    }
+
+    #[test]
+    fn without_a_queued_track_the_end_is_a_normal_finish() {
+        let h = harness();
+        let (finished, advanced) = (h.finished.clone(), h.advanced.clone());
+        let thread = std::thread::spawn({
+            let (ctx, producer) = (h.ctx, h.producer);
+            move || {
+                DecoderRun {
+                    ctx,
+                    producer,
+                    written: 0,
+                }
+                .run(source(wav(A_FRAMES, |_| 1000)), hint());
+            }
+        });
+        thread.join().unwrap();
+        assert_eq!(finished.load(Ordering::SeqCst), 1);
+        assert_eq!(advanced.load(Ordering::SeqCst), 0);
+        let all = read_exact(&h.consumer, A_FRAMES * CHANNELS);
+        assert!(all.iter().all(|&s| s == pcm(1000)));
+    }
+
+    #[test]
+    fn unopenable_next_track_falls_back_to_the_finish_path() {
+        let h = harness();
+        queue(&h.ctx, b"this is not audio".to_vec(), "B", 1.0);
+        let (finished, advanced) = (h.finished.clone(), h.advanced.clone());
+        let gapless = h.ctx.gapless.clone();
+        let thread = std::thread::spawn({
+            let (ctx, producer) = (h.ctx, h.producer);
+            move || {
+                DecoderRun {
+                    ctx,
+                    producer,
+                    written: 0,
+                }
+                .run(source(wav(A_FRAMES, |_| 1000)), hint());
+            }
+        });
+        thread.join().unwrap();
+        assert_eq!(finished.load(Ordering::SeqCst), 1);
+        assert_eq!(advanced.load(Ordering::SeqCst), 0);
+        assert_eq!(gapless.boundaries_pending(), 0);
+    }
+
+    #[test]
+    fn stopping_while_a_change_is_pending_reports_no_finish() {
+        let h = harness();
+        queue(&h.ctx, wav(B_FRAMES, |_| 2000), "B", 1.0);
+        let finished = h.finished.clone();
+        let gapless = h.ctx.gapless.clone();
+        let state = h.ctx.state.clone();
+        let thread = std::thread::spawn({
+            let (ctx, producer) = (h.ctx, h.producer);
+            move || {
+                DecoderRun {
+                    ctx,
+                    producer,
+                    written: 0,
+                }
+                .run(source(wav(A_FRAMES, |_| 1000)), hint());
+            }
+        });
+        wait_for("the chain to be written", || {
+            gapless.boundaries_pending() == 1
+        });
+        // Nothing was played yet; the user presses stop.
+        state.lock().unwrap().stopped = true;
+        thread.join().unwrap();
+        assert_eq!(finished.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn detach_clears_queue_and_pending_changes() {
+        let shared = GaplessShared::new();
+        *shared.next.lock().unwrap() = Some(QueuedNext {
+            source: source(wav(10, |_| 0)),
+            hint: hint(),
+            meta: meta("B"),
+            gain: 1.0,
+        });
+        shared.boundaries.lock().unwrap().push(10, meta("B"));
+        assert!(shared.has_pending());
+        shared.detach();
+        assert!(!shared.has_pending());
+        assert!(shared.is_detached());
     }
 }
