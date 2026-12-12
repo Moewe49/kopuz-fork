@@ -3950,7 +3950,9 @@ dependencies = [
  "web-sys",
  "webbrowser",
  "webkit2gtk",
+ "webview2-com",
  "windows 0.62.2",
+ "windows-core 0.61.2",
  "winres",
  "zip",
 ]

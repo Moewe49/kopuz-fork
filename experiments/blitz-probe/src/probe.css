@@ -1,0 +1,18 @@
+html, body { margin: 0; height: 100%; background: #0d0d12; color: #e8e8ee; font-family: sans-serif; }
+.shell { display: grid; grid-template-columns: 220px 1fr; grid-template-rows: 1fr 72px; height: 100vh; }
+.sidebar { grid-row: 1; background: #15151c; padding: 16px; display: flex; flex-direction: column; gap: 4px; }
+.sidebar h1 { font-size: 18px; margin: 0 0 12px 0; }
+.nav { background: transparent; color: #b8b8c4; border: 0; text-align: left; padding: 8px 12px; border-radius: 8px; transition: background 150ms; }
+.nav:hover { background: #22222c; }
+.nav.active { background: #2e2e3c; color: #fff; }
+.content { overflow-y: auto; padding: 16px 24px; }
+.row { display: flex; gap: 16px; padding: 8px; border-radius: 6px; }
+.row:hover { background: #1c1c25; }
+.num { width: 32px; color: #777; }
+.title { flex: 1; }
+.artist { width: 160px; color: #999; }
+.dur { width: 48px; color: #777; text-align: right; }
+.bar { grid-column: 1 / 3; background: #18181f; border-top: 1px solid #2a2a35; padding: 24px; }
+.track { height: 4px; background: #2a2a35; margin-top: 8px; border-radius: 2px; overflow: hidden; }
+.fill { height: 4px; width: 100%; background: #8b5cf6; animation: grow 4s linear infinite; transform-origin: left; }
+@keyframes grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
