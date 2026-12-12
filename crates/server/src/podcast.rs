@@ -85,37 +85,134 @@ pub enum FetchOutcome {
     },
 }
 
-/// Redirects the client itself follows (hard cap; `FetchLimits::max_redirects` is
-/// informational because reqwest fixes the policy per client).
-const CLIENT_MAX_REDIRECTS: usize = 5;
+/// Redirects followed by `download_enclosure` (it has no `FetchLimits`).
+const DOWNLOAD_MAX_REDIRECTS: usize = 5;
 /// Connect timeout of the client; downloads also use it between chunks.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// Longest `ETag` / `Last-Modified` value we keep.
 const MAX_VALIDATOR_LEN: usize = 512;
 
 /// The shared podcast HTTP client: `User-Agent: Kopuz/<CARGO_PKG_VERSION>`, no cookie
-/// store, no default auth headers, redirect policy that follows at most 5 redirects and
-/// only to `http`/`https` URLs that pass `check_media_url` (anything else ends the
-/// request with `FetchError::Network`). Per-request limits are applied in the fetch
-/// functions, not here.
+/// store, no default auth headers and NO automatic redirects: `fetch_limited` and
+/// `download_enclosure` follow them themselves (see [`send_following`]) so that
+/// `FetchLimits::max_redirects` applies per request and every target is checked
+/// (`check_media_url`, no hop from a public host to a private one). Per-request
+/// limits are applied in the fetch functions, not here.
 pub fn build_client() -> Result<reqwest::Client, FetchError> {
-    let policy = reqwest::redirect::Policy::custom(|attempt| {
-        if attempt.previous().len() >= CLIENT_MAX_REDIRECTS {
-            return attempt.error("too many redirects");
-        }
-        match check_media_url(attempt.url().as_str()) {
-            Ok(_) => attempt.follow(),
-            Err(_) => attempt.error("redirect target rejected"),
-        }
-    });
     reqwest::Client::builder()
         .user_agent(concat!("Kopuz/", env!("CARGO_PKG_VERSION")))
-        .redirect(policy)
+        .redirect(reqwest::redirect::Policy::none())
         // Do not tell the next host where we came from.
         .referer(false)
         .connect_timeout(CONNECT_TIMEOUT)
         .build()
         .map_err(|e| FetchError::Network(e.without_url().to_string()))
+}
+
+/// Does `host` (lower-case, no port, no IPv6 brackets) name a machine on a private
+/// network: loopback, link-local, private/unique-local, unspecified, CGNAT, or a
+/// name that cannot be public (`localhost`, single label, `.local`, `.lan`, `.internal`,
+/// `.home.arpa`)? Names are judged by their spelling only (no DNS lookup).
+pub fn is_private_host(host: &str) -> bool {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    fn v4(ip: Ipv4Addr) -> bool {
+        let o = ip.octets();
+        ip.is_private()
+            || ip.is_loopback()
+            || ip.is_link_local()
+            || ip.is_unspecified()
+            || ip.is_broadcast()
+            || (o[0] == 100 && (64..128).contains(&o[1]))
+    }
+    fn v6(ip: Ipv6Addr) -> bool {
+        let seg = ip.segments();
+        ip.is_loopback()
+            || ip.is_unspecified()
+            || (seg[0] & 0xfe00) == 0xfc00 // unique local
+            || (seg[0] & 0xffc0) == 0xfe80 // link-local
+            || ip.to_ipv4_mapped().is_some_and(v4)
+    }
+
+    let host = host.trim_matches(['[', ']']).trim_end_matches('.');
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return match ip {
+            IpAddr::V4(ip) => v4(ip),
+            IpAddr::V6(ip) => v6(ip),
+        };
+    }
+    !host.contains('.')
+        || [".localhost", ".local", ".lan", ".internal", ".home.arpa"]
+            .iter()
+            .any(|suffix| host.ends_with(suffix))
+}
+
+/// May a request for `from` be redirected to `to`? A public host must not send us to a
+/// private address (SSRF); a private origin the user typed in themselves may go anywhere.
+pub fn redirect_allowed(from: &str, to: &str) -> bool {
+    use reader::podcast::url_policy::host_of;
+    let Some(to_host) = host_of(to) else {
+        return false;
+    };
+    match host_of(from) {
+        Some(from_host) => is_private_host(&from_host) || !is_private_host(&to_host),
+        None => false,
+    }
+}
+
+fn is_followed_redirect(status: reqwest::StatusCode) -> bool {
+    matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308)
+}
+
+/// GETs `url` and follows at most `max_redirects` redirects itself. Every target must
+/// pass `check_media_url` and [`redirect_allowed`], otherwise `FetchError::Network`.
+/// `hop_timeout` bounds each request until its headers arrive. `headers` are sent on
+/// every hop. Returns the final response (any status) and its URL.
+async fn send_following(
+    client: &reqwest::Client,
+    url: &str,
+    headers: &[(reqwest::header::HeaderName, reqwest::header::HeaderValue)],
+    max_redirects: usize,
+    hop_timeout: Duration,
+) -> Result<reqwest::Response, FetchError> {
+    let mut current = url.to_string();
+    let mut hops = 0usize;
+    loop {
+        let mut request = client.get(&current);
+        for (name, value) in headers {
+            request = request.header(name.clone(), value.clone());
+        }
+        let response = tokio::time::timeout(hop_timeout, request.send())
+            .await
+            .map_err(|_| FetchError::Timeout)?
+            .map_err(map_reqwest_error)?;
+        if !is_followed_redirect(response.status()) {
+            return Ok(response);
+        }
+        let Some(location) = response
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+        else {
+            // A redirect without a usable target is just the final answer.
+            return Ok(response);
+        };
+        if hops >= max_redirects {
+            return Err(FetchError::Network("too many redirects".into()));
+        }
+        hops += 1;
+        let next = reqwest::Url::parse(&current)
+            .and_then(|base| base.join(location))
+            .map_err(|_| FetchError::Network("redirect target rejected".into()))?;
+        let next = check_media_url(next.as_str())
+            .map_err(|_| FetchError::Network("redirect target rejected".into()))?;
+        if !redirect_allowed(&current, &next) {
+            return Err(FetchError::Network(
+                "redirect to a private address rejected".into(),
+            ));
+        }
+        current = next;
+    }
 }
 
 impl std::fmt::Display for FetchError {
@@ -163,7 +260,7 @@ pub async fn fetch_limited(
     let url = check_media_url(url).map_err(FetchError::InvalidUrl)?;
     tokio::time::timeout(
         limits.timeout,
-        fetch_inner(client, &url, validators, limits.max_bytes),
+        fetch_inner(client, &url, validators, limits),
     )
     .await
     .map_err(|_| FetchError::Timeout)?
@@ -173,27 +270,29 @@ async fn fetch_inner(
     client: &reqwest::Client,
     url: &str,
     validators: &Validators,
-    max_bytes: usize,
+    limits: &FetchLimits,
 ) -> Result<FetchOutcome, FetchError> {
     use reqwest::header::{HeaderValue, IF_MODIFIED_SINCE, IF_NONE_MATCH};
 
-    let mut request = client.get(url);
+    let max_bytes = limits.max_bytes;
+    let mut headers = Vec::new();
     // A stored validator that is not a valid header value is simply not sent.
     if let Some(v) = validators
         .etag
         .as_deref()
         .and_then(|v| HeaderValue::from_str(v).ok())
     {
-        request = request.header(IF_NONE_MATCH, v);
+        headers.push((IF_NONE_MATCH, v));
     }
     if let Some(v) = validators
         .last_modified
         .as_deref()
         .and_then(|v| HeaderValue::from_str(v).ok())
     {
-        request = request.header(IF_MODIFIED_SINCE, v);
+        headers.push((IF_MODIFIED_SINCE, v));
     }
-    let mut response = request.send().await.map_err(map_reqwest_error)?;
+    let mut response =
+        send_following(client, url, &headers, limits.max_redirects, IDLE_TIMEOUT).await?;
 
     let status = response.status();
     if status == reqwest::StatusCode::NOT_MODIFIED {
@@ -233,8 +332,9 @@ async fn fetch_inner(
 /// `<dest>.part`, calls `on_progress(bytes_so_far, total_if_known)` at most every
 /// 256 KiB and at the end, renames to `dest` on success and returns the byte count.
 /// More than `max_bytes` (by `Content-Length` or by counting) -> `TooLarge`; any error
-/// removes the `.part` file and leaves an existing `dest` untouched. No overall
-/// timeout (episodes are big) but a 30 s timeout for connecting and between chunks.
+/// removes the `.part` file and leaves an existing `dest` untouched. Limits: 30 s for
+/// connecting and between chunks, an average of at least 4 KiB/s after the first 60 s
+/// and 4 hours in total (`Timeout` otherwise), at most 5 redirects.
 pub async fn download_enclosure(
     client: &reqwest::Client,
     url: &str,
@@ -242,15 +342,55 @@ pub async fn download_enclosure(
     max_bytes: u64,
     on_progress: &(dyn Fn(u64, Option<u64>) + Send + Sync),
 ) -> Result<u64, FetchError> {
+    download_with_pace(
+        client,
+        url,
+        dest,
+        max_bytes,
+        on_progress,
+        &DownloadPace::default(),
+    )
+    .await
+}
+
+/// How fast a download must go, so a trickling server cannot hold a slot forever.
+#[derive(Debug, Clone, Copy)]
+struct DownloadPace {
+    /// No rate check during the first part of the download.
+    grace: Duration,
+    /// Afterwards the average rate since the start must stay at or above this.
+    min_bytes_per_sec: u64,
+    /// Hard limit for the whole download.
+    total: Duration,
+}
+
+impl Default for DownloadPace {
+    fn default() -> Self {
+        Self {
+            grace: Duration::from_secs(60),
+            min_bytes_per_sec: 4 * 1024,
+            total: Duration::from_secs(4 * 3600),
+        }
+    }
+}
+
+async fn download_with_pace(
+    client: &reqwest::Client,
+    url: &str,
+    dest: &Path,
+    max_bytes: u64,
+    on_progress: &(dyn Fn(u64, Option<u64>) + Send + Sync),
+    pace: &DownloadPace,
+) -> Result<u64, FetchError> {
     use tokio::io::AsyncWriteExt;
+
+    let started = std::time::Instant::now();
 
     let url = check_media_url(url).map_err(FetchError::InvalidUrl)?;
     let part = part_path(dest)?;
 
-    let mut response = tokio::time::timeout(IDLE_TIMEOUT, client.get(&url).send())
-        .await
-        .map_err(|_| FetchError::Timeout)?
-        .map_err(map_reqwest_error)?;
+    let mut response =
+        send_following(client, &url, &[], DOWNLOAD_MAX_REDIRECTS, IDLE_TIMEOUT).await?;
     let status = response.status();
     if !status.is_success() {
         return Err(FetchError::Status(status.as_u16()));
@@ -273,12 +413,20 @@ pub async fn download_enclosure(
     let mut done: u64 = 0;
     let mut last_reported: u64 = 0;
     loop {
-        let chunk = tokio::time::timeout(IDLE_TIMEOUT, response.chunk())
+        let elapsed = started.elapsed();
+        let Some(left) = pace.total.checked_sub(elapsed) else {
+            return Err(FetchError::Timeout);
+        };
+        let chunk = tokio::time::timeout(IDLE_TIMEOUT.min(left), response.chunk())
             .await
             .map_err(|_| FetchError::Timeout)?
             .map_err(map_reqwest_error)?;
         let Some(chunk) = chunk else { break };
         done += chunk.len() as u64;
+        let elapsed = started.elapsed();
+        if elapsed > pace.grace && done < pace.min_bytes_per_sec.saturating_mul(elapsed.as_secs()) {
+            return Err(FetchError::Timeout);
+        }
         if done > max_bytes {
             return Err(FetchError::TooLarge);
         }
@@ -892,6 +1040,226 @@ mod tests {
         let r = download_enclosure(&client(), "file:///etc/passwd", &dest, 100, &|_, _| {}).await;
         assert!(matches!(r, Err(FetchError::InvalidUrl(_))));
         assert!(!dest.exists());
+    }
+
+    // ---- redirect policy / pace ------------------------------------------------
+
+    #[test]
+    fn private_hosts_are_recognised() {
+        for h in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "192.168.0.5",
+            "172.16.0.1",
+            "169.254.169.254",
+            "0.0.0.0",
+            "100.64.0.1",
+            "::1",
+            "fe80::1",
+            "fd00::1",
+            "::ffff:127.0.0.1",
+            "localhost",
+            "nas",
+            "printer.local",
+            "x.localhost",
+            "box.lan",
+            "a.internal",
+            "localhost.",
+        ] {
+            assert!(is_private_host(h), "{h}");
+        }
+        for h in [
+            "example.com",
+            "8.8.8.8",
+            "2001:4860:4860::8888",
+            "100.128.0.1",
+            "172.32.0.1",
+        ] {
+            assert!(!is_private_host(h), "{h}");
+        }
+    }
+
+    #[test]
+    fn public_hosts_may_not_redirect_to_private_ones() {
+        assert!(!redirect_allowed(
+            "https://example.com/a",
+            "http://127.0.0.1/x"
+        ));
+        assert!(!redirect_allowed(
+            "https://example.com/a",
+            "http://169.254.169.254/x"
+        ));
+        assert!(!redirect_allowed("https://example.com/a", "http://[::1]/x"));
+        assert!(!redirect_allowed("https://example.com/a", "http://nas/x"));
+        assert!(redirect_allowed(
+            "https://example.com/a",
+            "https://cdn.example.org/x"
+        ));
+        // What the user typed themselves may stay on the LAN or leave it.
+        assert!(redirect_allowed(
+            "http://192.168.1.2/a",
+            "http://192.168.1.3/b"
+        ));
+        assert!(redirect_allowed("http://nas/a", "https://example.com/b"));
+    }
+
+    #[tokio::test]
+    async fn private_origin_may_redirect_within_the_private_network() {
+        let server = serve(vec![http(
+            "302 Found",
+            &[("Location", "http://127.0.0.1:1/never")],
+            b"",
+        )]);
+        // The origin (loopback) is private, so the hop is allowed by policy; the
+        // connection itself then fails (nothing listens on port 1) - a network error,
+        // not a policy rejection.
+        let r = fetch_limited(
+            &client(),
+            &server.url("/"),
+            &Validators::default(),
+            &quick(),
+        )
+        .await;
+        match r {
+            Err(FetchError::Network(msg)) => assert!(!msg.contains("rejected"), "{msg}"),
+            Err(FetchError::Timeout) => {}
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn max_redirects_of_the_limits_is_applied() {
+        let hop = |_: usize| http("302 Found", &[("Location", "/next")], b"");
+        let server = serve(
+            (0..2)
+                .map(hop)
+                .chain(std::iter::once(http("200 OK", &[], b"ok")))
+                .collect(),
+        );
+        // Two redirects are fine with a limit of 2 ...
+        let limits = FetchLimits {
+            max_redirects: 2,
+            ..quick()
+        };
+        let r = fetch_limited(&client(), &server.url("/"), &Validators::default(), &limits).await;
+        assert!(matches!(r, Ok(FetchOutcome::Fetched { .. })), "{r:?}");
+        // ... but not with a limit of 1.
+        let server = serve(
+            (0..2)
+                .map(hop)
+                .chain(std::iter::once(http("200 OK", &[], b"ok")))
+                .collect(),
+        );
+        let limits = FetchLimits {
+            max_redirects: 1,
+            ..quick()
+        };
+        let r = fetch_limited(&client(), &server.url("/"), &Validators::default(), &limits).await;
+        assert!(matches!(r, Err(FetchError::Network(_))), "{r:?}");
+        // A limit above the old fixed 5 works too.
+        let server = serve(
+            (0..7)
+                .map(hop)
+                .chain(std::iter::once(http("200 OK", &[], b"ok")))
+                .collect(),
+        );
+        let limits = FetchLimits {
+            max_redirects: 8,
+            ..quick()
+        };
+        let r = fetch_limited(&client(), &server.url("/"), &Validators::default(), &limits).await;
+        assert!(matches!(r, Ok(FetchOutcome::Fetched { .. })), "{r:?}");
+    }
+
+    /// Announces a big body and then sends one byte every 250 ms.
+    fn serve_dripping() -> TestServer {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            read_request(&mut stream);
+            let head = "HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\nConnection: close\r\n\r\n";
+            if stream.write_all(head.as_bytes()).is_err() {
+                return;
+            }
+            for _ in 0..60 {
+                if stream.write_all(b"x").is_err() || stream.flush().is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(250));
+            }
+        });
+        TestServer {
+            base,
+            requests: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_trickling_download_is_cut_off() {
+        let server = serve_dripping();
+        let dir = temp_dir("dl-drip");
+        let dest = dir.join("ep.mp3");
+        let pace = DownloadPace {
+            grace: Duration::from_millis(500),
+            min_bytes_per_sec: 1000,
+            total: Duration::from_secs(60),
+        };
+        let started = std::time::Instant::now();
+        let r = download_with_pace(
+            &client(),
+            &server.url("/"),
+            &dest,
+            10_000_000,
+            &|_, _| {},
+            &pace,
+        )
+        .await;
+        assert_eq!(r, Err(FetchError::Timeout));
+        assert!(started.elapsed() < Duration::from_secs(8));
+        assert!(!dest.exists());
+        assert!(
+            std::fs::read_dir(&dir).unwrap().next().is_none(),
+            "left files behind"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_total_time_limit_ends_a_download() {
+        let server = serve_dripping();
+        let dest = temp_dir("dl-total").join("ep.mp3");
+        let pace = DownloadPace {
+            grace: Duration::from_secs(3600),
+            min_bytes_per_sec: 1,
+            total: Duration::from_millis(600),
+        };
+        let r = download_with_pace(
+            &client(),
+            &server.url("/"),
+            &dest,
+            10_000_000,
+            &|_, _| {},
+            &pace,
+        )
+        .await;
+        assert_eq!(r, Err(FetchError::Timeout));
+    }
+
+    #[tokio::test]
+    async fn downloads_follow_redirects_with_a_limit() {
+        let hop = |_: usize| http("302 Found", &[("Location", "/next")], b"");
+        let server = serve((0..10).map(hop).collect());
+        let dest = temp_dir("dl-redir").join("ep.mp3");
+        let r = download_enclosure(&client(), &server.url("/"), &dest, 1000, &|_, _| {}).await;
+        assert!(matches!(r, Err(FetchError::Network(_))), "{r:?}");
+        let server = serve(vec![
+            http("302 Found", &[("Location", "/moved")], b""),
+            http("200 OK", &[], b"audio"),
+        ]);
+        let r = download_enclosure(&client(), &server.url("/"), &dest, 1000, &|_, _| {}).await;
+        assert_eq!(r, Ok(5));
     }
 
     // ---- SP-S3 subscribe / refresh / chapters -----------------------------------
