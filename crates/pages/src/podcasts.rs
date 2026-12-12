@@ -163,13 +163,24 @@ pub async fn refresh_subscription(
     if store.subscription(feed_id).is_none() {
         return result;
     }
+    // Merge onto the state of NOW: the user may have changed settings or chapters were
+    // stored while the request was running.
     store.update_subscriptions(|subs| {
         if let Some(slot) = subs.iter_mut().find(|s| s.id == subscription.id) {
-            *slot = subscription;
+            *slot = reader::podcast::merge::merge_refreshed_subscription(slot, &subscription);
         }
     });
     if let Some(episodes) = episodes {
-        store.set_episodes(feed_id, episodes);
+        let current: Vec<Episode> = store
+            .episodes
+            .peek()
+            .get(feed_id)
+            .cloned()
+            .unwrap_or_default();
+        store.set_episodes(
+            feed_id,
+            reader::podcast::merge::merge_refreshed_episodes(&current, episodes),
+        );
     }
     result
 }

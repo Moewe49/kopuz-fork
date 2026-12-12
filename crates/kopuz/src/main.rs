@@ -3642,7 +3642,14 @@ fn App() -> Element {
         let fetch_covers = config.peek().auto_fetch_covers;
         let fetch_strategy = config.peek().cover_fetch_strategy;
         // Audiobook folders never enter the music library.
-        let audiobook_roots = config.peek().spoken.audiobook_roots.clone();
+        // Podcast downloads (default folder lies inside the music dir) neither.
+        let audiobook_roots = {
+            let cfg = config.peek();
+            hooks::use_spoken::scan_excluded_roots(
+                &cfg.spoken.audiobook_roots,
+                &hooks::use_spoken::download_root(&cfg.spoken, &cfg),
+            )
+        };
         let lastfm_key = {
             let key = config.peek().lastfm_api_key.trim().to_owned();
             (!key.is_empty()).then_some(key)

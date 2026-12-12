@@ -124,6 +124,12 @@ enum DownloadState {
 /// when the page is left.
 static DOWNLOADS: GlobalSignal<HashMap<String, DownloadState>> = Signal::global(HashMap::new);
 
+/// A finished download is recorded only for the profile that started it and while the
+/// show is still subscribed.
+fn download_still_wanted(started_profile: &str, current_profile: &str, subscribed: bool) -> bool {
+    subscribed && started_profile == current_profile
+}
+
 fn start_download(store: SpokenStore, sub: &Subscription, ep: &Episode, toast: Option<ToastState>) {
     let key = progress_key(&sub.id, &ep.id);
     if matches!(
@@ -136,8 +142,10 @@ fn start_download(store: SpokenStore, sub: &Subscription, ep: &Episode, toast: O
     else {
         return;
     };
+    let started_profile = store.profile_id();
     let file_name = episode_file_name(ep);
     let dest = dir.join(&file_name);
+    let dest_dir = dir.clone();
     let (feed_id, episode_id, url) = (sub.id.clone(), ep.id.clone(), ep.enclosure_url.clone());
     DOWNLOADS.write().insert(
         key.clone(),
@@ -169,9 +177,15 @@ fn start_download(store: SpokenStore, sub: &Subscription, ep: &Episode, toast: O
         match result {
             Ok(bytes) => {
                 DOWNLOADS.write().remove(&key);
-                if store.subscription(&feed_id).is_none() {
-                    // Unsubscribed meanwhile: do not leave the file behind.
+                if !download_still_wanted(
+                    &started_profile,
+                    &store.profile_id(),
+                    store.subscription(&feed_id).is_some(),
+                ) {
+                    // Profile switched or unsubscribed meanwhile: do not leave the file
+                    // (or an empty folder) behind. `remove_dir` only removes empty folders.
                     let _ = std::fs::remove_file(&dest);
+                    let _ = std::fs::remove_dir(&dest_dir);
                     return;
                 }
                 let prev = store.episode_progress(&feed_id, &episode_id);
@@ -538,6 +552,13 @@ fn EpisodeRow(sub: Subscription, ep: Episode) -> Element {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn download_is_wanted_only_for_same_profile_and_subscription() {
+        assert!(download_still_wanted("a", "a", true));
+        assert!(!download_still_wanted("a", "b", true));
+        assert!(!download_still_wanted("a", "a", false));
+    }
+
     use super::*;
 
     fn progress(position: u32, played: bool) -> EpisodeProgress {
