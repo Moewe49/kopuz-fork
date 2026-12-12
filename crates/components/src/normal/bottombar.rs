@@ -248,6 +248,7 @@ pub fn BottombarNormal(
                             div { class: "absolute -right-1.5 -top-1 w-3 h-3 bg-white rounded-full opacity-0 group-hover:opacity-100 transition-opacity" }
                         }
                         input {
+                            onkeydown: move |e| e.stop_propagation(),
                             r#type: "range",
                             min: "0",
                             max: "{*current_song_duration.read()}",
@@ -327,6 +328,7 @@ pub fn BottombarNormal(
                             div { class: "absolute -right-1.5 -top-1 w-3 h-3 bg-white rounded-full opacity-0 group-hover/vol:opacity-100 transition-opacity" }
                         }
                         input {
+                            onkeydown: move |e| e.stop_propagation(),
                             r#type: "range",
                             min: "0",
                             max: "1",

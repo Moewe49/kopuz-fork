@@ -252,6 +252,7 @@ pub fn BottombarModern(
                             style: "left: {progress_percent}%",
                         }
                         input {
+                            onkeydown: move |e| e.stop_propagation(),
                             r#type: "range",
                             min: "0",
                             max: "{*current_song_duration.read()}",
@@ -342,6 +343,7 @@ pub fn BottombarModern(
                             style: "left: {volume_percent}%",
                         }
                         input {
+                            onkeydown: move |e| e.stop_propagation(),
                             r#type: "range",
                             min: "0",
                             max: "1",

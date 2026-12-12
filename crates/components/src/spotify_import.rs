@@ -212,6 +212,7 @@ pub fn SpotifyImportModal(
                     ImportPhase::Idle => rsx! {
                         p { class: "text-slate-400 text-xs mb-2", "{i18n::t(\"spotify_url_hint\")}" }
                         input {
+                            onkeydown: move |e| e.stop_propagation(),
                             class: "w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-white text-sm placeholder:text-white/30 focus:outline-none focus:border-indigo-400 mb-3",
                             placeholder: "https://open.spotify.com/playlist/…",
                             value: "{url_input}",

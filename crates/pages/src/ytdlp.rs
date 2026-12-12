@@ -942,6 +942,7 @@ fn OptionsPanel(config: Signal<AppConfig>) -> Element {
                             "--cookies-from-browser"
                         }
                         select {
+                            onkeydown: move |e| e.stop_propagation(),
                             class: "w-full bg-black/30 border border-white/10 rounded-lg px-3 py-1.5 text-white text-sm focus:outline-none focus:border-white/30 transition-colors",
                             onchange: move |e| config.write().ytdlp_options.cookies_from_browser = {
                                 let v = e.value();

@@ -26,6 +26,7 @@ pub fn SettingItem(title: String, control: Element) -> Element {
 pub fn LanguageSelector(current_language: String, on_change: EventHandler<String>) -> Element {
     rsx! {
         select {
+            onkeydown: move |e| e.stop_propagation(),
             class: "bg-white/5 border border-white/10 rounded px-3 py-1 text-sm text-white focus:outline-none focus:border-white/20",
             onchange: move |evt| on_change.call(evt.value()),
             for (code, name) in i18n::available_languages() {
@@ -52,6 +53,7 @@ pub fn ThemeSelector(current_theme: String, on_change: EventHandler<String>) -> 
 
     rsx! {
         select {
+            onkeydown: move |e| e.stop_propagation(),
             class: "bg-white/5 border border-white/10 rounded px-3 py-1 text-sm text-white focus:outline-none focus:border-white/20",
             value: "{current_theme}",
             onchange: move |evt| on_change.call(evt.value()),
@@ -863,6 +865,7 @@ pub fn EqualizerPanel(
                 div { class: "flex items-center gap-2 bg-white/5 border border-white/10 rounded-xl px-3 py-2",
                     span { class: "text-xs uppercase tracking-[0.18em] text-slate-400", "{i18n::t(\"eq_preset\")}" }
                     select {
+                        onkeydown: move |e| e.stop_propagation(),
                         class: "bg-transparent text-sm text-white focus:outline-none",
                         value: "{draft.read().preset.as_storage()}",
                         onchange: move |evt| {
@@ -918,6 +921,7 @@ pub fn EqualizerPanel(
                         p { class: "text-[11px] text-slate-500", "{i18n::t(\"eq_preamp_desc\")}" }
                     }
                     input {
+                        onkeydown: move |e| e.stop_propagation(),
                         r#type: "range",
                         min: "-12",
                         max: "6",
@@ -1235,6 +1239,7 @@ fn channel_mode_label(mode: ChannelMode) -> String {
 pub fn ChannelModeSelector(current: ChannelMode, on_change: EventHandler<ChannelMode>) -> Element {
     rsx! {
         select {
+            onkeydown: move |e| e.stop_propagation(),
             class: "bg-white/5 border border-white/10 rounded px-3 py-1 text-sm text-white focus:outline-none focus:border-white/20",
             value: current.value_str(),
             onchange: move |evt| on_change.call(ChannelMode::from_value_str(&evt.value())),
@@ -1257,6 +1262,7 @@ pub fn ReplayGainModeSelector(
 ) -> Element {
     rsx! {
         select {
+            onkeydown: move |e| e.stop_propagation(),
             class: "bg-white/5 border border-white/10 rounded px-3 py-1 text-sm text-white focus:outline-none focus:border-white/20",
             value: current.value_str(),
             onchange: move |evt| on_change.call(ReplayGainMode::from_value_str(&evt.value())),
@@ -1277,6 +1283,7 @@ pub fn GainSlider(value: f32, on_change: EventHandler<f32>) -> Element {
     rsx! {
         div { class: "flex items-center gap-3 min-w-[220px]",
             input {
+                onkeydown: move |e| e.stop_propagation(),
                 r#type: "range",
                 min: "-15",
                 max: "15",
@@ -1356,6 +1363,7 @@ pub fn RadioRegistryDropdown(
                                 div { key: "{row_key}",
                                     class: "flex items-center gap-3 bg-white/5 p-2 rounded w-full",
                                     input {
+                                        onkeydown: move |e| e.stop_propagation(),
                                         r#type: "checkbox",
                                         checked: is_enabled,
                                         onchange: move |_| on_toggle.call(i),

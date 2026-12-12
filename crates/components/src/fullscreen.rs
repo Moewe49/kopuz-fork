@@ -54,6 +54,7 @@ fn ProgressBarControl(
                         style: "width: 12px; height: 12px; top: 4px; left: calc({progress_percent}% - 6px);"
                     }
                     input {
+                        onkeydown: move |e| e.stop_propagation(),
                         r#type: "range",
                         min: "0",
                         max: "{*current_song_duration.read()}",
@@ -127,6 +128,7 @@ fn VolumeControl(
                     style: "width: 12px; height: 12px; top: 4px; left: calc({volume_percent}% - 6px);"
                 }
                 input {
+                    onkeydown: move |e| e.stop_propagation(),
                     r#type: "range",
                     min: "0",
                     max: "1",

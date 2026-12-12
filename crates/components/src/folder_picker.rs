@@ -70,6 +70,7 @@ pub fn FolderPickerModal(
                             value: "{new_folder_name}",
                             oninput: move |evt| new_folder_name.set(evt.value()),
                             onkeydown: move |evt| {
+                                evt.stop_propagation();
                                 if evt.key() == Key::Enter {
                                     let name = new_folder_name.read().trim().to_string();
                                     if !name.is_empty() {
