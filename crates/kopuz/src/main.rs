@@ -1643,12 +1643,40 @@ fn build_queue_state_snapshot(
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 fn read_titlebar_mode_from_disk() -> config::TitlebarMode {
+    read_config_from_disk()
+        .map(|c| c.titlebar_mode)
+        .unwrap_or_default()
+}
+
+/// The saved config, read before the UI (and its config signal) exists.
+fn read_config_from_disk() -> Option<config::AppConfig> {
     directories::ProjectDirs::from("com", "temidaradev", "kopuz")
         .map(|d| d.config_dir().join("config.json"))
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|s| serde_json::from_str::<config::AppConfig>(&s).ok())
-        .map(|c| c.titlebar_mode)
-        .unwrap_or_default()
+}
+
+/// WebView2 launch arguments for every app window (main + mini player). They
+/// replace wry's defaults, so those are repeated here, and every window on the
+/// shared profile dir must get the same string or WebView2 refuses to create it.
+#[cfg(target_os = "windows")]
+pub(crate) fn webview2_browser_args() -> String {
+    static ARGS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ARGS.get_or_init(|| {
+        let hw = read_config_from_disk().is_none_or(|c| c.hardware_acceleration);
+        webview2_args_for(hw)
+    })
+    .clone()
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn webview2_args_for(hardware_acceleration: bool) -> String {
+    // wry's own default (mini menu, PDF UI and SmartScreen off).
+    let mut args = String::from("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection");
+    if !hardware_acceleration {
+        args.push_str(" --disable-gpu");
+    }
+    args
 }
 
 /// True when `bytes` start like a common image container. The `artwork://` handler
@@ -2078,6 +2106,8 @@ fn main() {
                 crate::yt_webview_login::pump(_event, _target);
             })
             .with_asynchronous_custom_protocol("artwork", artwork_protocol);
+        #[cfg(target_os = "windows")]
+        let config = config.with_windows_browser_args(webview2_browser_args());
 
         dioxus::LaunchBuilder::desktop()
             .with_cfg(config)
@@ -4907,6 +4937,20 @@ async fn device_has_internet(
         }
     }
     false
+}
+
+#[cfg(test)]
+mod webview2_args_tests {
+    use super::webview2_args_for;
+
+    #[test]
+    fn keeps_wry_defaults_and_adds_disable_gpu_only_when_acceleration_is_off() {
+        let on = webview2_args_for(true);
+        let off = webview2_args_for(false);
+        assert!(on.starts_with("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection"));
+        assert!(!on.contains("--disable-gpu"));
+        assert_eq!(off, format!("{on} --disable-gpu"));
+    }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32"), target_os = "windows"))]

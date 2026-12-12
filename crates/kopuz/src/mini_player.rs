@@ -111,6 +111,9 @@ pub fn build(
         // Local covers are served through the app's own `artwork` protocol,
         // which every webview has to register for itself.
         .with_asynchronous_custom_protocol("artwork", crate::artwork_protocol);
+    // Must match the main window's arguments: same profile dir, same options.
+    #[cfg(target_os = "windows")]
+    let cfg = cfg.with_windows_browser_args(crate::webview2_browser_args());
     (dom, cfg)
 }
 
