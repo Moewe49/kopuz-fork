@@ -728,7 +728,6 @@ mini_player = Mini lejátszó
 mini_player_expand = Fő ablak megnyitása
 tray_show_hide = Ablak megjelenítése / elrejtése
 tray_quit = Kilépés
-ab_repeat = A–B ismétlés (A beállítása, B beállítása, ki)
 prefer_explicit = Explicit verziók preferálása
 prefer_explicit_description = YouTube Music: amikor egy dal vagy album explicit és clean (cenzúrázott) kiadásként is elérhető, válassza az explicitet. Kapcsolja ki, ha inkább a clean verziót preferálja.
 smart_playlists = Intelligens lejátszási listák

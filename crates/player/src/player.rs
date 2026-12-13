@@ -89,14 +89,14 @@ const WEB_EQ_BAND_Q: [f32; config::EQ_BAND_COUNT] = [1.41; config::EQ_BAND_COUNT
 #[cfg(not(target_arch = "wasm32"))]
 use crate::eq::Equalizer;
 #[cfg(not(target_arch = "wasm32"))]
+use crate::gapless::{BoundaryTracker, consumed_samples, samples_to_micros};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::systemint;
 use config::{ChannelMode, EqualizerSettings};
 #[cfg(not(target_arch = "wasm32"))]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 #[cfg(not(target_arch = "wasm32"))]
 use rb::{RB, RbConsumer, RbInspector, RbProducer, SpscRb};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::gapless::{BoundaryTracker, consumed_samples, samples_to_micros};
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 #[cfg(not(target_arch = "wasm32"))]
@@ -144,6 +144,17 @@ struct QueuedNext {
     meta: NowPlayingMeta,
     /// Linear ReplayGain factor, kept current by `set_replay_gain` while queued.
     gain: f32,
+}
+
+/// Duration to keep when the same track's display info is refreshed: an unknown (zero)
+/// refresh must not wipe a known length, or `seek` clamps every target to 0.
+#[cfg(not(target_arch = "wasm32"))]
+fn refreshed_duration(previous: Duration, refreshed: Duration) -> Duration {
+    if refreshed.is_zero() {
+        previous
+    } else {
+        refreshed
+    }
 }
 
 /// Gapless state shared between [`Player`] and the decoder thread of one session.
@@ -969,7 +980,11 @@ impl Player {
             .decoder_handle
             .as_ref()
             .is_some_and(|h| !h.is_finished())
-            && !self.state.lock().unwrap_or_else(|e| e.into_inner()).finished;
+            && !self
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .finished;
         if !alive || gapless.is_detached() {
             return Err("playback session already ended".to_string());
         }
@@ -995,7 +1010,11 @@ impl Player {
     /// True while a gapless transition is pending: a track is queued, chained but not
     /// yet audible, or committed but not yet picked up by [`Player::take_track_advanced`].
     pub fn has_queued_next(&self) -> bool {
-        let finished = self.state.lock().unwrap_or_else(|e| e.into_inner()).finished;
+        let finished = self
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .finished;
         !finished && self.gapless.as_ref().is_some_and(|g| g.has_pending())
     }
 
@@ -1334,6 +1353,7 @@ impl Player {
         {
             meta.replay_gain = prev.replay_gain;
             meta.album_context = prev.album_context;
+            meta.duration = refreshed_duration(prev.duration, meta.duration);
         }
         self.set_now_playing(Some(meta));
         self.update_now_playing_system();
@@ -1598,7 +1618,9 @@ impl DecoderRun {
         }
         // The new gain applies from the first decoded packet on; audio of the old track
         // already in the ring keeps the gain it was decoded with.
-        self.ctx.replay_gain.store(gain.to_bits(), Ordering::Relaxed);
+        self.ctx
+            .replay_gain
+            .store(gain.to_bits(), Ordering::Relaxed);
         self.ctx
             .gapless
             .boundaries
@@ -2445,7 +2467,11 @@ mod gapless_tests {
             written: 0,
         };
         assert!(matches!(run.chain_next(), Chain::SeekPending));
-        assert_eq!(gapless.boundaries_pending(), 0, "must not chain over a seek");
+        assert_eq!(
+            gapless.boundaries_pending(),
+            0,
+            "must not chain over a seek"
+        );
         assert_eq!(state.lock().unwrap().seek_to, Some(Duration::ZERO));
     }
 
@@ -2473,5 +2499,33 @@ mod gapless_tests {
         assert!(head[..A_FRAMES * CHANNELS].iter().all(|&s| s == pcm(1000)));
         state.lock().unwrap().stopped = true;
         thread.join().unwrap();
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod metadata_refresh_tests {
+    use super::refreshed_duration;
+    use std::time::Duration;
+
+    #[test]
+    fn zero_refresh_keeps_known_duration() {
+        let known = Duration::from_secs(213);
+        assert_eq!(refreshed_duration(known, Duration::ZERO), known);
+    }
+
+    #[test]
+    fn real_refresh_replaces_duration() {
+        let old = Duration::from_secs(10);
+        let new = Duration::from_secs(213);
+        assert_eq!(refreshed_duration(old, new), new);
+        assert_eq!(refreshed_duration(Duration::ZERO, new), new);
+    }
+
+    #[test]
+    fn both_unknown_stays_unknown() {
+        assert_eq!(
+            refreshed_duration(Duration::ZERO, Duration::ZERO),
+            Duration::ZERO
+        );
     }
 }

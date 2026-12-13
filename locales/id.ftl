@@ -727,7 +727,6 @@ mini_player = Mini player
 mini_player_expand = Buka jendela utama
 tray_show_hide = Tampilkan / sembunyikan jendela
 tray_quit = Keluar
-ab_repeat = Pengulangan A–B (atur A, atur B, mati)
 prefer_explicit = Utamakan versi eksplisit
 prefer_explicit_description = YouTube Music: ketika sebuah lagu atau album tersedia sebagai rilis eksplisit dan clean (disensor), pilih yang eksplisit. Matikan untuk mengutamakan versi clean saja.
 smart_playlists = Playlist pintar

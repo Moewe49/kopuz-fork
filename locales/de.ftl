@@ -222,7 +222,6 @@ shuffle_off = Zufall: Aus
 repeat_off = Wiederholen: Aus
 repeat_queue = Wiederholen: Warteschlange
 repeat_track = Wiederholen: Titel
-ab_repeat = A–B-Wiederholung (A setzen, B setzen, aus)
 rescan_library = Bibliothek neu scannen
 refresh_music_library = Musikbibliothek aktualisieren
 listenbrainz = ListenBrainz

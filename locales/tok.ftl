@@ -728,7 +728,6 @@ mini_player = ilo musi suli lili
 mini_player_expand = open e tomo open suli
 tray_show_hide = lukin / len e tomo open
 tray_quit = weka
-ab_repeat = o sin A–B (o pali e A, o pali e B, o sin ala)
 prefer_explicit = o wile e nasin wawa
 prefer_explicit_description = YouTube Music: tenpo kalama musi anu kulupu pi kalama sama li lon nasin wawa anu nasin pona (len e ike), la o kepeken e nasin wawa. sina wile ala, la o kepeken e nasin pona.
 smart_playlists = kulupu kalama sona

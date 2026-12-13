@@ -728,7 +728,6 @@ mini_player = 미니 플레이어
 mini_player_expand = 기본 창 열기
 tray_show_hide = 창 표시 / 숨기기
 tray_quit = 종료
-ab_repeat = A–B 반복(A 설정, B 설정, 끔)
 prefer_explicit = 명시적 버전 선호
 prefer_explicit_description = YouTube Music: 곡이나 앨범이 명시적 버전과 깨끗(검열) 버전 모두로 존재할 경우 명시적 버전을 선택합니다. 끄면 깨끗한 버전을 선호합니다.
 smart_playlists = 스마트 재생목록

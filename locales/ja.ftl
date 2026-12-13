@@ -728,7 +728,6 @@ mini_player = ミニプレイヤー
 mini_player_expand = メインウインドウを開く
 tray_show_hide = ウインドウの表示 / 非表示
 tray_quit = 終了
-ab_repeat = A–B リピート（A 設定、B 設定、オフ）
 prefer_explicit = エクスプリシット版を優先
 prefer_explicit_description = YouTube Music：曲やアルバムにエクスプリシット版とクリーン版の両方が存在する場合、エクスプリシット版を選択します。オフにすると、代わりにクリーン版を優先します。
 smart_playlists = スマートプレイリスト

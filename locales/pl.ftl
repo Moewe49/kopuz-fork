@@ -728,7 +728,6 @@ mini_player = Miniodtwarzacz
 mini_player_expand = Otwórz główne okno
 tray_show_hide = Pokaż / ukryj okno
 tray_quit = Zakończ
-ab_repeat = Powtórzenie A–B (ustaw A, ustaw B, wyłącz)
 prefer_explicit = Preferuj wersje jawne
 prefer_explicit_description = YouTube Music: jeśli utwór lub album istnieje zarówno w wersji jawnej, jak i czystej (bez cenzury), wybierz jawną. Wyłącz, aby preferować wersję czystą.
 smart_playlists = Inteligentne playlisty
