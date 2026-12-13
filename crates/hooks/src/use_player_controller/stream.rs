@@ -461,7 +461,7 @@ impl PlayerController {
                 item.id.clone(),
                 req.current_gen,
             ));
-            self.spawn_cover_artwork_refresh(req, cover_url);
+            self.spawn_cover_artwork_refresh(req, cover_url, duration_secs);
         }
     }
 
@@ -494,7 +494,11 @@ impl PlayerController {
 
     /// Downloads the remote cover to a temp file and swaps it into the OS now-playing
     /// metadata (the engine was started with the remote URL, which media keys can't use).
-    fn spawn_cover_artwork_refresh(&self, req: &PlayRequest, cover_url: &str) {
+    ///
+    /// `duration_secs` is the resolved length the engine was started with: `req.track`
+    /// still carries the queue metadata, which is 0 for many search results, and a 0 here
+    /// made the engine clamp every seek to the track start.
+    fn spawn_cover_artwork_refresh(&self, req: &PlayRequest, cover_url: &str, duration_secs: u64) {
         let mut ctrl = *self;
         let cover_url = cover_url.to_string();
         let track = req.track.clone();
@@ -521,7 +525,7 @@ impl PlayerController {
                     title: track.title,
                     artist: track.artist,
                     album: track.album,
-                    duration: std::time::Duration::from_secs(track.duration),
+                    duration: std::time::Duration::from_secs(duration_secs),
                     artwork: Some(path_str),
                     replay_gain: Default::default(),
                     album_context: false,
