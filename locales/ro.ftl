@@ -728,7 +728,6 @@ mini_player = Mini-player
 mini_player_expand = Deschide fereastra principală
 tray_show_hide = Afișează / ascunde fereastra
 tray_quit = Ieși din aplicație
-ab_repeat = Repetare A–B (setează A, setează B, dezactivat)
 prefer_explicit = Preferă versiunile explicite
 prefer_explicit_description = YouTube Music: dacă o piesă sau un album există atât în versiune explicită, cât și în versiune curată (fără cenzură), alege versiunea explicită. Dezactivează pentru a prefera versiunea curată.
 smart_playlists = Liste de redare inteligente

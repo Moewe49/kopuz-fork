@@ -728,7 +728,6 @@ mini_player = المشغل المصغر
 mini_player_expand = فتح النافذة الرئيسية
 tray_show_hide = إظهار / إخفاء النافذة
 tray_quit = خروج
-ab_repeat = تكرار A–B (تعيين A، تعيين B، إيقاف)
 prefer_explicit = تفضيل النسخ الصريحة
 prefer_explicit_description = YouTube Music: عندما تتوفر أغنية أو ألبوم بنسختين، صريحة وأخرى نظيفة (منقحة)، يتم اختيار النسخة الصريحة. أوقف هذا الخيار لتفضيل النسخة النظيفة بدلاً من ذلك.
 smart_playlists = قوائم التشغيل الذكية

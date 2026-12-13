@@ -729,7 +729,6 @@ mini_player = Мини-плеер
 mini_player_expand = Открыть главное окно
 tray_show_hide = Показать / скрыть окно
 tray_quit = Выход
-ab_repeat = Повтор A–B (задать A, задать B, выключить)
 prefer_explicit = Предпочитать явные версии
 prefer_explicit_description = YouTube Music: если трек или альбом существует и в явной, и в чистой (без цензуры) версии, выбирайте явную. Отключите, чтобы отдавать предпочтение чистой версии.
 smart_playlists = Умные плейлисты

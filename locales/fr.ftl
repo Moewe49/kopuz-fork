@@ -729,7 +729,6 @@ mini_player = Mini-lecteur
 mini_player_expand = Ouvrir la fenêtre principale
 tray_show_hide = Afficher / masquer la fenêtre
 tray_quit = Quitter
-ab_repeat = Répétition A–B (définir A, définir B, désactivé)
 prefer_explicit = Privilégier les versions explicites
 prefer_explicit_description = YouTube Music : lorsqu'un morceau ou un album existe à la fois en version explicite et en version épurée (censurée), choisissez la version explicite. Désactivez cette option pour privilégier la version épurée.
 smart_playlists = Playlists intelligentes

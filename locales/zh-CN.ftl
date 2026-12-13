@@ -728,7 +728,6 @@ mini_player = 迷你播放器
 mini_player_expand = 打开主窗口
 tray_show_hide = 显示 / 隐藏窗口
 tray_quit = 退出
-ab_repeat = A–B 重复（设置 A、设置 B、关）
 prefer_explicit = 优先显式版本
 prefer_explicit_description = YouTube Music：当一首歌曲或专辑同时存在显式版本和清洁（删节）版本时，选择显式版本。关闭则改为优先清洁版本。
 smart_playlists = 智能播放列表

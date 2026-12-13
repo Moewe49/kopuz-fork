@@ -728,7 +728,6 @@ mini_player = נגן מזערי
 mini_player_expand = פתח את החלון הראשי
 tray_show_hide = הצג / הסתר חלון
 tray_quit = יציאה
-ab_repeat = חזרה A–B (קבע A, קבע B, כבה)
 prefer_explicit = העדף גרסאות מפורשות
 prefer_explicit_description = YouTube Music: כאשר שיר או אלבום קיים גם בגרסה מפורשת וגם בגרסה נקייה (מזוקקת), בוחר בגרסה המפורשת. כבה כדי להעדיף את הגרסה הנקייה במקום.
 smart_playlists = רשימות השמעה חכמות

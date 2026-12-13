@@ -728,7 +728,6 @@ mini_player = Mini oynatıcı
 mini_player_expand = Ana pencereyi aç
 tray_show_hide = Pencereyi göster / gizle
 tray_quit = Çık
-ab_repeat = A–B tekrarını (A ayarla, B ayarla, kapat)
 prefer_explicit = Açık sürümleri tercih et
 prefer_explicit_description = YouTube Music: bir parça ya da albüm hem açık hem de temiz (sansürsüz) sürüm olarak mevcutsa açık sürümü seç. Temiz sürümü tercih etmek için bunu kapatın.
 smart_playlists = Akıllı çalma listeleri
