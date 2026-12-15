@@ -114,7 +114,15 @@ class PlaybackService : MediaSessionService() {
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 applyVolume(player)
-                safeNative { nativeOnTransition(mediaItem?.mediaId ?: "", player.currentMediaItemIndex, reason) }
+                // Our own crossfade jumps with seekToNextMediaItem (a SEEK), but for
+                // Rust it is the song ending naturally (no skip, play counted).
+                val reported = if (crossfadeSwitching) {
+                    crossfadeSwitching = false
+                    Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
+                } else {
+                    reason
+                }
+                safeNative { nativeOnTransition(mediaItem?.mediaId ?: "", player.currentMediaItemIndex, reported) }
                 refreshNotification()
             }
 
@@ -122,6 +130,7 @@ class PlaybackService : MediaSessionService() {
                 // Any pause (notification, lock screen, headset, focus loss, sleep
                 // timer) ends the intent to play → nothing to bridge any more.
                 if (!playWhenReady) {
+                    cancelCrossfade(player)
                     releaseBridge()
                     RendererRecovery.onPlaybackMaybeIdle()
                 }
@@ -139,6 +148,10 @@ class PlaybackService : MediaSessionService() {
                 // Tick only while playing; this final push above carries the paused position.
                 positionTicker.removeCallbacks(positionTick)
                 if (isPlaying) positionTicker.postDelayed(positionTick, POSITION_TICK_MS)
+                // A running fade keeps ticking through the next item's short
+                // buffering (not "playing"), or its volume would stay at 0.
+                fadeTicker.removeCallbacks(fadeTick)
+                if (isPlaying || fader != null) fadeTicker.postDelayed(fadeTick, FADE_TICK_MS)
                 refreshNotification()
             }
 
@@ -253,6 +266,15 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private val fadeTicker = Handler(Looper.getMainLooper())
+    private val fadeTick = object : Runnable {
+        override fun run() {
+            val p = mediaSession?.player as? ExoPlayer ?: return
+            crossfadeStep(this@PlaybackService, p)
+            if (p.isPlaying || fader != null) fadeTicker.postDelayed(this, FADE_TICK_MS)
+        }
+    }
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
         mediaSession
 
@@ -335,6 +357,8 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         positionTicker.removeCallbacks(positionTick)
+        fadeTicker.removeCallbacks(fadeTick)
+        releaseFader()
         releaseBridge()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         mediaSession?.run {
@@ -368,8 +392,128 @@ class PlaybackService : MediaSessionService() {
 
         /** Effective player volume = user volume x the current item's ReplayGain factor. */
         private fun applyVolume(p: Player) {
+            p.volume = (targetVolume(p) * fadeIn).coerceIn(0f, 1f)
+        }
+
+        private fun targetVolume(p: Player): Float {
             val gain = p.currentMediaItem?.mediaMetadata?.extras?.getFloat(GAIN_EXTRA, 1f) ?: 1f
-            p.volume = (userVolume * gain).coerceIn(0f, 1f)
+            return (userVolume * gain).coerceIn(0f, 1f)
+        }
+
+        // --- Crossfade ------------------------------------------------------
+        //
+        // ExoPlayer can't overlap two items, so the outgoing song's tail plays on
+        // a second, invisible ExoPlayer (`fader`, no audio focus, not part of the
+        // session) while the main player has already moved on to the next item
+        // and fades it in. Queue, notification, car display and Rust all follow
+        // the main player only; to Rust the switch looks like a natural end.
+
+        @Volatile private var crossfadeMs = 0
+        @Volatile private var pauseAtEnd = false
+        @Volatile private var crossfadeSwitching = false
+        private var fader: ExoPlayer? = null
+        /** Main-player item index the fader was prepared for (its tail). */
+        private var faderForIndex = -1
+        private var fadeStartedAt = 0L
+        private var fadeOutFrom = 1f
+        private var fadeIn = 1f
+        private const val FADE_TICK_MS = 50L
+        /** Prepare the fader this long before the fade, so its tail is buffered. */
+        private const val FADER_PREPARE_LEAD_MS = 5_000L
+
+        @JvmStatic fun cmdSetCrossfade(ms: Int) {
+            crossfadeMs = ms.coerceIn(0, 12_000)
+            if (crossfadeMs == 0) onPlayer { cancelCrossfade(it) }
+        }
+
+        private fun releaseFader() {
+            fader?.let { try { it.release() } catch (_: Exception) {} }
+            fader = null
+            faderForIndex = -1
+            fadeStartedAt = 0L
+        }
+
+        /** Stop a fade (pause, seek, skip, new queue): the main player gets full volume. */
+        private fun cancelCrossfade(p: Player) {
+            crossfadeSwitching = false
+            releaseFader()
+            if (fadeIn != 1f) {
+                fadeIn = 1f
+                applyVolume(p)
+            }
+        }
+
+        private fun newFader(context: Context): ExoPlayer =
+            ExoPlayer.Builder(context)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(C.USAGE_MEDIA)
+                        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                        .build(),
+                    // Never take focus: that would pause the main player.
+                    /* handleAudioFocus = */ false
+                )
+                .setWakeMode(C.WAKE_MODE_NETWORK)
+                .setMediaSourceFactory(DefaultMediaSourceFactory(cachingDataSourceFactory(context)))
+                .build()
+
+        /** One 50 ms step: prepare the fader, start the fade, or ramp the volumes. */
+        private fun crossfadeStep(context: Context, p: ExoPlayer) {
+            val f = fader
+            if (f != null && fadeStartedAt > 0L) {
+                val t = ((android.os.SystemClock.elapsedRealtime() - fadeStartedAt).toFloat() /
+                    crossfadeMs.coerceAtLeast(1)).coerceIn(0f, 1f)
+                fadeIn = t
+                applyVolume(p)
+                f.volume = (fadeOutFrom * (1f - t)).coerceIn(0f, 1f)
+                if (t >= 1f || f.playbackState == Player.STATE_ENDED) {
+                    fadeStartedAt = 0L
+                    releaseFader()
+                    fadeIn = 1f
+                    applyVolume(p)
+                }
+                return
+            }
+            // Skipped / seeked elsewhere via the notification or the car: the
+            // prepared tail belongs to another item.
+            if (f != null && faderForIndex != p.currentMediaItemIndex) releaseFader()
+            val cf = crossfadeMs.toLong()
+            val dur = p.duration
+            if (cf <= 0L || pauseAtEnd || !p.isPlaying || !p.hasNextMediaItem() ||
+                p.repeatMode == Player.REPEAT_MODE_ONE || dur == C.TIME_UNSET ||
+                dur < cf * 2 + FADER_PREPARE_LEAD_MS
+            ) {
+                return
+            }
+            val remaining = dur - p.currentPosition
+            val idx = p.currentMediaItemIndex
+            if (remaining <= cf + FADER_PREPARE_LEAD_MS && faderForIndex != idx) {
+                releaseFader()
+                val item = p.currentMediaItem ?: return
+                fader = newFader(context).apply {
+                    setMediaItem(item, (dur - cf).coerceAtLeast(0L))
+                    volume = 0f
+                    playWhenReady = false
+                    prepare()
+                }
+                faderForIndex = idx
+                return
+            }
+            val ready = fader
+            if (remaining <= cf && ready != null && faderForIndex == idx &&
+                ready.playbackState == Player.STATE_READY
+            ) {
+                // Already positioned at (duration - crossfade) and buffered: start it
+                // as is (a seek here would drop that buffer and stutter).
+                fadeOutFrom = targetVolume(p)
+                ready.volume = fadeOutFrom
+                ready.playWhenReady = true
+                fadeStartedAt = android.os.SystemClock.elapsedRealtime()
+                fadeIn = 0f
+                crossfadeSwitching = true
+                p.volume = 0f
+                p.seekToNextMediaItem()
+            }
         }
 
         // --- Rust → Kotlin commands (called over JNI) ----------------------
@@ -380,6 +524,7 @@ class PlaybackService : MediaSessionService() {
             val items = parseItems(itemsJson)
             ensureStarted(context)
             onPlayer { p ->
+                cancelCrossfade(p)
                 p.setMediaItems(items, startIndex, positionMs.coerceAtLeast(0))
                 p.prepare()
                 p.playWhenReady = true
@@ -440,6 +585,7 @@ class PlaybackService : MediaSessionService() {
          *  previous song kept playing for the multi-second resolve and the timer
          *  didn't reset. cmdPlay repopulates it once resolved. */
         @JvmStatic fun cmdClear() = onPlayer {
+            cancelCrossfade(it)
             // The timeline is empty (IDLE, no ExoPlayer wake lock) until Rust
             // has resolved the new track and calls cmdPlay — keep the CPU up.
             INSTANCE?.holdBridge("clear")
@@ -454,11 +600,22 @@ class PlaybackService : MediaSessionService() {
         @JvmStatic fun cmdResume() = onPlayer { it.playWhenReady = true }
         /** End-of-track sleep timer: pause when the current item finishes (media3
          *  ExoPlayer.setPauseAtEndOfMediaItems). A manual skip does not trigger it. */
-        @JvmStatic fun cmdSetPauseAtEnd(enabled: Boolean) =
+        @JvmStatic fun cmdSetPauseAtEnd(enabled: Boolean) {
+            pauseAtEnd = enabled
             onPlayer { (it as? ExoPlayer)?.setPauseAtEndOfMediaItems(enabled) }
-        @JvmStatic fun cmdNext() = onPlayer { if (it.hasNextMediaItem()) it.seekToNextMediaItem() }
-        @JvmStatic fun cmdPrev() = onPlayer { it.seekToPreviousMediaItem() }
-        @JvmStatic fun cmdSeek(positionMs: Long) = onPlayer { it.seekTo(positionMs) }
+        }
+        @JvmStatic fun cmdNext() = onPlayer {
+            cancelCrossfade(it)
+            if (it.hasNextMediaItem()) it.seekToNextMediaItem()
+        }
+        @JvmStatic fun cmdPrev() = onPlayer {
+            cancelCrossfade(it)
+            it.seekToPreviousMediaItem()
+        }
+        @JvmStatic fun cmdSeek(positionMs: Long) = onPlayer {
+            cancelCrossfade(it)
+            it.seekTo(positionMs)
+        }
         @JvmStatic fun cmdSetVolume(volume: Float) = onPlayer {
             userVolume = volume.coerceIn(0f, 1f)
             applyVolume(it)
@@ -469,6 +626,7 @@ class PlaybackService : MediaSessionService() {
             onPlayer {
                 INSTANCE?.releaseBridge()
                 cancelPrefetch()
+                cancelCrossfade(it)
                 it.stop()
             }
             try {

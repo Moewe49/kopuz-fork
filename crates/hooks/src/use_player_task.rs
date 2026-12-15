@@ -472,6 +472,7 @@ pub fn use_player_task(ctrl: PlayerController) {
                 // its cached state and reconcile the UI Signals on the Dioxus thread.
                 #[cfg(target_os = "android")]
                 {
+                    crate::android_exo::set_crossfade(config.peek().crossfade_seconds);
                     let update = crate::android_exo::take_ui_update();
                     // The engine changed the queue itself while we may have been
                     // suspended in the background.

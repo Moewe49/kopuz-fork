@@ -2005,6 +2005,16 @@ pub fn seek_ms(ms: i64) {
 pub fn set_volume(v: f32) {
     systemint::exo_set_volume(v);
 }
+
+/// Hands the crossfade setting to the service (only when it changed: this is
+/// called every UI tick and each call is a JNI hop).
+pub fn set_crossfade(seconds: u8) {
+    static LAST: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+    let ms = i32::from(seconds) * 1000;
+    if LAST.swap(ms, Ordering::AcqRel) != ms {
+        systemint::exo_set_crossfade(ms);
+    }
+}
 pub fn stop() {
     PLAYING.store(false, Ordering::Release);
     SESSION_ACTIVE.store(false, Ordering::Release);

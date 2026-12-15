@@ -1172,6 +1172,14 @@ pub fn exo_set_volume(volume: f32) {
     });
 }
 
+/// Crossfade length for ExoPlayer's automatic track changes (0 = off).
+pub fn exo_set_crossfade(ms: i32) {
+    call_playback_service(|env, class| {
+        env.call_static_method(class, "cmdSetCrossfade", "(I)V", &[JValue::Int(ms)])?
+            .v()
+    });
+}
+
 /// Make ExoPlayer pause at the end of each media item (end-of-track sleep timer).
 pub fn exo_set_pause_at_end(enabled: bool) {
     call_playback_service(|env, class| {
