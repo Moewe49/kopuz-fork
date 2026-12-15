@@ -229,6 +229,11 @@ fn build_command(
         cmd.arg("--ffmpeg-location").arg(ffmpeg);
     }
 
+    // On Windows yt-dlp writes to a pipe in the ANSI code page, so a title
+    // like "JAŸ-Z" arrives as invalid UTF-8 (the env vars PYTHONIOENCODING /
+    // PYTHONUTF8 are ignored by the bundled exe). Force UTF-8; the lossy
+    // reader below is a second line of defence.
+    cmd.arg("--encoding").arg("utf-8");
     cmd.arg("--newline")
         .arg("--no-warnings")
         .arg("-o")
@@ -305,7 +310,9 @@ fn build_command(
         cmd.arg("--convert-thumbnails").arg(&opts.convert_thumbnail);
     }
 
-    if opts.no_playlist {
+    // A "Mix"/radio link (watch?v=…&list=RD…) is YouTube's endless auto
+    // playlist: whoever pastes it means the one song, never the whole mix.
+    if opts.no_playlist || is_auto_mix_url(url) {
         cmd.arg("--no-playlist");
     }
     if opts.xattrs {
@@ -332,6 +339,36 @@ fn build_command(
         .stderr(std::process::Stdio::piped());
 
     cmd
+}
+
+/// True for a YouTube watch link inside an auto-generated "Mix" / radio
+/// (`list=RD…`), e.g. `watch?v=ID&list=RDID&start_radio=1`.
+fn is_auto_mix_url(url: &str) -> bool {
+    let has_video = url.contains("v=") || url.contains("youtu.be/");
+    let query = url.split_once('?').map(|(_, q)| q).unwrap_or("");
+    has_video
+        && query.split('&').any(|kv| {
+            kv.strip_prefix("list=")
+                .is_some_and(|v| v.starts_with("RD"))
+        })
+}
+
+/// Lines of a child pipe, decoding invalid UTF-8 lossily. `BufRead::lines`
+/// stops at the first non-UTF-8 line, which closed the pipe mid-download and
+/// made yt-dlp fail with "[Errno 22] Invalid argument" on Windows.
+fn lossy_lines<R: std::io::Read>(reader: R) -> impl Iterator<Item = String> {
+    let mut reader = std::io::BufReader::new(reader);
+    std::iter::from_fn(move || {
+        let mut buf = Vec::new();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => None,
+            Ok(_) => Some(
+                String::from_utf8_lossy(&buf)
+                    .trim_end_matches(['\r', '\n'])
+                    .to_string(),
+            ),
+        }
+    })
 }
 
 enum LineInfo {
@@ -518,18 +555,13 @@ pub fn YtdlpPage(config: Signal<AppConfig>, mut trigger_rescan: Signal<usize>) -
                 // EOF can deadlock once yt-dlp fills the stderr pipe buffer.
                 let stderr_reader = child.stderr.take().map(|stderr| {
                     std::thread::spawn(move || {
-                        std::io::BufReader::new(stderr)
-                            .lines()
-                            .map_while(Result::ok)
+                        lossy_lines(stderr)
                             .filter(|l| l.contains("ERROR"))
                             .collect::<Vec<String>>()
                     })
                 });
                 if let Some(stdout) = child.stdout.take() {
-                    for line in std::io::BufReader::new(stdout)
-                        .lines()
-                        .map_while(Result::ok)
-                    {
+                    for line in lossy_lines(stdout) {
                         if let Some(info) = parse_line(&line) {
                             let _ = tx.send(info);
                         }
@@ -1103,5 +1135,49 @@ fn JobRow(props: JobRowProps) -> Element {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mix_links_are_single_songs() {
+        assert!(is_auto_mix_url(
+            "https://www.youtube.com/watch?v=Bm5iA4Zupek&list=RDBm5iA4Zupek&start_radio=1"
+        ));
+        assert!(is_auto_mix_url(
+            "https://music.youtube.com/watch?v=abc&list=RDAMVMabc"
+        ));
+        assert!(is_auto_mix_url("https://youtu.be/abc?list=RDabc"));
+    }
+
+    #[test]
+    fn real_playlists_are_not_mixes() {
+        assert!(!is_auto_mix_url(
+            "https://www.youtube.com/playlist?list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG"
+        ));
+        assert!(!is_auto_mix_url(
+            "https://www.youtube.com/watch?v=abc&list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG"
+        ));
+        assert!(!is_auto_mix_url("https://www.youtube.com/watch?v=abc"));
+        // No video id: a bare mix list link stays a list.
+        assert!(!is_auto_mix_url(
+            "https://www.youtube.com/playlist?list=RDabc"
+        ));
+    }
+
+    #[test]
+    fn lossy_lines_survive_invalid_utf8() {
+        // "JA\x9f-Z" is how cp1252 writes "JAŸ-Z": invalid as UTF-8.
+        let data: &[u8] =
+            b"[download] Destination: JA\x9f-Z - Song.webm\r\n[download] 100% of 4MiB\nlast";
+        let lines: Vec<String> = lossy_lines(data).collect();
+        assert_eq!(lines.len(), 3);
+        assert!(lines[0].starts_with("[download] Destination: JA"));
+        assert!(lines[0].ends_with("Song.webm"));
+        assert_eq!(lines[1], "[download] 100% of 4MiB");
+        assert_eq!(lines[2], "last");
     }
 }
