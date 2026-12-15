@@ -89,6 +89,11 @@ impl StreamBuffer {
             let client = reqwest::Client::builder()
                 .tcp_nodelay(true)
                 .user_agent(ua)
+                // A socket killed by sleep / network change never errors on
+                // its own; without these the download task and the decoder
+                // thread wait forever and the player never advances.
+                .connect_timeout(Duration::from_secs(10))
+                .read_timeout(Duration::from_secs(20))
                 .build()
                 .unwrap_or_else(|_| reqwest::Client::new());
 
@@ -238,9 +243,17 @@ impl StreamBuffer {
 
     fn wait_for_prebuffer(&self) {
         let (lock, _notify) = &*self.state;
+        let deadline = std::time::Instant::now() + WAIT_DEADLINE;
         loop {
-            let state = lock.blocking_lock();
+            let mut state = lock.blocking_lock();
             if state.prebuffer_ready || state.done {
+                return;
+            }
+            if std::time::Instant::now() >= deadline {
+                state
+                    .error
+                    .get_or_insert_with(|| "stream timed out".to_string());
+                state.done = true;
                 return;
             }
             drop(state);
@@ -250,9 +263,17 @@ impl StreamBuffer {
 
     pub fn wait_for_total_size(&self) {
         let (lock, _notify) = &*self.state;
+        let deadline = std::time::Instant::now() + WAIT_DEADLINE;
         loop {
-            let state = lock.blocking_lock();
+            let mut state = lock.blocking_lock();
             if state.total_size.is_some() || state.done {
+                return;
+            }
+            if std::time::Instant::now() >= deadline {
+                state
+                    .error
+                    .get_or_insert_with(|| "stream timed out".to_string());
+                state.done = true;
                 return;
             }
             drop(state);
@@ -270,12 +291,20 @@ impl StreamBuffer {
 
     fn wait_for_buffer_ahead(&self, min_ahead: usize) {
         let (lock, _notify) = &*self.state;
+        let deadline = std::time::Instant::now() + WAIT_DEADLINE;
         loop {
-            let state = lock.blocking_lock();
+            let mut state = lock.blocking_lock();
             let buffer_len = state.base + state.buffer.len() as u64;
             let buffered_ahead = buffer_len.saturating_sub(self.pos) as usize;
 
             if buffered_ahead >= min_ahead || state.done || state.error.is_some() {
+                return;
+            }
+            if std::time::Instant::now() >= deadline {
+                state
+                    .error
+                    .get_or_insert_with(|| "stream timed out".to_string());
+                state.done = true;
                 return;
             }
             drop(state);
@@ -283,6 +312,9 @@ impl StreamBuffer {
         }
     }
 }
+
+/// Upper bound for any single blocking wait on the download task.
+const WAIT_DEADLINE: Duration = Duration::from_secs(45);
 
 impl Read for StreamBuffer {
     fn read(&mut self, buf: &mut [u8]) -> IoResult<usize> {
@@ -307,6 +339,7 @@ impl Read for StreamBuffer {
         // 2. If download is finished (done) → return 0 (EOF) or error
         // 3. Otherwise → wait for more data from the download task and retry
         let (lock, _notify) = &*self.state;
+        let deadline = std::time::Instant::now() + WAIT_DEADLINE;
         loop {
             let mut state = lock.blocking_lock();
 
@@ -336,6 +369,13 @@ impl Read for StreamBuffer {
 
             if state.done {
                 return Ok(0);
+            }
+
+            if std::time::Instant::now() >= deadline {
+                return Err(IoError::new(
+                    std::io::ErrorKind::TimedOut,
+                    "stream stalled: no data received",
+                ));
             }
 
             drop(state);

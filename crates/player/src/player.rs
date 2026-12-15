@@ -1154,6 +1154,31 @@ impl Player {
         }
     }
 
+    /// Rebuilds the output stream mid-track when the OS invalidated it
+    /// (sleep/resume, device switch). Without this a dead stream stops
+    /// draining the ring buffer, the track never "completes" and nothing
+    /// auto-advances until a new `play()` rebuilds it. Returns `true` when a
+    /// rebuild was attempted and succeeded.
+    pub fn recover_output_if_broken(&mut self) -> bool {
+        if !self.stream_broken.load(Ordering::Acquire) {
+            return false;
+        }
+        let paused = self.state.lock().unwrap_or_else(|e| e.into_inner()).paused;
+        if paused {
+            return false;
+        }
+        match self.ensure_output_stream(false) {
+            Ok(()) => {
+                self.play_output_stream();
+                true
+            }
+            Err(e) => {
+                eprintln!("cannot recover audio output: {e}");
+                false
+            }
+        }
+    }
+
     pub fn play_resume(&mut self) {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if st.paused {

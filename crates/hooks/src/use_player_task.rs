@@ -434,6 +434,12 @@ pub fn use_player_task(ctrl: PlayerController) {
             // listener plays something new (a fresh generation).
             #[cfg(not(target_os = "android"))]
             let mut halted_on_gen: Option<usize> = None;
+            // Watchdog for `is_loading` / `skip_in_progress`: a hung resolve or
+            // open must not gate auto-advance forever.
+            #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+            let mut loading_since: Option<web_time::Instant> = None;
+            #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+            let mut fail_chain: u32 = 0;
             let mut last_recent_path: Option<String> = None;
             #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
             let mut skip_watch = SkipWatch::default();
@@ -820,6 +826,44 @@ pub fn use_player_task(ctrl: PlayerController) {
                 if last_now_playing_refresh.elapsed().as_secs() >= 10 {
                     player::systemint::refresh_now_playing();
                     last_now_playing_refresh = web_time::Instant::now();
+                }
+
+                #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+                {
+                    const LOADING_TIMEOUT_SECS: u64 = 40;
+                    const MAX_FAIL_CHAIN: u32 = 3;
+                    if *ctrl.is_loading.peek() || *ctrl.skip_in_progress.peek() {
+                        let since = *loading_since.get_or_insert_with(web_time::Instant::now);
+                        if since.elapsed().as_secs() >= LOADING_TIMEOUT_SECS {
+                            loading_since = None;
+                            ctrl.fail_loading();
+                        }
+                    } else {
+                        loading_since = None;
+                    }
+
+                    if is_playing && pos.as_secs() >= 3 {
+                        fail_chain = 0;
+                    }
+                    if is_playing {
+                        ctrl.player.write().recover_output_if_broken();
+                    }
+                    if crate::use_player_controller::playback::AUTO_ADVANCE_FAILED
+                        .swap(false, std::sync::atomic::Ordering::AcqRel)
+                    {
+                        fail_chain += 1;
+                        if fail_chain >= MAX_FAIL_CHAIN {
+                            fail_chain = 0;
+                            ctrl.pause();
+                            ctrl.playback_error.set(Some(
+                                "Playback keeps failing — stopped instead of skipping through the whole queue."
+                                    .to_string(),
+                            ));
+                        } else {
+                            ctrl.play_next();
+                        }
+                        nudge_event_loop();
+                    }
                 }
 
                 if is_playing {

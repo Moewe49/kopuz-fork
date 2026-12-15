@@ -17,7 +17,7 @@ use std::time::Duration;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 mod gapless;
 #[cfg(not(target_os = "android"))]
-mod playback;
+pub(crate) mod playback;
 #[cfg(not(target_os = "android"))]
 mod scrobbling;
 #[cfg(not(target_os = "android"))]
