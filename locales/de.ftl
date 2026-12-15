@@ -792,7 +792,6 @@ smart_sort_longest_unplayed = Am längsten nicht gespielt
 smart_sort_none = Bibliotheksreihenfolge
 
 playback_retry = Erneut versuchen
-yt_signin_start = Mit Google anmelden
 yt_signin_auto_browser = Wir öffnen deinen Browser ({ $browser }) in einem eigenen Fenster. Melde dich dort an, komm dann zurück und klicke auf „Fertig“ – mehr ist nicht nötig.
 yt_signin_other_browser = Anderen Browser verwenden
 yt_signin_other_methods = Andere Anmeldearten

@@ -790,3 +790,12 @@ smart_sort_least_played = Najrzadziej odtwarzane
 smart_sort_recently_played = Ostatnio odtwarzane
 smart_sort_longest_unplayed = Najdłużej nieodtwarzane
 smart_sort_none = kolejność z biblioteki
+
+playback_retry = Try again
+yt_signin_auto_browser = We'll open your browser ({ $browser }) in a separate window. Sign in there, then come back and click "Done" — nothing else to set up.
+yt_signin_other_browser = Use a different browser
+yt_signin_other_methods = Other sign-in options
+yt_signin_no_browser = No supported browser found. Please install Microsoft Edge, Chrome, Brave or Vivaldi — or use another sign-in option below.
+yt_signin_save_hint = Click "Save" below to start.
+search_start_typing = Type a song, album, artist or playlist in the search box above.
+search_loading = Searching…

@@ -786,7 +786,6 @@ smart_sort_longest_unplayed = Longest unplayed
 smart_sort_none = Library order
 
 playback_retry = Try again
-yt_signin_start = Sign in with Google
 yt_signin_auto_browser = We'll open your browser ({ $browser }) in a separate window. Sign in there, then come back and click "Done" — nothing else to set up.
 yt_signin_other_browser = Use a different browser
 yt_signin_other_methods = Other sign-in options
