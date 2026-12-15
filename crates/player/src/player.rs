@@ -2293,6 +2293,7 @@ mod gapless_tests {
         let (position, now_playing) = (h.ctx.position_micros.clone(), h.ctx.now_playing.clone());
         let state = h.ctx.state.clone();
         let (finished, advanced) = (h.finished.clone(), h.advanced.clone());
+        let ring = h.ctx.ring.clone();
 
         let thread = std::thread::spawn({
             let (ctx, producer) = (h.ctx, h.producer);
@@ -2306,6 +2307,11 @@ mod gapless_tests {
             }
         });
 
+        // Let the decoder get B's head into the ring first: reading faster than it
+        // decodes would stop exactly on the boundary and commit B at position 0.
+        wait_for("B's first frames in the ring", || {
+            ring.count() >= (A_FRAMES + 100) * CHANNELS
+        });
         // Play out track A plus 100 frames of B.
         let head = read_exact(&h.consumer, (A_FRAMES + 100) * CHANNELS);
         assert!(head[..A_FRAMES * CHANNELS].iter().all(|&s| s == pcm(1000)));
