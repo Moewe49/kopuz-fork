@@ -151,6 +151,106 @@ pub(crate) fn find_browser_bin(browser: Browser) -> Option<String> {
     None
 }
 
+/// The user's default web browser, when it is one of the Chromium-family
+/// browsers the managed sign-in can drive. `None` for Firefox/Safari/unknown
+/// (those can't be driven over CDP — [`preferred_browser`] then picks another).
+pub fn default_browser() -> Option<Browser> {
+    #[cfg(target_os = "windows")]
+    {
+        let out = std::process::Command::new("reg")
+            .args([
+                "query",
+                r"HKCU\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice",
+                "/v",
+                "ProgId",
+            ])
+            .creation_flags_hidden()
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&out.stdout).to_lowercase();
+        return browser_from_hint(&text);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let out = std::process::Command::new("xdg-settings")
+            .args(["get", "default-web-browser"])
+            .output()
+            .ok()?;
+        return browser_from_hint(&String::from_utf8_lossy(&out.stdout).to_lowercase());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let out = std::process::Command::new("defaults")
+            .args([
+                "read",
+                "com.apple.LaunchServices/com.apple.launchservices.secure",
+                "LSHandlers",
+            ])
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&out.stdout).to_lowercase();
+        // Only the https handler entry matters; a loose scan is good enough to
+        // tell Chromium-family from the rest.
+        return browser_from_hint(&text);
+    }
+    #[allow(unreachable_code)]
+    None
+}
+
+/// Map a ProgId / .desktop name / bundle id to a supported browser.
+fn browser_from_hint(hint: &str) -> Option<Browser> {
+    // Order matters: Edge/Brave/Vivaldi ids can contain "chrome"/"chromium".
+    if hint.contains("msedge") || hint.contains("microsoft-edge") || hint.contains("edgehtm") {
+        Some(Browser::Edge)
+    } else if hint.contains("brave") {
+        Some(Browser::Brave)
+    } else if hint.contains("vivaldi") {
+        Some(Browser::Vivaldi)
+    } else if hint.contains("chromium") {
+        Some(Browser::Chromium)
+    } else if hint.contains("chromehtml")
+        || hint.contains("google-chrome")
+        || hint.contains("com.google.chrome")
+    {
+        Some(Browser::Chrome)
+    } else {
+        None
+    }
+}
+
+/// The browser the managed sign-in should use without asking the user: their
+/// default browser if we can drive it, otherwise the first installed
+/// Chromium-family browser (Edge ships with every Windows 10/11). `None` only
+/// when no usable browser is installed at all.
+pub fn preferred_browser() -> Option<Browser> {
+    if let Some(b) = default_browser()
+        && is_browser_installed(b)
+    {
+        return Some(b);
+    }
+    [
+        Browser::Edge,
+        Browser::Chrome,
+        Browser::Brave,
+        Browser::Vivaldi,
+        Browser::Chromium,
+    ]
+    .into_iter()
+    .find(|b| is_browser_installed(*b))
+}
+
+#[cfg(target_os = "windows")]
+trait HiddenWindow {
+    fn creation_flags_hidden(&mut self) -> &mut Self;
+}
+#[cfg(target_os = "windows")]
+impl HiddenWindow for std::process::Command {
+    fn creation_flags_hidden(&mut self) -> &mut Self {
+        use std::os::windows::process::CommandExt;
+        self.creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+    }
+}
+
 /// True when running inside a flatpak sandbox. The host browser binary isn't
 /// reachable from the sandbox `/usr`, so launches are proxied to the host via
 /// `flatpak-spawn --host` (which the runtime provides at `/usr/bin`).
@@ -354,5 +454,24 @@ pub fn delete_profile(server_id: &str) -> std::io::Result<()> {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn hints_map_to_browsers() {
+        assert_eq!(
+            browser_from_hint("progid    reg_sz    msedgehtm"),
+            Some(Browser::Edge)
+        );
+        assert_eq!(browser_from_hint("chromehtml"), Some(Browser::Chrome));
+        assert_eq!(browser_from_hint("bravehtml"), Some(Browser::Brave));
+        assert_eq!(
+            browser_from_hint("google-chrome.desktop"),
+            Some(Browser::Chrome)
+        );
+        assert_eq!(browser_from_hint("firefoxurl-308046b0af4a39cb"), None);
     }
 }

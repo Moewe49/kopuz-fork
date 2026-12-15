@@ -502,8 +502,8 @@ sleep_timer_minutes = { $min } minutes
 sleep_timer_off = Turn off
 
 # YT Music manual cookie auth
-yt_auth_browser = Auto-login (managed browser — recommended, stays signed in)
-yt_auth_paste = Paste cookies (works on Windows)
+yt_auth_browser = Sign in with my browser (automatic, stays signed in)
+yt_auth_paste = Paste cookies manually
 yt_auth_anonymous = Continue without signing in (anonymous)
 yt_anon_explainer = kopuz will use YouTube Music without signing in. You can browse, search, and play — but Liked Music, your library playlists, and following/liking are disabled.
 yt_paste_step1 = Open a PRIVATE / Incognito window (Ctrl+Shift+N) and sign in at music.youtube.com.
@@ -784,3 +784,14 @@ smart_sort_least_played = Least played
 smart_sort_recently_played = Recently played
 smart_sort_longest_unplayed = Longest unplayed
 smart_sort_none = Library order
+
+playback_retry = Try again
+yt_signin_start = Sign in with Google
+yt_signin_auto_browser = We'll open your browser ({ $browser }) in a separate window. Sign in there, then come back and click "Done" — nothing else to set up.
+yt_signin_other_browser = Use a different browser
+yt_signin_other_methods = Other sign-in options
+yt_signin_no_browser = No supported browser found. Please install Microsoft Edge, Chrome, Brave or Vivaldi — or use another sign-in option below.
+yt_signin_save_hint = Click "Save" below to start.
+
+search_start_typing = Type a song, album, artist or playlist in the search box above.
+search_loading = Searching…

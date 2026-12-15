@@ -83,22 +83,27 @@ impl AudioFormat {
 fn search_dirs() -> &'static [PathBuf] {
     static DIRS: std::sync::OnceLock<Vec<PathBuf>> = std::sync::OnceLock::new();
     DIRS.get_or_init(|| {
-        let mut dirs: Vec<PathBuf> =
-            std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+        // Kopuz's own self-updated yt-dlp/ffmpeg (see server::deps) come first,
+        // so downloads work without anything installed on the system PATH.
+        let mut dirs: Vec<PathBuf> = vec![::server::deps::managed_bin_dir()];
+        dirs.extend(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        ));
 
         if let Some(shell) = std::env::var_os("SHELL")
             && let Ok(out) = std::process::Command::new(shell)
                 .arg("-lc")
                 .arg("printf %s \"$PATH\"")
                 .output()
-                && out.status.success() {
-                    let path = String::from_utf8_lossy(&out.stdout);
-                    for dir in std::env::split_paths(path.trim()) {
-                        if !dirs.contains(&dir) {
-                            dirs.push(dir);
-                        }
-                    }
+            && out.status.success()
+        {
+            let path = String::from_utf8_lossy(&out.stdout);
+            for dir in std::env::split_paths(path.trim()) {
+                if !dirs.contains(&dir) {
+                    dirs.push(dir);
                 }
+            }
+        }
 
         dirs
     })
@@ -521,7 +526,10 @@ pub fn YtdlpPage(config: Signal<AppConfig>, mut trigger_rescan: Signal<usize>) -
                     })
                 });
                 if let Some(stdout) = child.stdout.take() {
-                    for line in std::io::BufReader::new(stdout).lines().map_while(Result::ok) {
+                    for line in std::io::BufReader::new(stdout)
+                        .lines()
+                        .map_while(Result::ok)
+                    {
                         if let Some(info) = parse_line(&line) {
                             let _ = tx.send(info);
                         }

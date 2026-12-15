@@ -240,6 +240,9 @@ async fn run_track_search(
     .flatten()
 }
 
+/// Max songs shown for a YT Music search (albums, then playlists, come after).
+const YT_SEARCH_MAX_TRACKS: usize = 10;
+
 #[cfg(not(target_arch = "wasm32"))]
 async fn search_ytmusic_tracks(
     query: &str,
@@ -278,6 +281,9 @@ async fn search_ytmusic_tracks(
     // that embedded URL when we pass an empty server_url.
     let result_tracks: TrackRes = tracks
         .into_iter()
+        // Song search shows only the 10 best songs; albums and playlists follow
+        // right below, so the page isn't one endless song list.
+        .take(YT_SEARCH_MAX_TRACKS)
         .map(|t| {
             let path_str = t.path.to_string_lossy();
             let cover_url =

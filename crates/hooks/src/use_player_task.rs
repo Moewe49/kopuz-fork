@@ -1155,7 +1155,7 @@ pub fn use_player_task(ctrl: PlayerController) {
                                 ctrl.playback_error.set(Some(
                                     "Playback keeps failing — YouTube is refusing these streams right now. \
                                      Stopped so it does not skip through your whole queue. \
-                                     Give it a minute, or re-sign in under Settings → YouTube Music."
+                                     Give it a minute, or sign in again under Settings → Media Servers."
                                         .to_string(),
                                 ));
                                 ctrl.skip_in_progress.set(false);
