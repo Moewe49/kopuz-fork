@@ -186,7 +186,7 @@ impl PlayerController {
     /// failure is flagged so the player task moves on to the next track
     /// instead of leaving the queue stranded on the failed one (stream URLs
     /// that expired while the app was backgrounded fail exactly here).
-    pub(super) fn fail_loading(&mut self) {
+    pub(crate) fn fail_loading(&mut self) {
         if *self.skip_in_progress.peek() {
             AUTO_ADVANCE_FAILED.store(true, std::sync::atomic::Ordering::Release);
         }
