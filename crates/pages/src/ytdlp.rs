@@ -238,7 +238,9 @@ fn build_command(
     cmd.arg("--newline")
         .arg("--no-warnings")
         .arg("-o")
-        .arg("%(album,playlist_title,title)s/%(uploader)s - %(title)s.%(ext)s");
+        // Named by title only; the uploader is put in front afterwards when the
+        // title doesn't already say who it is (see `download_file_name`).
+        .arg("%(album,playlist_title,title)s/%(title)s.%(ext)s");
 
     if !out.is_empty() {
         cmd.arg("--paths").arg(out);
@@ -332,11 +334,12 @@ fn build_command(
         cmd.arg("--js-runtimes").arg(opts.js_runtimes.trim());
     }
 
-    // Final paths of everything downloaded, for the silence trim afterwards.
-    // (`--print` would imply --quiet and hide the progress lines.)
+    // Final path + uploader + artist of everything downloaded, for the
+    // rename and the silence trim afterwards. (`--print` would imply --quiet
+    // and hide the progress lines.)
     if let Some(log) = files_log {
         cmd.arg("--print-to-file")
-            .arg("after_move:filepath")
+            .arg("after_move:%(filepath)s\t%(uploader|)s\t%(artist|)s")
             .arg(log);
     }
 
@@ -349,24 +352,74 @@ fn build_command(
     cmd
 }
 
-/// Cuts leading/trailing silence off every file yt-dlp listed in `log`.
-/// Best effort: a file that can't be trimmed stays as downloaded.
-fn trim_downloaded_silence(log: &std::path::Path) {
-    let Some(ffmpeg) = find_ffmpeg() else {
-        return;
-    };
+/// Renames every file yt-dlp listed in `log` (see [`download_file_name`])
+/// and, if `trim_silence`, cuts its leading/trailing silence. Best effort: a
+/// file that can't be renamed or trimmed stays as downloaded.
+fn finish_downloaded_files(log: &std::path::Path, trim_silence: bool) {
     let Ok(list) = std::fs::read(log) else {
         return;
     };
+    let ffmpeg = find_ffmpeg();
     for line in String::from_utf8_lossy(&list).lines() {
-        let file = std::path::Path::new(line.trim());
-        if line.trim().is_empty() || !file.is_file() {
+        let mut cols = line.split('\t');
+        let file = PathBuf::from(cols.next().unwrap_or("").trim());
+        let uploader = cols.next().unwrap_or("").trim();
+        let artist = cols.next().unwrap_or("").trim();
+        if !file.is_file() {
             continue;
         }
-        if let Err(e) = crate::ytdlp_trim::trim_file(std::path::Path::new(&ffmpeg), file) {
+        let file = rename_download(&file, uploader, artist).unwrap_or(file);
+        if trim_silence
+            && let Some(ffmpeg) = &ffmpeg
+            && let Err(e) = crate::ytdlp_trim::trim_file(std::path::Path::new(ffmpeg), &file)
+        {
             eprintln!("[ytdlp] silence trim skipped for {}: {e}", file.display());
         }
     }
+}
+
+fn rename_download(file: &std::path::Path, uploader: &str, artist: &str) -> Option<PathBuf> {
+    let stem = file.file_stem()?.to_str()?;
+    let name = download_file_name(stem, uploader, artist);
+    if name == stem {
+        return None;
+    }
+    let mut target = file.with_file_name(name);
+    if let Some(ext) = file.extension() {
+        target.set_extension(ext);
+    }
+    if target.exists() {
+        return None;
+    }
+    std::fs::rename(file, &target).ok()?;
+    Some(target)
+}
+
+/// File name (without extension) for a download titled `title`: just the
+/// title when it already names the artist ("Kanye West - Stronger",
+/// "JAY-Z, Kanye West - No Church In The Wild"), otherwise
+/// "uploader - title". Avoids "Kanye West - Kanye West - Stronger".
+fn download_file_name(title: &str, uploader: &str, artist: &str) -> String {
+    let uploader = uploader.trim().trim_end_matches(" - Topic").trim();
+    let lower = |s: &str| s.to_lowercase();
+    if let Some((head, _)) = title.split_once(" - ") {
+        let head = lower(head);
+        let first_artist = artist.split(',').next().unwrap_or("").trim();
+        let names_artist = (!uploader.is_empty() && head.contains(&lower(uploader)))
+            || (!first_artist.is_empty() && head.contains(&lower(first_artist)));
+        if names_artist {
+            return title.to_string();
+        }
+    }
+    if uploader.is_empty() || lower(title).starts_with(&lower(uploader)) {
+        return title.to_string();
+    }
+    // Same characters yt-dlp keeps out of file names on Windows.
+    let safe: String = uploader
+        .chars()
+        .map(|c| if r#"<>:"/\|?*"#.contains(c) { '_' } else { c })
+        .collect();
+    format!("{safe} - {title}")
 }
 
 /// Categories for `--sponsorblock-remove`: the classic sponsor cuts and/or
@@ -580,9 +633,10 @@ pub fn YtdlpPage(config: Signal<AppConfig>, mut trigger_rescan: Signal<usize>) -
             tokio::task::spawn_blocking(move || {
                 // Leading/trailing silence is cut after the download (needs the
                 // final file paths, which yt-dlp writes to this list).
-                let files_log = opts.skip_non_music.then(|| {
-                    std::env::temp_dir().join(format!("kopuz-ytdlp-{}.txt", uuid::Uuid::new_v4()))
-                });
+                let files_log = Some(
+                    std::env::temp_dir().join(format!("kopuz-ytdlp-{}.txt", uuid::Uuid::new_v4())),
+                );
+                let trim_silence = opts.skip_non_music;
                 let mut cmd = build_command(&url, &out, fmt, &opts, files_log.as_deref());
 
                 let mut child = match cmd.spawn() {
@@ -624,7 +678,7 @@ pub fn YtdlpPage(config: Signal<AppConfig>, mut trigger_rescan: Signal<usize>) -
                 if let Some(log) = &files_log {
                     if matches!(&status, Ok(s) if s.success()) {
                         let _ = tx.send(LineInfo::Processing);
-                        trim_downloaded_silence(log);
+                        finish_downloaded_files(log, trim_silence);
                     }
                     let _ = std::fs::remove_file(log);
                 }
@@ -1202,6 +1256,40 @@ fn JobRow(props: JobRowProps) -> Element {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_names_dont_repeat_the_artist() {
+        // Title already starts with the artist: keep the title.
+        assert_eq!(
+            download_file_name("Kanye West - Stronger", "Kanye West", ""),
+            "Kanye West - Stronger"
+        );
+        assert_eq!(
+            download_file_name(
+                "JAŸ-Z, Kanye West - No Church In The Wild",
+                "JAŸ-Z",
+                "JAŸ-Z, Kanye West"
+            ),
+            "JAŸ-Z, Kanye West - No Church In The Wild"
+        );
+        // Re-upload channel, but the artist metadata names the real artist.
+        assert_eq!(
+            download_file_name("Outkast - Ms. Jackson", "Lost Elephant", "Outkast"),
+            "Outkast - Ms. Jackson"
+        );
+        // Plain song title (YT Music / topic channel): put the artist in front.
+        assert_eq!(
+            download_file_name("I Wonder", "Kanye West - Topic", ""),
+            "Kanye West - I Wonder"
+        );
+        // " - " that isn't an artist: still prefix the uploader.
+        assert_eq!(
+            download_file_name("Heroes - 2017 Remaster", "David Bowie", ""),
+            "David Bowie - Heroes - 2017 Remaster"
+        );
+        assert_eq!(download_file_name("Song", "", ""), "Song");
+        assert_eq!(download_file_name("Song", "AC/DC", ""), "AC_DC - Song");
+    }
 
     #[test]
     fn sponsorblock_categories_combine() {
