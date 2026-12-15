@@ -479,8 +479,8 @@ sleep_timer_minutes = { $min } minute
 sleep_timer_off = Dezactivează
 
 # YT Music manual cookie auth
-yt_auth_browser = Conectează-te cu un browser
-yt_auth_paste = Lipește cookie-uri (funcționează pe Windows)
+yt_auth_browser = Conectează-te cu browserul meu (automat, rămâi conectat)
+yt_auth_paste = Lipește cookie-urile manual
 yt_auth_anonymous = Continuă fără conectare (anonim)
 yt_anon_explainer = kopuz va folosi YouTube Music fără conectare. Poți naviga, căuta și reda — dar muzica apreciată, playlisturile bibliotecii și urmărirea/aprecierile sunt dezactivate.
 yt_paste_step1 = Deschide music.youtube.com în browser și conectează-te.
@@ -791,14 +791,14 @@ smart_sort_recently_played = Ascultate recent
 smart_sort_longest_unplayed = Cele mai mult timp nereditate
 smart_sort_none = Ordinea din bibliotecă
 
-playback_retry = Try again
-yt_signin_auto_browser = We'll open your browser ({ $browser }) in a separate window. Sign in there, then come back and click "Done" — nothing else to set up.
-yt_signin_other_browser = Use a different browser
-yt_signin_other_methods = Other sign-in options
-yt_signin_no_browser = No supported browser found. Please install Microsoft Edge, Chrome, Brave or Vivaldi — or use another sign-in option below.
-yt_signin_save_hint = Click "Save" below to start.
-search_start_typing = Type a song, album, artist or playlist in the search box above.
-search_loading = Searching…
+playback_retry = Încearcă din nou
+yt_signin_auto_browser = Vom deschide browserul tău ({ $browser }) într-o fereastră separată. Conectează-te acolo, apoi revino și apasă „Gata” — nu mai trebuie configurat nimic.
+yt_signin_other_browser = Folosește alt browser
+yt_signin_other_methods = Alte opțiuni de conectare
+yt_signin_no_browser = Nu s-a găsit niciun browser compatibil. Instalează Microsoft Edge, Chrome, Brave sau Vivaldi — sau folosește o altă opțiune de conectare de mai jos.
+yt_signin_save_hint = Apasă „Salvează” mai jos pentru a începe.
+search_start_typing = Scrie o melodie, un album, un artist sau o playlist în câmpul de căutare de mai sus.
+search_loading = Se caută…
 
-skip_non_music = Skip non-music parts of music videos (intros, skits — data: SponsorBlock)
-ytdlp_skip_non_music = Cut non-music parts (intros, skits)
+skip_non_music = Sari peste părțile non-muzicale din videoclipuri (intro-uri, schețe — date: SponsorBlock)
+ytdlp_skip_non_music = Taie părțile non-muzicale (intro-uri, schețe)

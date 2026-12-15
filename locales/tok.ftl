@@ -479,8 +479,8 @@ sleep_timer_minutes = tenpo lili { $min }
 sleep_timer_off = o pini
 
 # YT Music manual cookie auth
-yt_auth_browser = o open kepeken ilo lukin
-yt_auth_paste = o pana e sitelen Cookie (li pali lon Windows)
+yt_auth_browser = o open kepeken ilo lukin mi (o open ale, o awen lon)
+yt_auth_paste = o pana e sitelen Cookie kepeken luka
 yt_auth_anonymous = o awen kepeken open ala (jan nimi ala)
 yt_anon_explainer = ilo kopuz li kepeken YouTube Music kepeken open ala. sina ken lukin, alasa, kute — taso kalama pona, kulupu kalama poki, en olin li ken ala.
 yt_paste_step1 = o open e music.youtube.com lon ilo lukin sina. o open.
@@ -791,14 +791,14 @@ smart_sort_recently_played = kute tenpo pini
 smart_sort_longest_unplayed = kute ala tenpo suli
 smart_sort_none = nasin poki kalama
 
-playback_retry = Try again
-yt_signin_auto_browser = We'll open your browser ({ $browser }) in a separate window. Sign in there, then come back and click "Done" — nothing else to set up.
-yt_signin_other_browser = Use a different browser
-yt_signin_other_methods = Other sign-in options
-yt_signin_no_browser = No supported browser found. Please install Microsoft Edge, Chrome, Brave or Vivaldi — or use another sign-in option below.
-yt_signin_save_hint = Click "Save" below to start.
-search_start_typing = Type a song, album, artist or playlist in the search box above.
-search_loading = Searching…
+playback_retry = o alasa sin
+yt_signin_auto_browser = mi open e ilo lukin sina ({ $browser }) lon lipu ante. o open lon ilo, o kama, o luka e "pini" — o pali ante ala.
+yt_signin_other_browser = o kepeken ilo lukin ante
+yt_signin_other_methods = nasin open ante
+yt_signin_no_browser = ilo lukin pi pona ala li lon. o open e Microsoft Edge, Chrome, Brave anu Vivaldi — anu o kepeken nasin open ante lon anpa.
+yt_signin_save_hint = o luka e "o kama jo" lon anpa.
+search_start_typing = o sitelen e kalama, kulupu kalama, jan kalama anu kulupu kalama lon poki alasa sewi.
+search_loading = li alasa…
 
-skip_non_music = Skip non-music parts of music videos (intros, skits — data: SponsorBlock)
-ytdlp_skip_non_music = Cut non-music parts (intros, skits)
+skip_non_music = o weka e kon ala pi kalama lon vidio kalama (open, musi nasa) — kepeken SponsorBlock
+ytdlp_skip_non_music = o weka e kon ala pi kalama (open, musi nasa)

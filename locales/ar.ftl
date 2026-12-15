@@ -479,8 +479,8 @@ sleep_timer_minutes = { $min } دقيقة
 sleep_timer_off = إيقاف
 
 # YT Music manual cookie auth
-yt_auth_browser = تسجيل الدخول عبر المتصفح
-yt_auth_paste = لصق ملفات تعريف الارتباط (يعمل على Windows)
+yt_auth_browser = تسجيل الدخول عبر متصفحي (تلقائياً، يبقى مسجلاً)
+yt_auth_paste = لصق ملفات تعريف الارتباط يدوياً
 yt_auth_anonymous = المتابعة دون تسجيل الدخول (مجهول)
 yt_anon_explainer = سيستخدم kopuz خدمة YouTube Music دون تسجيل دخول. يمكنك التصفح والبحث والتشغيل — لكن الموسيقى المفضلة وقوائم المكتبة والمتابعة/الإعجاب معطّلة.
 yt_paste_step1 = افتح music.youtube.com في متصفحك وسجّل الدخول.
@@ -791,14 +791,14 @@ smart_sort_recently_played = الأحدث تشغيلًا
 smart_sort_longest_unplayed = الأطول دون تشغيل
 smart_sort_none = ترتيب المكتبة
 
-playback_retry = Try again
-yt_signin_auto_browser = We'll open your browser ({ $browser }) in a separate window. Sign in there, then come back and click "Done" — nothing else to set up.
-yt_signin_other_browser = Use a different browser
-yt_signin_other_methods = Other sign-in options
-yt_signin_no_browser = No supported browser found. Please install Microsoft Edge, Chrome, Brave or Vivaldi — or use another sign-in option below.
-yt_signin_save_hint = Click "Save" below to start.
-search_start_typing = Type a song, album, artist or playlist in the search box above.
-search_loading = Searching…
+playback_retry = إعادة المحاولة
+yt_signin_auto_browser = سنفتح متصفحك ({ $browser }) في نافذة منفصلة. سجّل الدخول هناك، ثم عُد واضغط "تم" — لا حاجة لأي إعداد آخر.
+yt_signin_other_browser = استخدام متصفح آخر
+yt_signin_other_methods = خيارات تسجيل دخول أخرى
+yt_signin_no_browser = لم يتم العثور على متصفح مدعوم. يرجى تثبيت Microsoft Edge أو Chrome أو Brave أو Vivaldi — أو استخدام خيار تسجيل دخول آخر أدناه.
+yt_signin_save_hint = انقر على "حفظ" أدناه للبدء.
+search_start_typing = اكتب أغنية أو ألبوماً أو فناناً أو قائمة تشغيل في مربع البحث أعلاه.
+search_loading = جارٍ البحث…
 
-skip_non_music = Skip non-music parts of music videos (intros, skits — data: SponsorBlock)
-ytdlp_skip_non_music = Cut non-music parts (intros, skits)
+skip_non_music = تخطي الأجزاء غير الموسيقية في مقاطع الفيديو الموسيقية (مقدمات، مشاهد قصيرة — البيانات: SponsorBlock)
+ytdlp_skip_non_music = قص الأجزاء غير الموسيقية (مقدمات، مشاهد قصيرة)

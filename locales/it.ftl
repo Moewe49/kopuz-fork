@@ -473,8 +473,8 @@ sleep_timer_minutes = { $min } minuti
 sleep_timer_off = Disattiva
 
 # YT Music manual cookie auth
-yt_auth_browser = Accedi con un browser
-yt_auth_paste = Incolla i cookie (funziona su Windows)
+yt_auth_browser = Accedi con il browser (automatico, resti connesso)
+yt_auth_paste = Incolla i cookie manualmente
 yt_auth_anonymous = Continua senza accedere (anonimo)
 yt_anon_explainer = kopuz userà YouTube Music senza accesso. Puoi sfogliare, cercare e riprodurre — ma i brani preferiti, le tue playlist e segui/mi piace sono disabilitati.
 yt_paste_step1 = Apri music.youtube.com nel browser e accedi.
@@ -785,14 +785,14 @@ smart_sort_recently_played = In ascolto di recente
 smart_sort_longest_unplayed = Da più tempo senza riproduzione
 smart_sort_none = Ordine della libreria
 
-playback_retry = Try again
-yt_signin_auto_browser = We'll open your browser ({ $browser }) in a separate window. Sign in there, then come back and click "Done" — nothing else to set up.
-yt_signin_other_browser = Use a different browser
-yt_signin_other_methods = Other sign-in options
-yt_signin_no_browser = No supported browser found. Please install Microsoft Edge, Chrome, Brave or Vivaldi — or use another sign-in option below.
-yt_signin_save_hint = Click "Save" below to start.
-search_start_typing = Type a song, album, artist or playlist in the search box above.
-search_loading = Searching…
+playback_retry = Riprova
+yt_signin_auto_browser = Apriremo il tuo browser ({ $browser }) in una finestra separata. Accedi lì, poi torna qui e clicca su "Fatto" — non serve altro.
+yt_signin_other_browser = Usa un altro browser
+yt_signin_other_methods = Altre opzioni di accesso
+yt_signin_no_browser = Nessun browser supportato trovato. Installa Microsoft Edge, Chrome, Brave o Vivaldi — oppure usa un'altra opzione di accesso qui sotto.
+yt_signin_save_hint = Clicca su "Salva" qui sotto per iniziare.
+search_start_typing = Scrivi un brano, un album, un artista o una playlist nella casella di ricerca qui sopra.
+search_loading = Ricerca in corso…
 
-skip_non_music = Skip non-music parts of music videos (intros, skits — data: SponsorBlock)
-ytdlp_skip_non_music = Cut non-music parts (intros, skits)
+skip_non_music = Salta le parti non musicali dei video musicali (intro, sketch — dati: SponsorBlock)
+ytdlp_skip_non_music = Taglia le parti non musicali (intro, sketch)
