@@ -512,6 +512,19 @@ pub fn use_player_task(ctrl: PlayerController) {
                     if *ctrl.current_song_progress.peek() != progress_secs {
                         ctrl.current_song_progress.set(progress_secs);
                     }
+                    // Skip non-music parts (film intros, skits) of music videos.
+                    if update.playing {
+                        match crate::skip_non_music::check(
+                            &ctrl,
+                            update.position_ms.max(0) as f64 / 1000.0,
+                        ) {
+                            Some(crate::skip_non_music::Action::SeekTo(secs)) => {
+                                crate::android_exo::seek_ms((secs * 1000.0) as i64);
+                            }
+                            Some(crate::skip_non_music::Action::Next) => ctrl.play_next(),
+                            None => {}
+                        }
+                    }
                     // The native engine hit the true end of the queue → continue
                     // with autoradio (seeded from the whole finished playlist).
                     // This runs on the Dioxus thread, so it only fires when the
@@ -693,6 +706,24 @@ pub fn use_player_task(ctrl: PlayerController) {
                 let discord_paused_enabled = config.read().discord_presence_paused.unwrap_or(true);
                 let pos = ctrl.player.read().get_position();
                 let mut defer_player_progress = false;
+
+                // Skip non-music parts (film intros, skits) of music videos.
+                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                if *ctrl.is_playing.peek() && ctrl.pending_crossfade_ui.peek().is_none() {
+                    match crate::skip_non_music::check(&ctrl, pos.as_secs_f64()) {
+                        Some(crate::skip_non_music::Action::SeekTo(secs)) => {
+                            let seeked = ctrl
+                                .player
+                                .write()
+                                .seek(std::time::Duration::from_secs_f64(secs));
+                            if seeked {
+                                ctrl.current_song_progress.set(secs as u64);
+                            }
+                        }
+                        Some(crate::skip_non_music::Action::Next) => ctrl.play_next(),
+                        None => {}
+                    }
+                }
 
                 let pending_crossfade_ui = ctrl.pending_crossfade_ui.read().clone();
                 if let Some(pending) = pending_crossfade_ui {

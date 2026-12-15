@@ -800,3 +800,6 @@ yt_signin_save_hint = Klicke unten auf „Speichern“, um zu starten.
 
 search_start_typing = Tippe oben einen Song, Album, Künstler oder eine Playlist ein.
 search_loading = Suche läuft…
+
+skip_non_music = Nicht-Musik-Teile in Musikvideos überspringen (Intros, Sketche – Daten: SponsorBlock)
+ytdlp_skip_non_music = Nicht-Musik-Teile herausschneiden (Intros, Sketche)

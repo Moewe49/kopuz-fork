@@ -290,9 +290,8 @@ fn build_command(
         cmd.arg("--write-comments");
     }
 
-    if opts.sponsorblock {
-        cmd.arg("--sponsorblock-remove")
-            .arg("sponsor,selfpromo,interaction");
+    if let Some(categories) = sponsorblock_remove_categories(opts) {
+        cmd.arg("--sponsorblock-remove").arg(categories);
     }
     if opts.sponsorblock_mark {
         cmd.arg("--sponsorblock-mark")
@@ -339,6 +338,20 @@ fn build_command(
         .stderr(std::process::Stdio::piped());
 
     cmd
+}
+
+/// Categories for `--sponsorblock-remove`: the classic sponsor cuts and/or
+/// "music_offtopic" (film intros, skits and silence in music videos, which
+/// the official audio release doesn't have).
+fn sponsorblock_remove_categories(opts: &YtdlpOptions) -> Option<String> {
+    let mut cats: Vec<&str> = Vec::new();
+    if opts.sponsorblock {
+        cats.extend(["sponsor", "selfpromo", "interaction"]);
+    }
+    if opts.skip_non_music {
+        cats.push("music_offtopic");
+    }
+    (!cats.is_empty()).then(|| cats.join(","))
 }
 
 /// True for a YouTube watch link inside an auto-generated "Mix" / radio
@@ -894,6 +907,12 @@ fn OptionsPanel(config: Signal<AppConfig>) -> Element {
                 }
                 div { class: "grid grid-cols-2 gap-x-6 gap-y-2 mb-4",
                     OptToggle {
+                        label: i18n::t("ytdlp_skip_non_music"),
+                        desc: "music_offtopic (SponsorBlock)",
+                        enabled: opts().skip_non_music,
+                        on_change: move |v| config.write().ytdlp_options.skip_non_music = v,
+                    }
+                    OptToggle {
                         label: i18n::t("ytdlp_remove_sponsors"),
                         desc: "--sponsorblock-remove",
                         enabled: opts().sponsorblock,
@@ -1141,6 +1160,23 @@ fn JobRow(props: JobRowProps) -> Element {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sponsorblock_categories_combine() {
+        let mut o = YtdlpOptions::default();
+        assert_eq!(
+            sponsorblock_remove_categories(&o).as_deref(),
+            Some("music_offtopic")
+        );
+        o.sponsorblock = true;
+        assert_eq!(
+            sponsorblock_remove_categories(&o).as_deref(),
+            Some("sponsor,selfpromo,interaction,music_offtopic")
+        );
+        o.sponsorblock = false;
+        o.skip_non_music = false;
+        assert_eq!(sponsorblock_remove_categories(&o), None);
+    }
 
     #[test]
     fn mix_links_are_single_songs() {

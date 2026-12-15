@@ -794,3 +794,6 @@ yt_signin_save_hint = Click "Save" below to start.
 
 search_start_typing = Type a song, album, artist or playlist in the search box above.
 search_loading = Searching…
+
+skip_non_music = Skip non-music parts of music videos (intros, skits — data: SponsorBlock)
+ytdlp_skip_non_music = Cut non-music parts (intros, skits)

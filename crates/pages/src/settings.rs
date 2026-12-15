@@ -1368,6 +1368,16 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                 }
                             }
                         }
+                        // SponsorBlock "Non-Music Section" skipping for YT music videos.
+                        SettingItem {
+                            title: i18n::t("skip_non_music"),
+                            control: rsx! {
+                                ToggleSetting {
+                                    enabled: config.read().skip_non_music.unwrap_or(true),
+                                    on_change: move |val| config.write().skip_non_music = Some(val),
+                                }
+                            }
+                        }
                         SettingItem {
                             title: i18n::t("volume_scroll_step"),
                             control: rsx! {
