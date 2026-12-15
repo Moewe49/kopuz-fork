@@ -41,22 +41,33 @@ fn search_local(
     // here for case-insensitive substring matching.
     let lc = query.to_lowercase();
     let query = lc.as_str();
+    let qw = reader::search_rank::words(query);
     let album_map: std::collections::HashMap<&String, &Album> =
         albums.iter().map(|a| (&a.id, a)).collect();
 
-    let result_tracks: TrackRes = tracks
+    // Rank before truncating so a strong match is never cut off by `take`.
+    let mut matched: Vec<(f32, &Track)> = tracks
         .iter()
-        .filter(|t| {
-            contains_ci(&t.title, query)
+        .filter_map(|t| {
+            let ranked = reader::search_rank::score(&qw, &t.title, &t.artist, &t.album);
+            let substr = contains_ci(&t.title, query)
                 || contains_ci(&t.artist, query)
                 || contains_ci(&t.album, query)
                 || album_map
                     .get(&t.album_id)
                     .map(|a| contains_ci(&a.genre, query))
-                    .unwrap_or(false)
+                    .unwrap_or(false);
+            if ranked.is_none() && !substr {
+                return None;
+            }
+            Some((ranked.unwrap_or(0.0), t))
         })
+        .collect();
+    matched.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    let result_tracks: TrackRes = matched
+        .into_iter()
         .take(100)
-        .map(|t| {
+        .map(|(_, t)| {
             let cover_url = album_map
                 .get(&t.album_id)
                 .and_then(|a| a.cover_path.as_ref())
@@ -97,15 +108,25 @@ fn search_server(
     // Query arrives in original case now; lowercase for matching.
     let lc = query.to_lowercase();
     let query = lc.as_str();
-    let result_tracks: TrackRes = tracks
+    let qw = reader::search_rank::words(query);
+    let mut matched: Vec<(f32, &Track)> = tracks
         .iter()
-        .filter(|t| {
-            contains_ci(&t.title, query)
+        .filter_map(|t| {
+            let ranked = reader::search_rank::score(&qw, &t.title, &t.artist, &t.album);
+            let substr = contains_ci(&t.title, query)
                 || contains_ci(&t.artist, query)
-                || contains_ci(&t.album, query)
+                || contains_ci(&t.album, query);
+            if ranked.is_none() && !substr {
+                return None;
+            }
+            Some((ranked.unwrap_or(0.0), t))
         })
+        .collect();
+    matched.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    let result_tracks: TrackRes = matched
+        .into_iter()
         .take(100)
-        .map(|t| {
+        .map(|(_, t)| {
             let cover_url = server.as_ref().and_then(|srv| {
                 let path_str = t.path.to_string_lossy();
                 let url = match active_service {
