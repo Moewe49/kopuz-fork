@@ -1558,8 +1558,13 @@ impl DecoderRun {
             }
         };
 
+        // Only the session's first track may skip leading silence: a chained
+        // track's position is reset at its boundary, and a seek turns it off.
+        let mut trim_leading = true;
         loop {
-            match self.play_track(&mut track) {
+            let end = self.play_track(&mut track, trim_leading);
+            trim_leading = false;
+            match end {
                 TrackEnd::Stopped => return,
                 TrackEnd::Failed => {
                     if self.drain_boundaries() {
@@ -1738,9 +1743,36 @@ impl DecoderRun {
         true
     }
 
+    /// Plays what the silence trimmer still holds (unless it is trailing
+    /// silence to drop), then reports `end`.
+    fn end_with(
+        &mut self,
+        silence: &mut crate::silence::SilenceTrimmer,
+        end: TrackEnd,
+    ) -> TrackEnd {
+        let mut rest = silence.finish();
+        if rest.is_empty() {
+            return end;
+        }
+        crate::replaygain::apply_gain(
+            &mut rest,
+            f32::from_bits(self.ctx.replay_gain.load(Ordering::Relaxed)),
+        );
+        if self.write_all(&rest) {
+            end
+        } else {
+            TrackEnd::Stopped
+        }
+    }
+
     /// Decodes `track` into the ring until it ends.
-    fn play_track(&mut self, track: &mut TrackDecoder) -> TrackEnd {
+    fn play_track(&mut self, track: &mut TrackDecoder, trim_leading: bool) -> TrackEnd {
         let state = self.ctx.state.clone();
+        let mut silence = crate::silence::SilenceTrimmer::new(
+            trim_leading,
+            self.ctx.target_channels,
+            self.ctx.target_sample_rate,
+        );
         loop {
             self.poll_advance();
             {
@@ -1763,6 +1795,7 @@ impl DecoderRun {
                         track_id: Some(track.track_id),
                     };
                     drop(st);
+                    silence.reset_after_seek();
                     let seek_result =
                         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                             track.format.seek(SeekMode::Coarse, seek_to)
@@ -1793,11 +1826,11 @@ impl DecoderRun {
 
             let packet = match track.format.next_packet() {
                 Ok(Some(p)) => p,
-                Ok(None) => return TrackEnd::Eof,
+                Ok(None) => return self.end_with(&mut silence, TrackEnd::Eof),
                 Err(symphonia::core::errors::Error::IoError(ref e))
                     if e.kind() == std::io::ErrorKind::UnexpectedEof =>
                 {
-                    return TrackEnd::Eof;
+                    return self.end_with(&mut silence, TrackEnd::Eof);
                 }
                 Err(symphonia::core::errors::Error::ResetRequired) => {
                     track.decoder.reset();
@@ -1805,7 +1838,7 @@ impl DecoderRun {
                 }
                 Err(e) => {
                     eprintln!("format error: {}", e);
-                    return TrackEnd::Failed;
+                    return self.end_with(&mut silence, TrackEnd::Failed);
                 }
             };
 
@@ -1825,12 +1858,25 @@ impl DecoderRun {
                 }
             };
 
-            let mut samples = Player::audio_buf_to_f32_interleaved(
+            let samples = Player::audio_buf_to_f32_interleaved(
                 &decoded,
                 self.ctx.target_channels,
                 track.source_sample_rate,
                 self.ctx.target_sample_rate,
             );
+            // Silence is judged on the raw level, before ReplayGain lowers it.
+            let trimmed = silence.push(samples);
+            if trimmed.skipped_lead_secs > 0.0 {
+                // Nothing of this track is in the ring yet: the position simply
+                // starts where the music does.
+                self.ctx
+                    .position_micros
+                    .fetch_add((trimmed.skipped_lead_secs * 1e6) as u64, Ordering::Relaxed);
+            }
+            let mut samples = trimmed.play;
+            if samples.is_empty() {
+                continue;
+            }
             // Applied before the ring buffer so a crossfading session keeps its own gain
             // and the user volume stays untouched. A settings change reaches the audio
             // only once the ~2 s already buffered has drained.

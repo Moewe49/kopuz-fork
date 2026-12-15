@@ -201,6 +201,7 @@ fn build_command(
     out: &str,
     fmt: AudioFormat,
     opts: &YtdlpOptions,
+    files_log: Option<&std::path::Path>,
 ) -> std::process::Command {
     let binary = find_ytdlp();
     let mut cmd = std::process::Command::new(&binary);
@@ -331,6 +332,14 @@ fn build_command(
         cmd.arg("--js-runtimes").arg(opts.js_runtimes.trim());
     }
 
+    // Final paths of everything downloaded, for the silence trim afterwards.
+    // (`--print` would imply --quiet and hide the progress lines.)
+    if let Some(log) = files_log {
+        cmd.arg("--print-to-file")
+            .arg("after_move:filepath")
+            .arg(log);
+    }
+
     // `--` so a URL starting with `-` can never be parsed as a yt-dlp option.
     cmd.arg("--")
         .arg(url)
@@ -338,6 +347,26 @@ fn build_command(
         .stderr(std::process::Stdio::piped());
 
     cmd
+}
+
+/// Cuts leading/trailing silence off every file yt-dlp listed in `log`.
+/// Best effort: a file that can't be trimmed stays as downloaded.
+fn trim_downloaded_silence(log: &std::path::Path) {
+    let Some(ffmpeg) = find_ffmpeg() else {
+        return;
+    };
+    let Ok(list) = std::fs::read(log) else {
+        return;
+    };
+    for line in String::from_utf8_lossy(&list).lines() {
+        let file = std::path::Path::new(line.trim());
+        if line.trim().is_empty() || !file.is_file() {
+            continue;
+        }
+        if let Err(e) = crate::ytdlp_trim::trim_file(std::path::Path::new(&ffmpeg), file) {
+            eprintln!("[ytdlp] silence trim skipped for {}: {e}", file.display());
+        }
+    }
 }
 
 /// Categories for `--sponsorblock-remove`: the classic sponsor cuts and/or
@@ -549,7 +578,12 @@ pub fn YtdlpPage(config: Signal<AppConfig>, mut trigger_rescan: Signal<usize>) -
             let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<LineInfo>();
 
             tokio::task::spawn_blocking(move || {
-                let mut cmd = build_command(&url, &out, fmt, &opts);
+                // Leading/trailing silence is cut after the download (needs the
+                // final file paths, which yt-dlp writes to this list).
+                let files_log = opts.skip_non_music.then(|| {
+                    std::env::temp_dir().join(format!("kopuz-ytdlp-{}.txt", uuid::Uuid::new_v4()))
+                });
+                let mut cmd = build_command(&url, &out, fmt, &opts, files_log.as_deref());
 
                 let mut child = match cmd.spawn() {
                     Ok(c) => c,
@@ -586,7 +620,15 @@ pub fn YtdlpPage(config: Signal<AppConfig>, mut trigger_rescan: Signal<usize>) -
                         let _ = tx.send(LineInfo::Error(errs.join("\n")));
                     }
                 }
-                match child.wait() {
+                let status = child.wait();
+                if let Some(log) = &files_log {
+                    if matches!(&status, Ok(s) if s.success()) {
+                        let _ = tx.send(LineInfo::Processing);
+                        trim_downloaded_silence(log);
+                    }
+                    let _ = std::fs::remove_file(log);
+                }
+                match status {
                     Ok(s) if s.success() => {
                         let _ = tx.send(LineInfo::Done);
                     }

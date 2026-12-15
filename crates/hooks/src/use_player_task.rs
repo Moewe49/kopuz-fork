@@ -707,6 +707,11 @@ pub fn use_player_task(ctrl: PlayerController) {
                 let pos = ctrl.player.read().get_position();
                 let mut defer_player_progress = false;
 
+                // Same switch drives the engine's own leading/trailing silence trim
+                // (any source, no external data). Cheap atomic store per tick.
+                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                player::silence::set_enabled(config.peek().skip_non_music.unwrap_or(true));
+
                 // Skip non-music parts (film intros, skits) of music videos.
                 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
                 if *ctrl.is_playing.peek() && ctrl.pending_crossfade_ui.peek().is_none() {
