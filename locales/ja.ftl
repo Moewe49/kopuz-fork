@@ -479,8 +479,8 @@ sleep_timer_minutes = { $min } 分
 sleep_timer_off = オフにする
 
 # YT Music manual cookie auth
-yt_auth_browser = ブラウザでログイン
-yt_auth_paste = Cookie を貼り付け（Windows で動作）
+yt_auth_browser = ブラウザでログイン（自動、ログイン状態を維持）
+yt_auth_paste = Cookie を手動で貼り付け
 yt_auth_anonymous = ログインせずに続行（匿名）
 yt_anon_explainer = kopuz はログインなしで YouTube Music を使用します。閲覧・検索・再生はできますが、お気に入りやライブラリのプレイリスト、フォロー/高評価は無効です。
 yt_paste_step1 = ブラウザで music.youtube.com を開いてログインします。
@@ -790,3 +790,15 @@ smart_sort_least_played = 最も少なく再生された順
 smart_sort_recently_played = 最近再生された順
 smart_sort_longest_unplayed = 最長未再生
 smart_sort_none = ライブラリ順
+
+playback_retry = 再試行
+yt_signin_auto_browser = 別ウィンドウでブラウザ（{ $browser }）を開きます。そこでサインインしてから戻り、「完了」をクリックしてください。設定はこれだけです。
+yt_signin_other_browser = 別のブラウザを使う
+yt_signin_other_methods = その他のサインイン方法
+yt_signin_no_browser = 対応するブラウザが見つかりません。Microsoft Edge、Chrome、Brave、Vivaldi のいずれかをインストールするか、下の別のサインイン方法をお使いください。
+yt_signin_save_hint = 始めるには下の「保存」をクリックしてください。
+search_start_typing = 上の検索ボックスに曲、アルバム、アーティスト、プレイリストを入力してください。
+search_loading = 検索中…
+
+skip_non_music = ミュージックビデオの音楽以外の部分（イントロ、寸劇など — データ: SponsorBlock）をスキップ
+ytdlp_skip_non_music = 音楽以外の部分（イントロ、寸劇など）をカット

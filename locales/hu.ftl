@@ -479,8 +479,8 @@ sleep_timer_minutes = { $min } perc
 sleep_timer_off = Kikapcsolás
 
 # YT Music manual cookie auth
-yt_auth_browser = Bejelentkezés böngészővel
-yt_auth_paste = Sütik beillesztése (Windowson is működik)
+yt_auth_browser = Bejelentkezés a saját böngészőmmel (automatikus, bejelentkezve marad)
+yt_auth_paste = Sütik kézi beillesztése
 yt_auth_anonymous = Folytatás bejelentkezés nélkül (névtelen)
 yt_anon_explainer = A kopuz bejelentkezés nélkül használja a YouTube Musicot. Böngészhetsz, kereshetsz és lejátszhatsz — de a kedvelt zenék, a könyvtári listák és a követés/kedvelés nem érhető el.
 yt_paste_step1 = Nyisd meg a music.youtube.com-ot a böngészőben, és jelentkezz be.
@@ -790,3 +790,15 @@ smart_sort_least_played = Legritkábban lejátszott
 smart_sort_recently_played = Nemrég lejátszott
 smart_sort_longest_unplayed = Leghosszabb ideje nem lejátszott
 smart_sort_none = Könyvtári sorrend
+
+playback_retry = Újrapróbálkozás
+yt_signin_auto_browser = Megnyitjuk a böngészőjét ({ $browser }) külön ablakban. Jelentkezzen be ott, majd térjen vissza, és kattintson a „Kész” gombra — más beállítás nincs.
+yt_signin_other_browser = Másik böngésző használata
+yt_signin_other_methods = Egyéb bejelentkezési lehetőségek
+yt_signin_no_browser = Nem található támogatott böngésző. Telepítsen Microsoft Edge, Chrome, Brave vagy Vivaldi böngészőt — vagy használjon lentebb egy másik bejelentkezési lehetőséget.
+yt_signin_save_hint = Az induláshoz kattintson lentebb a „Mentés” gombra.
+search_start_typing = Írjon be egy dalt, albumot, előadót vagy lejátszási listát a fenti keresőmezőbe.
+search_loading = Keresés…
+
+skip_non_music = Zenei videók nem zenei részeinek kihagyása (bevezetők, jelenetek — adat: SponsorBlock)
+ytdlp_skip_non_music = Nem zenei részek kivágása (bevezetők, jelenetek)

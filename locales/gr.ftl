@@ -479,8 +479,8 @@ sleep_timer_minutes = { $min } λεπτά
 sleep_timer_off = Απενεργοποίηση
 
 # YT Music manual cookie auth
-yt_auth_browser = Σύνδεση με πρόγραμμα περιήγησης
-yt_auth_paste = Επικόλληση cookies (λειτουργεί στα Windows)
+yt_auth_browser = Σύνδεση με το πρόγραμμα περιήγησής μου (αυτόματα, παραμένω συνδεδεμένος)
+yt_auth_paste = Χειροκίνητη επικόλληση cookies
 yt_auth_anonymous = Συνέχεια χωρίς σύνδεση (ανώνυμα)
 yt_anon_explainer = Το kopuz θα χρησιμοποιεί το YouTube Music χωρίς σύνδεση. Μπορείτε να περιηγείστε, να αναζητάτε και να αναπαράγετε — αλλά τα αγαπημένα, οι playlist της βιβλιοθήκης και το follow/like είναι απενεργοποιημένα.
 yt_paste_step1 = Ανοίξτε το music.youtube.com στο πρόγραμμα περιήγησης και συνδεθείτε.
@@ -790,3 +790,15 @@ smart_sort_least_played = Οι λιγότερο αναπαραγόμενες
 smart_sort_recently_played = Πρόσφατα ακουσμένες
 smart_sort_longest_unplayed = Χωρίς αναπαραγωγή για περισσότερο καιρό
 smart_sort_none = Σειρά της βιβλιοθήκης
+
+playback_retry = Δοκιμάστε ξανά
+yt_signin_auto_browser = Θα ανοίξουμε το πρόγραμμα περιήγησής σας ({ $browser }) σε ξεχωριστό παράθυρο. Συνδεθείτε εκεί, μετά επιστρέψτε και πατήστε «Τέλος» — δεν χρειάζεται τίποτε άλλο.
+yt_signin_other_browser = Χρήση άλλου προγράμματος περιήγησης
+yt_signin_other_methods = Άλλες επιλογές σύνδεσης
+yt_signin_no_browser = Δεν βρέθηκε υποστηριζόμενο πρόγραμμα περιήγησης. Εγκαταστήστε το Microsoft Edge, το Chrome, το Brave ή το Vivaldi — ή χρησιμοποιήστε μια άλλη επιλογή σύνδεσης παρακάτω.
+yt_signin_save_hint = Πατήστε «Αποθήκευση» παρακάτω για να ξεκινήσετε.
+search_start_typing = Πληκτρολογήστε ένα τραγούδι, άλμπουμ, καλλιτέχνη ή playlist στο πεδίο αναζήτησης παραπάνω.
+search_loading = Αναζήτηση…
+
+skip_non_music = Παράλειψη των μη μουσικών τμημάτων των μουσικών βίντεο (εισαγωγές, σκετς — δεδομένα: SponsorBlock)
+ytdlp_skip_non_music = Αποκοπή μη μουσικών τμημάτων (εισαγωγές, σκετς)

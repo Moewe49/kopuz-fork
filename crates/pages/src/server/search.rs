@@ -235,6 +235,17 @@ pub fn JellyfinSearch(
             } else {
                 SearchBar { search_query: data.search_query }
 
+                // Visible feedback while a search is running (results below may
+                // still be the previous ones for a moment).
+                if !data.search_query.read().trim().is_empty()
+                    && (!data.tracks.finished() || !data.sections.finished())
+                {
+                    div { class: "flex items-center gap-2 text-sm text-white/60 mt-4",
+                        i { class: "fa-solid fa-circle-notch fa-spin" }
+                        "{i18n::t(\"search_loading\")}"
+                    }
+                }
+
                 if let Some((tracks, albums)) = tracks_ready {
                     // One scroll: songs at the top, then the playlist / album /
                     // artist shelves right below in the SAME scroll (passed as
@@ -273,8 +284,8 @@ pub fn JellyfinSearch(
                             if !yt_sections.is_empty() {
                                 div { class: "mt-10 space-y-4",
                                     for (title_key, items) in [
-                                        ("playlists", yt_sections.playlists.clone()),
                                         ("albums", yt_sections.albums.clone()),
+                                        ("playlists", yt_sections.playlists.clone()),
                                         ("artists", yt_sections.artists),
                                     ] {
                                         if !items.is_empty() {

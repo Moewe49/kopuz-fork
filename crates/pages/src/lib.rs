@@ -21,3 +21,4 @@ pub mod theme_editor;
     not(target_os = "ios")
 ))]
 pub mod ytdlp;
+mod ytdlp_trim;

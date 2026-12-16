@@ -83,22 +83,27 @@ impl AudioFormat {
 fn search_dirs() -> &'static [PathBuf] {
     static DIRS: std::sync::OnceLock<Vec<PathBuf>> = std::sync::OnceLock::new();
     DIRS.get_or_init(|| {
-        let mut dirs: Vec<PathBuf> =
-            std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+        // Kopuz's own self-updated yt-dlp/ffmpeg (see server::deps) come first,
+        // so downloads work without anything installed on the system PATH.
+        let mut dirs: Vec<PathBuf> = vec![::server::deps::managed_bin_dir()];
+        dirs.extend(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        ));
 
         if let Some(shell) = std::env::var_os("SHELL")
             && let Ok(out) = std::process::Command::new(shell)
                 .arg("-lc")
                 .arg("printf %s \"$PATH\"")
                 .output()
-                && out.status.success() {
-                    let path = String::from_utf8_lossy(&out.stdout);
-                    for dir in std::env::split_paths(path.trim()) {
-                        if !dirs.contains(&dir) {
-                            dirs.push(dir);
-                        }
-                    }
+            && out.status.success()
+        {
+            let path = String::from_utf8_lossy(&out.stdout);
+            for dir in std::env::split_paths(path.trim()) {
+                if !dirs.contains(&dir) {
+                    dirs.push(dir);
                 }
+            }
+        }
 
         dirs
     })
@@ -196,6 +201,7 @@ fn build_command(
     out: &str,
     fmt: AudioFormat,
     opts: &YtdlpOptions,
+    files_log: Option<&std::path::Path>,
 ) -> std::process::Command {
     let binary = find_ytdlp();
     let mut cmd = std::process::Command::new(&binary);
@@ -224,10 +230,17 @@ fn build_command(
         cmd.arg("--ffmpeg-location").arg(ffmpeg);
     }
 
+    // On Windows yt-dlp writes to a pipe in the ANSI code page, so a title
+    // like "JAŸ-Z" arrives as invalid UTF-8 (the env vars PYTHONIOENCODING /
+    // PYTHONUTF8 are ignored by the bundled exe). Force UTF-8; the lossy
+    // reader below is a second line of defence.
+    cmd.arg("--encoding").arg("utf-8");
     cmd.arg("--newline")
         .arg("--no-warnings")
         .arg("-o")
-        .arg("%(album,playlist_title,title)s/%(uploader)s - %(title)s.%(ext)s");
+        // Named by title only; the uploader is put in front afterwards when the
+        // title doesn't already say who it is (see `download_file_name`).
+        .arg("%(album,playlist_title,title)s/%(title)s.%(ext)s");
 
     if !out.is_empty() {
         cmd.arg("--paths").arg(out);
@@ -280,9 +293,8 @@ fn build_command(
         cmd.arg("--write-comments");
     }
 
-    if opts.sponsorblock {
-        cmd.arg("--sponsorblock-remove")
-            .arg("sponsor,selfpromo,interaction");
+    if let Some(categories) = sponsorblock_remove_categories(opts) {
+        cmd.arg("--sponsorblock-remove").arg(categories);
     }
     if opts.sponsorblock_mark {
         cmd.arg("--sponsorblock-mark")
@@ -300,7 +312,9 @@ fn build_command(
         cmd.arg("--convert-thumbnails").arg(&opts.convert_thumbnail);
     }
 
-    if opts.no_playlist {
+    // A "Mix"/radio link (watch?v=…&list=RD…) is YouTube's endless auto
+    // playlist: whoever pastes it means the one song, never the whole mix.
+    if opts.no_playlist || is_auto_mix_url(url) {
         cmd.arg("--no-playlist");
     }
     if opts.xattrs {
@@ -320,6 +334,15 @@ fn build_command(
         cmd.arg("--js-runtimes").arg(opts.js_runtimes.trim());
     }
 
+    // Final path + uploader + artist of everything downloaded, for the
+    // rename and the silence trim afterwards. (`--print` would imply --quiet
+    // and hide the progress lines.)
+    if let Some(log) = files_log {
+        cmd.arg("--print-to-file")
+            .arg("after_move:%(filepath)s\t%(uploader|)s\t%(artist|)s")
+            .arg(log);
+    }
+
     // `--` so a URL starting with `-` can never be parsed as a yt-dlp option.
     cmd.arg("--")
         .arg(url)
@@ -327,6 +350,120 @@ fn build_command(
         .stderr(std::process::Stdio::piped());
 
     cmd
+}
+
+/// Renames every file yt-dlp listed in `log` (see [`download_file_name`])
+/// and, if `trim_silence`, cuts its leading/trailing silence. Best effort: a
+/// file that can't be renamed or trimmed stays as downloaded.
+fn finish_downloaded_files(log: &std::path::Path, trim_silence: bool) {
+    let Ok(list) = std::fs::read(log) else {
+        return;
+    };
+    let ffmpeg = find_ffmpeg();
+    for line in String::from_utf8_lossy(&list).lines() {
+        let mut cols = line.split('\t');
+        let file = PathBuf::from(cols.next().unwrap_or("").trim());
+        let uploader = cols.next().unwrap_or("").trim();
+        let artist = cols.next().unwrap_or("").trim();
+        if !file.is_file() {
+            continue;
+        }
+        let file = rename_download(&file, uploader, artist).unwrap_or(file);
+        if trim_silence
+            && let Some(ffmpeg) = &ffmpeg
+            && let Err(e) = crate::ytdlp_trim::trim_file(std::path::Path::new(ffmpeg), &file)
+        {
+            eprintln!("[ytdlp] silence trim skipped for {}: {e}", file.display());
+        }
+    }
+}
+
+fn rename_download(file: &std::path::Path, uploader: &str, artist: &str) -> Option<PathBuf> {
+    let stem = file.file_stem()?.to_str()?;
+    let name = download_file_name(stem, uploader, artist);
+    if name == stem {
+        return None;
+    }
+    let mut target = file.with_file_name(name);
+    if let Some(ext) = file.extension() {
+        target.set_extension(ext);
+    }
+    if target.exists() {
+        return None;
+    }
+    std::fs::rename(file, &target).ok()?;
+    Some(target)
+}
+
+/// File name (without extension) for a download titled `title`: just the
+/// title when it already names the artist ("Kanye West - Stronger",
+/// "JAY-Z, Kanye West - No Church In The Wild"), otherwise
+/// "uploader - title". Avoids "Kanye West - Kanye West - Stronger".
+fn download_file_name(title: &str, uploader: &str, artist: &str) -> String {
+    let uploader = uploader.trim().trim_end_matches(" - Topic").trim();
+    let lower = |s: &str| s.to_lowercase();
+    if let Some((head, _)) = title.split_once(" - ") {
+        let head = lower(head);
+        let first_artist = artist.split(',').next().unwrap_or("").trim();
+        let names_artist = (!uploader.is_empty() && head.contains(&lower(uploader)))
+            || (!first_artist.is_empty() && head.contains(&lower(first_artist)));
+        if names_artist {
+            return title.to_string();
+        }
+    }
+    if uploader.is_empty() || lower(title).starts_with(&lower(uploader)) {
+        return title.to_string();
+    }
+    // Same characters yt-dlp keeps out of file names on Windows.
+    let safe: String = uploader
+        .chars()
+        .map(|c| if r#"<>:"/\|?*"#.contains(c) { '_' } else { c })
+        .collect();
+    format!("{safe} - {title}")
+}
+
+/// Categories for `--sponsorblock-remove`: the classic sponsor cuts and/or
+/// "music_offtopic" (film intros, skits and silence in music videos, which
+/// the official audio release doesn't have).
+fn sponsorblock_remove_categories(opts: &YtdlpOptions) -> Option<String> {
+    let mut cats: Vec<&str> = Vec::new();
+    if opts.sponsorblock {
+        cats.extend(["sponsor", "selfpromo", "interaction"]);
+    }
+    if opts.skip_non_music {
+        cats.push("music_offtopic");
+    }
+    (!cats.is_empty()).then(|| cats.join(","))
+}
+
+/// True for a YouTube watch link inside an auto-generated "Mix" / radio
+/// (`list=RD…`), e.g. `watch?v=ID&list=RDID&start_radio=1`.
+fn is_auto_mix_url(url: &str) -> bool {
+    let has_video = url.contains("v=") || url.contains("youtu.be/");
+    let query = url.split_once('?').map(|(_, q)| q).unwrap_or("");
+    has_video
+        && query.split('&').any(|kv| {
+            kv.strip_prefix("list=")
+                .is_some_and(|v| v.starts_with("RD"))
+        })
+}
+
+/// Lines of a child pipe, decoding invalid UTF-8 lossily. `BufRead::lines`
+/// stops at the first non-UTF-8 line, which closed the pipe mid-download and
+/// made yt-dlp fail with "[Errno 22] Invalid argument" on Windows.
+fn lossy_lines<R: std::io::Read>(reader: R) -> impl Iterator<Item = String> {
+    let mut reader = std::io::BufReader::new(reader);
+    std::iter::from_fn(move || {
+        let mut buf = Vec::new();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => None,
+            Ok(_) => Some(
+                String::from_utf8_lossy(&buf)
+                    .trim_end_matches(['\r', '\n'])
+                    .to_string(),
+            ),
+        }
+    })
 }
 
 enum LineInfo {
@@ -494,7 +631,13 @@ pub fn YtdlpPage(config: Signal<AppConfig>, mut trigger_rescan: Signal<usize>) -
             let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<LineInfo>();
 
             tokio::task::spawn_blocking(move || {
-                let mut cmd = build_command(&url, &out, fmt, &opts);
+                // Leading/trailing silence is cut after the download (needs the
+                // final file paths, which yt-dlp writes to this list).
+                let files_log = Some(
+                    std::env::temp_dir().join(format!("kopuz-ytdlp-{}.txt", uuid::Uuid::new_v4())),
+                );
+                let trim_silence = opts.skip_non_music;
+                let mut cmd = build_command(&url, &out, fmt, &opts, files_log.as_deref());
 
                 let mut child = match cmd.spawn() {
                     Ok(c) => c,
@@ -513,15 +656,13 @@ pub fn YtdlpPage(config: Signal<AppConfig>, mut trigger_rescan: Signal<usize>) -
                 // EOF can deadlock once yt-dlp fills the stderr pipe buffer.
                 let stderr_reader = child.stderr.take().map(|stderr| {
                     std::thread::spawn(move || {
-                        std::io::BufReader::new(stderr)
-                            .lines()
-                            .map_while(Result::ok)
+                        lossy_lines(stderr)
                             .filter(|l| l.contains("ERROR"))
                             .collect::<Vec<String>>()
                     })
                 });
                 if let Some(stdout) = child.stdout.take() {
-                    for line in std::io::BufReader::new(stdout).lines().map_while(Result::ok) {
+                    for line in lossy_lines(stdout) {
                         if let Some(info) = parse_line(&line) {
                             let _ = tx.send(info);
                         }
@@ -533,7 +674,15 @@ pub fn YtdlpPage(config: Signal<AppConfig>, mut trigger_rescan: Signal<usize>) -
                         let _ = tx.send(LineInfo::Error(errs.join("\n")));
                     }
                 }
-                match child.wait() {
+                let status = child.wait();
+                if let Some(log) = &files_log {
+                    if matches!(&status, Ok(s) if s.success()) {
+                        let _ = tx.send(LineInfo::Processing);
+                        finish_downloaded_files(log, trim_silence);
+                    }
+                    let _ = std::fs::remove_file(log);
+                }
+                match status {
                     Ok(s) if s.success() => {
                         let _ = tx.send(LineInfo::Done);
                     }
@@ -854,6 +1003,12 @@ fn OptionsPanel(config: Signal<AppConfig>) -> Element {
                 }
                 div { class: "grid grid-cols-2 gap-x-6 gap-y-2 mb-4",
                     OptToggle {
+                        label: i18n::t("ytdlp_skip_non_music"),
+                        desc: "music_offtopic (SponsorBlock)",
+                        enabled: opts().skip_non_music,
+                        on_change: move |v| config.write().ytdlp_options.skip_non_music = v,
+                    }
+                    OptToggle {
                         label: i18n::t("ytdlp_remove_sponsors"),
                         desc: "--sponsorblock-remove",
                         enabled: opts().sponsorblock,
@@ -1095,5 +1250,100 @@ fn JobRow(props: JobRowProps) -> Element {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_names_dont_repeat_the_artist() {
+        // Title already starts with the artist: keep the title.
+        assert_eq!(
+            download_file_name("Kanye West - Stronger", "Kanye West", ""),
+            "Kanye West - Stronger"
+        );
+        assert_eq!(
+            download_file_name(
+                "JAŸ-Z, Kanye West - No Church In The Wild",
+                "JAŸ-Z",
+                "JAŸ-Z, Kanye West"
+            ),
+            "JAŸ-Z, Kanye West - No Church In The Wild"
+        );
+        // Re-upload channel, but the artist metadata names the real artist.
+        assert_eq!(
+            download_file_name("Outkast - Ms. Jackson", "Lost Elephant", "Outkast"),
+            "Outkast - Ms. Jackson"
+        );
+        // Plain song title (YT Music / topic channel): put the artist in front.
+        assert_eq!(
+            download_file_name("I Wonder", "Kanye West - Topic", ""),
+            "Kanye West - I Wonder"
+        );
+        // " - " that isn't an artist: still prefix the uploader.
+        assert_eq!(
+            download_file_name("Heroes - 2017 Remaster", "David Bowie", ""),
+            "David Bowie - Heroes - 2017 Remaster"
+        );
+        assert_eq!(download_file_name("Song", "", ""), "Song");
+        assert_eq!(download_file_name("Song", "AC/DC", ""), "AC_DC - Song");
+    }
+
+    #[test]
+    fn sponsorblock_categories_combine() {
+        let mut o = YtdlpOptions::default();
+        assert_eq!(
+            sponsorblock_remove_categories(&o).as_deref(),
+            Some("music_offtopic")
+        );
+        o.sponsorblock = true;
+        assert_eq!(
+            sponsorblock_remove_categories(&o).as_deref(),
+            Some("sponsor,selfpromo,interaction,music_offtopic")
+        );
+        o.sponsorblock = false;
+        o.skip_non_music = false;
+        assert_eq!(sponsorblock_remove_categories(&o), None);
+    }
+
+    #[test]
+    fn mix_links_are_single_songs() {
+        assert!(is_auto_mix_url(
+            "https://www.youtube.com/watch?v=Bm5iA4Zupek&list=RDBm5iA4Zupek&start_radio=1"
+        ));
+        assert!(is_auto_mix_url(
+            "https://music.youtube.com/watch?v=abc&list=RDAMVMabc"
+        ));
+        assert!(is_auto_mix_url("https://youtu.be/abc?list=RDabc"));
+    }
+
+    #[test]
+    fn real_playlists_are_not_mixes() {
+        assert!(!is_auto_mix_url(
+            "https://www.youtube.com/playlist?list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG"
+        ));
+        assert!(!is_auto_mix_url(
+            "https://www.youtube.com/watch?v=abc&list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG"
+        ));
+        assert!(!is_auto_mix_url("https://www.youtube.com/watch?v=abc"));
+        // No video id: a bare mix list link stays a list.
+        assert!(!is_auto_mix_url(
+            "https://www.youtube.com/playlist?list=RDabc"
+        ));
+    }
+
+    #[test]
+    fn lossy_lines_survive_invalid_utf8() {
+        // "JA\x9f-Z" is how cp1252 writes "JAŸ-Z": invalid as UTF-8.
+        let data: &[u8] =
+            b"[download] Destination: JA\x9f-Z - Song.webm\r\n[download] 100% of 4MiB\nlast";
+        let lines: Vec<String> = lossy_lines(data).collect();
+        assert_eq!(lines.len(), 3);
+        assert!(lines[0].starts_with("[download] Destination: JA"));
+        assert!(lines[0].ends_with("Song.webm"));
+        assert_eq!(lines[1], "[download] 100% of 4MiB");
+        assert_eq!(lines[2], "last");
     }
 }

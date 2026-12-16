@@ -1902,12 +1902,11 @@ fn artwork_protocol(
             match read_artwork_file(&file_path).await {
                 Ok(raw) => {
                     let thumb_path_clone = thumb_path.clone();
-                    match tokio::task::spawn_blocking(move || match make_thumbnail(
-                        &raw,
-                        &thumb_path_clone,
-                    ) {
-                        Some(b) => Ok(b),
-                        None => Err(raw),
+                    match tokio::task::spawn_blocking(move || {
+                        match make_thumbnail(&raw, &thumb_path_clone) {
+                            Some(b) => Ok(b),
+                            None => Err(raw),
+                        }
                     })
                     .await
                     {
@@ -4241,10 +4240,22 @@ fn App() -> Element {
                                 i { class: "fa-solid fa-triangle-exclamation text-xs" }
                                 span { "{msg}" }
                             }
-                            button {
-                                class: "opacity-50 hover:opacity-100 transition-opacity p-1",
-                                onclick: move |_| ctrl.playback_error.set(None),
-                                i { class: "fa-solid fa-xmark text-xs" }
+                            div { class: "flex items-center gap-2 flex-shrink-0",
+                                button {
+                                    class: "px-3 py-1 rounded-md bg-rose-500/30 hover:bg-rose-500/50 text-rose-50 text-xs font-medium transition-colors",
+                                    onclick: move |_| {
+                                        ctrl.playback_error.set(None);
+                                        let idx = *ctrl.current_queue_index.peek();
+                                        ctrl.play_track(idx);
+                                    },
+                                    i { class: "fa-solid fa-rotate-right mr-1.5" }
+                                    "{i18n::t(\"playback_retry\")}"
+                                }
+                                button {
+                                    class: "opacity-50 hover:opacity-100 transition-opacity p-1",
+                                    onclick: move |_| ctrl.playback_error.set(None),
+                                    i { class: "fa-solid fa-xmark text-xs" }
+                                }
                             }
                         }
                     }

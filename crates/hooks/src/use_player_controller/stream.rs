@@ -510,7 +510,11 @@ impl PlayerController {
             let file_path = utils::temp_cover::path_for_url(&cover_url);
             let cached = tokio::fs::try_exists(&file_path).await.unwrap_or(false);
             let ready = cached || {
-                match reqwest::get(&cover_url).await {
+                let client = reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_secs(10))
+                    .build()
+                    .unwrap_or_else(|_| reqwest::Client::new());
+                match client.get(&cover_url).send().await {
                     Ok(response) => match response.bytes().await {
                         Ok(bytes) => tokio::fs::write(&file_path, bytes).await.is_ok(),
                         Err(_) => false,
@@ -560,10 +564,14 @@ async fn open_stream_source(
     user_agent: Option<String>,
     reresolve: Option<ReResolver>,
 ) -> Option<OpenedSource> {
-    let source_res = tokio::task::spawn_blocking(move || {
+    let open = tokio::task::spawn_blocking(move || {
         open_stream_blocking(url, is_radio, format, user_agent, reresolve)
-    })
-    .await;
+    });
+    // A half-dead connection (sleep, network change) must not leave the
+    // player in the loading state forever.
+    let source_res = tokio::time::timeout(std::time::Duration::from_secs(30), open)
+        .await
+        .ok()?;
     source_res.ok().and_then(|opened| opened.ok())
 }
 

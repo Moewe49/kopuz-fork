@@ -479,8 +479,8 @@ sleep_timer_minutes = { $min }분
 sleep_timer_off = 끄기
 
 # YT Music manual cookie auth
-yt_auth_browser = 브라우저로 로그인
-yt_auth_paste = 쿠키 붙여넣기 (Windows에서 작동)
+yt_auth_browser = 브라우저로 로그인 (자동, 로그인 상태 유지)
+yt_auth_paste = 쿠키 직접 붙여넣기
 yt_auth_anonymous = 로그인 없이 계속 (익명)
 yt_anon_explainer = kopuz는 로그인 없이 YouTube Music을 사용합니다. 탐색, 검색, 재생은 가능하지만 좋아요 표시한 음악, 라이브러리 재생목록, 팔로우/좋아요는 비활성화됩니다.
 yt_paste_step1 = 브라우저에서 music.youtube.com을 열고 로그인하세요.
@@ -790,3 +790,15 @@ smart_sort_least_played = 가장 적게 재생된 순
 smart_sort_recently_played = 최근 재생된 순
 smart_sort_longest_unplayed = 가장 오래 재생되지 않은 순
 smart_sort_none = 라이브러리 순서
+
+playback_retry = 다시 시도
+yt_signin_auto_browser = 별도 창에서 브라우저({ $browser })를 엽니다. 거기서 로그인한 뒤 돌아와서 "완료"를 클릭하세요 — 그 밖에 설정할 것은 없습니다.
+yt_signin_other_browser = 다른 브라우저 사용
+yt_signin_other_methods = 기타 로그인 옵션
+yt_signin_no_browser = 지원되는 브라우저를 찾을 수 없습니다. Microsoft Edge, Chrome, Brave 또는 Vivaldi를 설치하거나 아래의 다른 로그인 옵션을 사용하세요.
+yt_signin_save_hint = 시작하려면 아래의 "저장"을 클릭하세요.
+search_start_typing = 위 검색창에 곡, 앨범, 아티스트 또는 플레이리스트를 입력하세요.
+search_loading = 검색 중…
+
+skip_non_music = 뮤직비디오의 비음악 구간(인트로, 스킷 — 데이터: SponsorBlock) 건너뛰기
+ytdlp_skip_non_music = 비음악 구간(인트로, 스킷) 잘라내기

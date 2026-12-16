@@ -480,8 +480,8 @@ sleep_timer_minutes = { $min } минут
 sleep_timer_off = Выключить
 
 # YT Music manual cookie auth
-yt_auth_browser = Войти через браузер
-yt_auth_paste = Вставить cookies (работает на Windows)
+yt_auth_browser = Войти через браузер (автоматически, вход сохранится)
+yt_auth_paste = Вставить cookies вручную
 yt_auth_anonymous = Продолжить без входа (анонимно)
 yt_anon_explainer = kopuz будет использовать YouTube Music без входа. Можно просматривать, искать и слушать — но любимые треки, плейлисты библиотеки и подписки/лайки недоступны.
 yt_paste_step1 = Откройте music.youtube.com в браузере и войдите.
@@ -791,3 +791,15 @@ smart_sort_least_played = Реже всего прослушиваемые
 smart_sort_recently_played = Недавно прослушанные
 smart_sort_longest_unplayed = Давно не прослушивавшиеся
 smart_sort_none = Порядок из библиотеки
+
+playback_retry = Повторить
+yt_signin_auto_browser = Мы откроем ваш браузер ({ $browser }) в отдельном окне. Войдите там, затем вернитесь и нажмите «Готово» — больше ничего настраивать не нужно.
+yt_signin_other_browser = Использовать другой браузер
+yt_signin_other_methods = Другие способы входа
+yt_signin_no_browser = Поддерживаемый браузер не найден. Установите Microsoft Edge, Chrome, Brave или Vivaldi — или выберите другой способ входа ниже.
+yt_signin_save_hint = Нажмите «Сохранить» ниже, чтобы начать.
+search_start_typing = Введите название песни, альбома, исполнителя или плейлиста в поле поиска выше.
+search_loading = Поиск…
+
+skip_non_music = Пропускать немузыкальные фрагменты клипов (вступления, сценки — данные: SponsorBlock)
+ytdlp_skip_non_music = Вырезать немузыкальные фрагменты (вступления, сценки)

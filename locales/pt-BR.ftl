@@ -478,8 +478,8 @@ sleep_timer_minutes = { $min } minutos
 sleep_timer_off = Desativar
 
 # YT Music manual cookie auth
-yt_auth_browser = Entrar com um navegador
-yt_auth_paste = Colar cookies (funciona no Windows)
+yt_auth_browser = Entrar com meu navegador (automático, continua conectado)
+yt_auth_paste = Colar cookies manualmente
 yt_auth_anonymous = Continuar sem entrar (anônimo)
 yt_anon_explainer = O kopuz usará o YouTube Music sem login. Você pode navegar, buscar e reproduzir — mas Músicas Curtidas, suas playlists e seguir/curtir ficam desativados.
 yt_paste_step1 = Abra music.youtube.com no navegador e faça login.
@@ -789,3 +789,15 @@ smart_sort_least_played = Menos reproduzidas
 smart_sort_recently_played = Ouvidas recentemente
 smart_sort_longest_unplayed = Há mais tempo sem reprodução
 smart_sort_none = Ordem da biblioteca
+
+playback_retry = Tentar novamente
+yt_signin_auto_browser = Vamos abrir seu navegador ({ $browser }) em uma janela separada. Entre na sua conta lá, depois volte e clique em "Concluído" — não há mais nada a configurar.
+yt_signin_other_browser = Usar outro navegador
+yt_signin_other_methods = Outras opções de login
+yt_signin_no_browser = Nenhum navegador compatível encontrado. Instale o Microsoft Edge, Chrome, Brave ou Vivaldi — ou use outra opção de login abaixo.
+yt_signin_save_hint = Clique em "Salvar" abaixo para começar.
+search_start_typing = Digite uma música, álbum, artista ou playlist na caixa de pesquisa acima.
+search_loading = Pesquisando…
+
+skip_non_music = Pular partes que não são música em videoclipes (intros, esquetes — dados: SponsorBlock)
+ytdlp_skip_non_music = Cortar partes que não são música (intros, esquetes)

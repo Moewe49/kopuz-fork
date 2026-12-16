@@ -21,13 +21,13 @@ pub enum YtAuthMethod {
 }
 
 impl YtAuthMethod {
-    /// Windows and Android default to (and only offer) the one-click in-app
-    /// Google sign-in — no browser to install, no F12/paste. It's surfaced from
-    /// the paste panel (the captured cookies flow through the paste save path),
-    /// so the default there is `PasteCookies`. macOS/Linux keep the managed
-    /// external-browser auto-login as the default, with the full set of methods.
+    /// Android defaults to (and only offers) the one-click in-app Google
+    /// sign-in, which is surfaced from the paste panel (the captured cookies
+    /// flow through the paste save path), so the default there is
+    /// `PasteCookies`. Desktop defaults to the managed browser sign-in using the
+    /// person's own default browser; the other methods stay available, collapsed.
     pub fn default_for_platform() -> Self {
-        if cfg!(any(target_os = "windows", target_os = "android")) {
+        if cfg!(target_os = "android") {
             Self::PasteCookies
         } else {
             Self::BrowserSignin
@@ -437,9 +437,14 @@ fn ServerServiceFields(
                 i18n::t("yt_auth_paste")
             };
             rsx! {
-                // Auth-method selector. The external-browser auto-login is hidden
-                // on Windows/Android (the in-app Google login replaces it there).
-                div { class: "flex flex-col gap-2 mb-2",
+                // Auth-method selector, collapsed under "Other sign-in options"
+                // unless a non-default method is active. On Android the
+                // external-browser auto-login is hidden (in-app Google login).
+                details { class: "mb-2", open: method != YtAuthMethod::BrowserSignin && !one_click_only,
+                    summary { class: "cursor-pointer select-none text-xs text-white/50 hover:text-white/80 mb-1",
+                        "{i18n::t(\"yt_signin_other_methods\")}"
+                    }
+                div { class: "flex flex-col gap-2 mb-2 mt-1",
                     if !one_click_only {
                         label { class: "flex items-center gap-2 text-sm text-white cursor-pointer",
                             input {
@@ -478,6 +483,7 @@ fn ServerServiceFields(
                         }
                         span { "{i18n::t(\"yt_auth_anonymous\")}" }
                     }
+                }
                 }
 
                 match method {
@@ -646,43 +652,47 @@ fn ServerServiceFields(
                             }
                         };
                         #[cfg(not(target_os = "android"))]
-                        let el = rsx! {
-                            p { class: "text-xs text-white/60",
-                                "Sign in once: kopuz opens a small browser window (its own private profile — your normal browsing is untouched). After that, kopuz keeps you signed in automatically by refreshing the session invisibly in the background on each start — no window, no re-pasting, until you actually log out. Pick which installed browser to use."
-                            }
-                            select {
-                                onchange: move |e| {
-                                    if let Some(b) = Browser::from_id(&e.value()) {
-                                        yt_browser.set(b);
+                        let el = {
+                            #[cfg(not(target_arch = "wasm32"))]
+                            let sel = yt_browser();
+                            #[cfg(not(target_arch = "wasm32"))]
+                            let installed = ::server::ytmusic::isolated_profile::is_browser_installed(sel);
+                            #[cfg(target_arch = "wasm32")]
+                            let (sel, installed) = (yt_browser(), true);
+                            rsx! {
+                                // One decision for the user: nothing to pick. The
+                                // browser is auto-detected (their default, else any
+                                // installed Chromium-family browser).
+                                if installed {
+                                    p { class: "text-sm text-white/80",
+                                        "{i18n::t_with(\"yt_signin_auto_browser\", &[(\"browser\", sel.label().to_string())])}"
                                     }
-                                },
-                                onkeydown: move |e| e.stop_propagation(),
-                                for browser in Browser::ALL.iter().copied() {
-                                    option {
-                                        value: "{browser.id()}",
-                                        selected: yt_browser() == browser,
-                                        "{browser.label()}"
+                                    p { class: "text-xs text-white/50 mt-1",
+                                        "{i18n::t(\"yt_signin_save_hint\")}"
+                                    }
+                                } else {
+                                    p { class: "text-sm text-rose-300", "{i18n::t(\"yt_signin_no_browser\")}" }
+                                }
+                                details { class: "mt-2",
+                                    summary { class: "cursor-pointer select-none text-xs text-white/50 hover:text-white/80",
+                                        "{i18n::t(\"yt_signin_other_browser\")}"
+                                    }
+                                    select {
+                                        onchange: move |e| {
+                                            if let Some(b) = Browser::from_id(&e.value()) {
+                                                yt_browser.set(b);
+                                            }
+                                        },
+                                        onkeydown: move |e| e.stop_propagation(),
+                                        for browser in Browser::ALL.iter().copied() {
+                                            option {
+                                                value: "{browser.id()}",
+                                                selected: yt_browser() == browser,
+                                                "{browser.label()}"
+                                            }
+                                        }
                                     }
                                 }
-                            }
-                            // Tell the user immediately whether the chosen browser
-                            // will actually launch, instead of a dead-end error
-                            // after they commit.
-                            {
-                                #[cfg(not(target_arch = "wasm32"))]
-                                {
-                                    let sel = yt_browser();
-                                    let installed = ::server::ytmusic::isolated_profile::is_browser_installed(sel);
-                                    if installed {
-                                        rsx! { p { class: "text-xs text-emerald-300 mt-1",
-                                            "✓ {sel.label()} found — auto-login will work." } }
-                                    } else {
-                                        rsx! { p { class: "text-xs text-rose-300 mt-1",
-                                            "✗ {sel.label()} not found. Install Chrome, Edge, or Brave — or pick an installed one above. (You can also use the cookie-paste method.)" } }
-                                    }
-                                }
-                                #[cfg(target_arch = "wasm32")]
-                                { rsx! {} }
                             }
                         };
                         el

@@ -479,8 +479,8 @@ sleep_timer_minutes = { $min } dakika
 sleep_timer_off = Kapat
 
 # YT Music manual cookie auth
-yt_auth_browser = Tarayıcıyla oturum aç
-yt_auth_paste = Çerezleri yapıştır (Windows'ta çalışır)
+yt_auth_browser = Tarayıcıyla oturum aç (otomatik, oturum açık kalır)
+yt_auth_paste = Çerezleri elle yapıştır
 yt_auth_anonymous = Oturum açmadan devam et (anonim)
 yt_anon_explainer = kopuz, YouTube Music'i oturum açmadan kullanır. Gezinebilir, arayabilir ve çalabilirsin — ancak beğenilen müzik, kitaplık listeleri ve takip/beğeni devre dışıdır.
 yt_paste_step1 = Tarayıcında music.youtube.com'u aç ve oturum aç.
@@ -790,3 +790,15 @@ smart_sort_least_played = En az çalınanlar
 smart_sort_recently_played = Son çalınanlar
 smart_sort_longest_unplayed = En uzun süredir çalınmayanlar
 smart_sort_none = Kitaplıktaki sıralama
+
+playback_retry = Tekrar dene
+yt_signin_auto_browser = Tarayıcını ({ $browser }) ayrı bir pencerede açacağız. Orada oturum aç, sonra buraya dönüp "Tamam" düğmesine tıkla — başka bir kurulum gerekmiyor.
+yt_signin_other_browser = Başka bir tarayıcı kullan
+yt_signin_other_methods = Diğer oturum açma seçenekleri
+yt_signin_no_browser = Desteklenen bir tarayıcı bulunamadı. Lütfen Microsoft Edge, Chrome, Brave veya Vivaldi yükleyin — ya da aşağıdaki başka bir oturum açma seçeneğini kullanın.
+yt_signin_save_hint = Başlamak için aşağıdaki "Kaydet" düğmesine tıkla.
+search_start_typing = Yukarıdaki arama kutusuna bir şarkı, albüm, sanatçı veya çalma listesi yaz.
+search_loading = Aranıyor…
+
+skip_non_music = Müzik videolarındaki müzik dışı bölümleri atla (giriş, kısa sketler — veri: SponsorBlock)
+ytdlp_skip_non_music = Müzik dışı bölümleri kes (giriş, sketler)

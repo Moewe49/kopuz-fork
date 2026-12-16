@@ -197,6 +197,12 @@ pub fn LyricsView(
                 let mut sleep_duration_ms: u64;
 
                 let times = lines.iter().map(|l| l.start_time).collect::<Vec<_>>();
+                // The JS side extrapolates from the clock, so a webview call is
+                // only needed when the line / play state changes or to resync.
+                // Evaluating 20-60x per second even while paused or hidden
+                // piles up IPC work that drains as a freeze on return.
+                let mut last_sent: Option<(Option<usize>, bool)> = None;
+                let mut last_sent_at = web_time::Instant::now();
 
                 loop {
                     // peek: an offset change applies on the next tick without restarting the loop
@@ -209,12 +215,22 @@ pub fn LyricsView(
                     // timestamp greater than `current_time`.
                     // Therefore `n - 1` is the last timestamp less than or equal to it.
                     // If the result is 0, we are before the first line.
-                    if let Some(current_line_index) =
-                        match times.partition_point(|&t| t <= current_time) {
-                            0 => None,
-                            n => Some(n - 1),
-                        }
-                    {
+                    let line = match times.partition_point(|&t| t <= current_time) {
+                        0 => None,
+                        n => Some(n - 1),
+                    };
+                    let changed = last_sent != Some((line, playing));
+                    let due = changed
+                        || (playing
+                            && last_sent_at.elapsed() >= std::time::Duration::from_millis(250));
+                    if !due {
+                        let wait = if playing { 50 } else { 250 };
+                        utils::sleep(std::time::Duration::from_millis(wait)).await;
+                        continue;
+                    }
+                    last_sent = Some((line, playing));
+                    last_sent_at = web_time::Instant::now();
+                    if let Some(current_line_index) = line {
                         let _ = eval(&format!(
                             "window.__{layout}_updateLyrics({current_line_index}, {current_time}, {playing})"
                         ));

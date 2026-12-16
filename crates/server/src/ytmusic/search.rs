@@ -102,6 +102,11 @@ pub async fn music_search_tracks(query: &str, cookies: Option<&str>) -> Result<V
     }
     // YT ranks the clean and the explicit upload of a song independently, so
     // the censored one can come first. Put the preferred variant ahead.
+    // The raw merge puts the artist card and generic shelves ahead of the
+    // dedicated Songs results, so an exact "title artist" query could land
+    // several rows down. Re-rank by relevance (stable: provider order is kept
+    // among equal scores).
+    reader::search_rank::rank_tracks(&mut out, query);
     super::explicit::prefer_tracks(&mut out);
     Ok(out)
 }
@@ -1198,7 +1203,10 @@ mod explicit_row_tests {
         ));
         assert!(matches!(
             album(None),
-            Some(DiscoverItem::Album { explicit: false, .. })
+            Some(DiscoverItem::Album {
+                explicit: false,
+                ..
+            })
         ));
     }
 }

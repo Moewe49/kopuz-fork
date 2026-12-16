@@ -1154,6 +1154,31 @@ impl Player {
         }
     }
 
+    /// Rebuilds the output stream mid-track when the OS invalidated it
+    /// (sleep/resume, device switch). Without this a dead stream stops
+    /// draining the ring buffer, the track never "completes" and nothing
+    /// auto-advances until a new `play()` rebuilds it. Returns `true` when a
+    /// rebuild was attempted and succeeded.
+    pub fn recover_output_if_broken(&mut self) -> bool {
+        if !self.stream_broken.load(Ordering::Acquire) {
+            return false;
+        }
+        let paused = self.state.lock().unwrap_or_else(|e| e.into_inner()).paused;
+        if paused {
+            return false;
+        }
+        match self.ensure_output_stream(false) {
+            Ok(()) => {
+                self.play_output_stream();
+                true
+            }
+            Err(e) => {
+                eprintln!("cannot recover audio output: {e}");
+                false
+            }
+        }
+    }
+
     pub fn play_resume(&mut self) {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if st.paused {
@@ -1533,8 +1558,13 @@ impl DecoderRun {
             }
         };
 
+        // Only the session's first track may skip leading silence: a chained
+        // track's position is reset at its boundary, and a seek turns it off.
+        let mut trim_leading = true;
         loop {
-            match self.play_track(&mut track) {
+            let end = self.play_track(&mut track, trim_leading);
+            trim_leading = false;
+            match end {
                 TrackEnd::Stopped => return,
                 TrackEnd::Failed => {
                     if self.drain_boundaries() {
@@ -1713,9 +1743,36 @@ impl DecoderRun {
         true
     }
 
+    /// Plays what the silence trimmer still holds (unless it is trailing
+    /// silence to drop), then reports `end`.
+    fn end_with(
+        &mut self,
+        silence: &mut crate::silence::SilenceTrimmer,
+        end: TrackEnd,
+    ) -> TrackEnd {
+        let mut rest = silence.finish();
+        if rest.is_empty() {
+            return end;
+        }
+        crate::replaygain::apply_gain(
+            &mut rest,
+            f32::from_bits(self.ctx.replay_gain.load(Ordering::Relaxed)),
+        );
+        if self.write_all(&rest) {
+            end
+        } else {
+            TrackEnd::Stopped
+        }
+    }
+
     /// Decodes `track` into the ring until it ends.
-    fn play_track(&mut self, track: &mut TrackDecoder) -> TrackEnd {
+    fn play_track(&mut self, track: &mut TrackDecoder, trim_leading: bool) -> TrackEnd {
         let state = self.ctx.state.clone();
+        let mut silence = crate::silence::SilenceTrimmer::new(
+            trim_leading,
+            self.ctx.target_channels,
+            self.ctx.target_sample_rate,
+        );
         loop {
             self.poll_advance();
             {
@@ -1738,6 +1795,7 @@ impl DecoderRun {
                         track_id: Some(track.track_id),
                     };
                     drop(st);
+                    silence.reset_after_seek();
                     let seek_result =
                         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                             track.format.seek(SeekMode::Coarse, seek_to)
@@ -1768,11 +1826,11 @@ impl DecoderRun {
 
             let packet = match track.format.next_packet() {
                 Ok(Some(p)) => p,
-                Ok(None) => return TrackEnd::Eof,
+                Ok(None) => return self.end_with(&mut silence, TrackEnd::Eof),
                 Err(symphonia::core::errors::Error::IoError(ref e))
                     if e.kind() == std::io::ErrorKind::UnexpectedEof =>
                 {
-                    return TrackEnd::Eof;
+                    return self.end_with(&mut silence, TrackEnd::Eof);
                 }
                 Err(symphonia::core::errors::Error::ResetRequired) => {
                     track.decoder.reset();
@@ -1780,7 +1838,7 @@ impl DecoderRun {
                 }
                 Err(e) => {
                     eprintln!("format error: {}", e);
-                    return TrackEnd::Failed;
+                    return self.end_with(&mut silence, TrackEnd::Failed);
                 }
             };
 
@@ -1800,12 +1858,25 @@ impl DecoderRun {
                 }
             };
 
-            let mut samples = Player::audio_buf_to_f32_interleaved(
+            let samples = Player::audio_buf_to_f32_interleaved(
                 &decoded,
                 self.ctx.target_channels,
                 track.source_sample_rate,
                 self.ctx.target_sample_rate,
             );
+            // Silence is judged on the raw level, before ReplayGain lowers it.
+            let trimmed = silence.push(samples);
+            if trimmed.skipped_lead_secs > 0.0 {
+                // Nothing of this track is in the ring yet: the position simply
+                // starts where the music does.
+                self.ctx
+                    .position_micros
+                    .fetch_add((trimmed.skipped_lead_secs * 1e6) as u64, Ordering::Relaxed);
+            }
+            let mut samples = trimmed.play;
+            if samples.is_empty() {
+                continue;
+            }
             // Applied before the ring buffer so a crossfading session keeps its own gain
             // and the user volume stays untouched. A settings change reaches the audio
             // only once the ~2 s already buffered has drained.
@@ -2222,6 +2293,7 @@ mod gapless_tests {
         let (position, now_playing) = (h.ctx.position_micros.clone(), h.ctx.now_playing.clone());
         let state = h.ctx.state.clone();
         let (finished, advanced) = (h.finished.clone(), h.advanced.clone());
+        let ring = h.ctx.ring.clone();
 
         let thread = std::thread::spawn({
             let (ctx, producer) = (h.ctx, h.producer);
@@ -2235,6 +2307,11 @@ mod gapless_tests {
             }
         });
 
+        // Let the decoder get B's head into the ring first: reading faster than it
+        // decodes would stop exactly on the boundary and commit B at position 0.
+        wait_for("B's first frames in the ring", || {
+            ring.count() >= (A_FRAMES + 100) * CHANNELS
+        });
         // Play out track A plus 100 frames of B.
         let head = read_exact(&h.consumer, (A_FRAMES + 100) * CHANNELS);
         assert!(head[..A_FRAMES * CHANNELS].iter().all(|&s| s == pcm(1000)));

@@ -479,8 +479,8 @@ sleep_timer_minutes = { $min } דקות
 sleep_timer_off = כיבוי
 
 # YT Music manual cookie auth
-yt_auth_browser = התחברות באמצעות דפדפן
-yt_auth_paste = הדבקת עוגיות (עובד ב-Windows)
+yt_auth_browser = התחברות עם הדפדפן שלי (אוטומטית, נשארים מחוברים)
+yt_auth_paste = הדבקת עוגיות ידנית
 yt_auth_anonymous = המשך ללא התחברות (אנונימי)
 yt_anon_explainer = kopuz ישתמש ב-YouTube Music ללא התחברות. אפשר לעיין, לחפש ולנגן — אבל מוזיקה שאהבתם, פלייליסטים של הספרייה ומעקב/לייקים מושבתים.
 yt_paste_step1 = פתחו את music.youtube.com בדפדפן והתחברו.
@@ -790,3 +790,15 @@ smart_sort_least_played = המושמעים פחות
 smart_sort_recently_played = שהושמעו לאחרונה
 smart_sort_longest_unplayed = הזמן הארוך ביותר ללא השמעה
 smart_sort_none = סדר הספרייה
+
+playback_retry = נסה שוב
+yt_signin_auto_browser = נפתח את הדפדפן שלך ({ $browser }) בחלון נפרד. התחבר שם, ואז חזור ולחץ על "סיום" — אין צורך בהגדרות נוספות.
+yt_signin_other_browser = שימוש בדפדפן אחר
+yt_signin_other_methods = אפשרויות התחברות נוספות
+yt_signin_no_browser = לא נמצא דפדפן נתמך. אנא התקן את Microsoft Edge, Chrome, Brave או Vivaldi — או השתמש באפשרות התחברות אחרת למטה.
+yt_signin_save_hint = לחץ על "שמירה" למטה כדי להתחיל.
+search_start_typing = הקלד שיר, אלבום, אמן או פלייליסט בשדה החיפוש שלמעלה.
+search_loading = מחפש…
+
+skip_non_music = דלג על חלקים לא מוזיקליים בסרטוני מוזיקה (פתיחים, סקטצ'ים — נתונים: SponsorBlock)
+ytdlp_skip_non_music = חתוך חלקים לא מוזיקליים (פתיחים, סקטצ'ים)

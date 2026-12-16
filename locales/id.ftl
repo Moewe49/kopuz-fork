@@ -478,8 +478,8 @@ sleep_timer_minutes = { $min } menit
 sleep_timer_off = Matikan
 
 # YT Music manual cookie auth
-yt_auth_browser = Masuk dengan browser
-yt_auth_paste = Tempel cookie (berfungsi di Windows)
+yt_auth_browser = Masuk dengan browser saya (otomatis, tetap masuk)
+yt_auth_paste = Tempel cookie secara manual
 yt_auth_anonymous = Lanjutkan tanpa masuk (anonim)
 yt_anon_explainer = kopuz akan memakai YouTube Music tanpa login. Kamu bisa menjelajah, mencari, dan memutar — tetapi musik yang disukai, playlist pustaka, dan ikuti/suka dinonaktifkan.
 yt_paste_step1 = Buka music.youtube.com di browser dan masuk.
@@ -789,3 +789,15 @@ smart_sort_least_played = Paling jarang diputar
 smart_sort_recently_played = Baru saja diputar
 smart_sort_longest_unplayed = Paling lama tidak diputar
 smart_sort_none = Urutan pustaka
+
+playback_retry = Coba lagi
+yt_signin_auto_browser = Kami akan membuka browser Anda ({ $browser }) di jendela terpisah. Masuk di sana, lalu kembali dan klik "Selesai" — tidak ada pengaturan lain.
+yt_signin_other_browser = Gunakan browser lain
+yt_signin_other_methods = Opsi masuk lainnya
+yt_signin_no_browser = Tidak ditemukan browser yang didukung. Silakan instal Microsoft Edge, Chrome, Brave, atau Vivaldi — atau gunakan opsi masuk lain di bawah.
+yt_signin_save_hint = Klik "Simpan" di bawah untuk memulai.
+search_start_typing = Ketik lagu, album, artis, atau playlist di kolom pencarian di atas.
+search_loading = Mencari…
+
+skip_non_music = Lewati bagian non-musik pada video musik (intro, skit — data: SponsorBlock)
+ytdlp_skip_non_music = Potong bagian non-musik (intro, skit)

@@ -508,8 +508,8 @@ sleep_timer_minutes = { $min } Minuten
 sleep_timer_off = Ausschalten
 
 # YT Music manual cookie auth
-yt_auth_browser = Auto-Login (verwalteter Browser – empfohlen, bleibt angemeldet)
-yt_auth_paste = Cookies einfügen (funktioniert unter Windows)
+yt_auth_browser = Mit meinem Browser anmelden (automatisch, bleibt angemeldet)
+yt_auth_paste = Cookies manuell einfügen
 yt_auth_anonymous = Ohne Anmeldung fortfahren (anonym)
 yt_anon_explainer = kopuz nutzt YouTube Music ohne Anmeldung. Stöbern, Suchen und Abspielen funktionieren — aber Lieblingsmusik, Bibliotheks-Playlists und Folgen/Liken sind deaktiviert.
 yt_paste_step1 = Öffne ein PRIVATES / Inkognito-Fenster (Strg+Umschalt+N) und melde dich bei music.youtube.com an.
@@ -790,3 +790,16 @@ smart_sort_least_played = Am wenigsten gespielt
 smart_sort_recently_played = Zuletzt gespielt
 smart_sort_longest_unplayed = Am längsten nicht gespielt
 smart_sort_none = Bibliotheksreihenfolge
+
+playback_retry = Erneut versuchen
+yt_signin_auto_browser = Wir öffnen deinen Browser ({ $browser }) in einem eigenen Fenster. Melde dich dort an, komm dann zurück und klicke auf „Fertig“ – mehr ist nicht nötig.
+yt_signin_other_browser = Anderen Browser verwenden
+yt_signin_other_methods = Andere Anmeldearten
+yt_signin_no_browser = Kein unterstützter Browser gefunden. Bitte installiere Microsoft Edge, Chrome, Brave oder Vivaldi – oder nutze unten eine andere Anmeldeart.
+yt_signin_save_hint = Klicke unten auf „Speichern“, um zu starten.
+
+search_start_typing = Tippe oben einen Song, Album, Künstler oder eine Playlist ein.
+search_loading = Suche läuft…
+
+skip_non_music = Nicht-Musik-Teile in Musikvideos überspringen (Intros, Sketche – Daten: SponsorBlock)
+ytdlp_skip_non_music = Nicht-Musik-Teile herausschneiden (Intros, Sketche)

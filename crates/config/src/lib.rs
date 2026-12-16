@@ -75,6 +75,10 @@ pub struct YtdlpOptions {
     pub sponsorblock: bool,
     #[serde(default)]
     pub sponsorblock_mark: bool,
+    /// Cut SponsorBlock "Non-Music Section" parts (film intros, skits,
+    /// silence) out of downloaded music videos.
+    #[serde(default = "default_true")]
+    pub skip_non_music: bool,
     #[serde(default)]
     pub split_chapters: bool,
     #[serde(default)]
@@ -112,6 +116,7 @@ impl Default for YtdlpOptions {
             write_comments: false,
             sponsorblock: false,
             sponsorblock_mark: false,
+            skip_non_music: true,
             split_chapters: false,
             convert_thumbnail: String::new(),
             no_playlist: false,
@@ -643,6 +648,10 @@ pub struct AppConfig {
     pub discord_presence: Option<bool>,
     #[serde(default = "default_discord_presence_paused")]
     pub discord_presence_paused: Option<bool>,
+    /// Skip SponsorBlock "Non-Music Section" parts of YouTube music videos
+    /// while streaming. `None` (older configs) = on.
+    #[serde(default)]
+    pub skip_non_music: Option<bool>,
     #[serde(default = "default_sort_order")]
     pub sort_order: SortOrder,
     #[serde(default = "default_artist_view_order")]
@@ -940,6 +949,7 @@ impl std::fmt::Debug for AppConfig {
             .field("device_id", &self.device_id)
             .field("discord_presence", &self.discord_presence)
             .field("discord_presence_paused", &self.discord_presence_paused)
+            .field("skip_non_music", &self.skip_non_music)
             .field("sort_order", &self.sort_order)
             .field("artist_view_order", &self.artist_view_order)
             .field("listen_counts_len", &self.listen_counts.len())
@@ -1254,6 +1264,7 @@ impl Default for AppConfig {
             device_id: default_device_id(),
             discord_presence: Some(true),
             discord_presence_paused: Some(true),
+            skip_non_music: Some(true),
             sort_order: default_sort_order(),
             artist_view_order: default_artist_view_order(),
             listen_counts: HashMap::new(),

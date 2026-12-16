@@ -7,10 +7,13 @@ pub fn SearchGenres(
 ) -> Element {
     rsx! {
         div { class: "mt-12",
-            h2 { class: "text-xl font-semibold text-white/80 mb-4", "{i18n::t(\"browse_genres\")}" }
             if genres.is_empty() {
-                p { class: "text-slate-500 italic", "{i18n::t(\"no_genres_found\")}" }
+                // Streaming services have no genre list to browse — say what to
+                // do instead of showing a "nothing found" message that reads
+                // like an error.
+                p { class: "text-slate-400 text-center py-8", "{i18n::t(\"search_start_typing\")}" }
             } else {
+                h2 { class: "text-xl font-semibold text-white/80 mb-4", "{i18n::t(\"browse_genres\")}" }
                 div { class: "grid grid-cols-2 md:grid-cols-4 gap-4",
                     for (genre, cover_url) in genres {
                         div {

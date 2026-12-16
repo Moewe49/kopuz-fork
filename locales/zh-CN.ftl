@@ -479,8 +479,8 @@ sleep_timer_minutes = { $min } 分钟
 sleep_timer_off = 关闭
 
 # YT Music manual cookie auth
-yt_auth_browser = 使用浏览器登录
-yt_auth_paste = 粘贴 Cookie（Windows 可用）
+yt_auth_browser = 使用浏览器登录（自动，保持登录状态）
+yt_auth_paste = 手动粘贴 Cookie
 yt_auth_anonymous = 不登录继续（匿名）
 yt_anon_explainer = kopuz 将在未登录状态下使用 YouTube Music。可以浏览、搜索和播放，但喜欢的音乐、媒体库歌单及关注/点赞功能不可用。
 yt_paste_step1 = 在浏览器中打开 music.youtube.com 并登录。
@@ -790,3 +790,15 @@ smart_sort_least_played = 播放最少
 smart_sort_recently_played = 最近播放
 smart_sort_longest_unplayed = 最久未播放
 smart_sort_none = 媒体库顺序
+
+playback_retry = 重试
+yt_signin_auto_browser = 我们将在单独的窗口中打开你的浏览器（{ $browser }）。请在那里登录，然后回到这里点击“完成”——无需其他设置。
+yt_signin_other_browser = 使用其他浏览器
+yt_signin_other_methods = 其他登录方式
+yt_signin_no_browser = 未找到受支持的浏览器。请安装 Microsoft Edge、Chrome、Brave 或 Vivaldi，或使用下方的其他登录方式。
+yt_signin_save_hint = 点击下方的“保存”即可开始。
+search_start_typing = 在上方搜索框中输入歌曲、专辑、艺人或播放列表。
+search_loading = 正在搜索…
+
+skip_non_music = 跳过音乐视频中的非音乐部分（片头、小品 — 数据来源：SponsorBlock）
+ytdlp_skip_non_music = 剪掉非音乐部分（片头、小品）

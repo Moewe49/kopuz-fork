@@ -479,8 +479,8 @@ sleep_timer_minutes = { $min } minut
 sleep_timer_off = Wyłącz
 
 # YT Music manual cookie auth
-yt_auth_browser = Zaloguj się przez przeglądarkę
-yt_auth_paste = Wklej pliki cookie (działa w Windows)
+yt_auth_browser = Zaloguj się przez przeglądarkę (automatycznie, pozostaniesz zalogowany)
+yt_auth_paste = Wklej pliki cookie ręcznie
 yt_auth_anonymous = Kontynuuj bez logowania (anonimowo)
 yt_anon_explainer = kopuz będzie używać YouTube Music bez logowania. Możesz przeglądać, wyszukiwać i odtwarzać — ale polubiona muzyka, playlisty biblioteki i obserwowanie/polubienia są wyłączone.
 yt_paste_step1 = Otwórz music.youtube.com w przeglądarce i zaloguj się.
@@ -790,3 +790,15 @@ smart_sort_least_played = Najrzadziej odtwarzane
 smart_sort_recently_played = Ostatnio odtwarzane
 smart_sort_longest_unplayed = Najdłużej nieodtwarzane
 smart_sort_none = kolejność z biblioteki
+
+playback_retry = Spróbuj ponownie
+yt_signin_auto_browser = Otworzymy Twoją przeglądarkę ({ $browser }) w osobnym oknie. Zaloguj się tam, wróć i kliknij „Gotowe” — nic więcej nie trzeba konfigurować.
+yt_signin_other_browser = Użyj innej przeglądarki
+yt_signin_other_methods = Inne opcje logowania
+yt_signin_no_browser = Nie znaleziono obsługiwanej przeglądarki. Zainstaluj Microsoft Edge, Chrome, Brave lub Vivaldi — albo wybierz inną opcję logowania poniżej.
+yt_signin_save_hint = Aby rozpocząć, kliknij „Zapisz” poniżej.
+search_start_typing = Wpisz utwór, album, wykonawcę lub playlistę w polu wyszukiwania powyżej.
+search_loading = Wyszukiwanie…
+
+skip_non_music = Pomijaj niemuzyczne fragmenty teledysków (intra, skecze — dane: SponsorBlock)
+ytdlp_skip_non_music = Wycinaj niemuzyczne fragmenty (intra, skecze)
