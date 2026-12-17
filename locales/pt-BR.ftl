@@ -478,8 +478,8 @@ sleep_timer_minutes = { $min } minutos
 sleep_timer_off = Desativar
 
 # YT Music manual cookie auth
-yt_auth_browser = Entrar com um navegador
-yt_auth_paste = Colar cookies (funciona no Windows)
+yt_auth_browser = Entrar com meu navegador (automático, continua conectado)
+yt_auth_paste = Colar cookies manualmente
 yt_auth_anonymous = Continuar sem entrar (anônimo)
 yt_anon_explainer = O kopuz usará o YouTube Music sem login. Você pode navegar, buscar e reproduzir — mas Músicas Curtidas, suas playlists e seguir/curtir ficam desativados.
 yt_paste_step1 = Abra music.youtube.com no navegador e faça login.
@@ -722,11 +722,12 @@ gapless = Reprodução sem pausas
 close_to_tray = Fechar na bandeja
 close_to_tray_linux_hint = Requer uma bandeja do sistema (AppIndicator). No GNOME, instale a extensão «AppIndicator», caso contrário uma janela oculta não pode ser recuperada.
 mini_player_on_top = Mini player sempre no topo
+hardware_acceleration = Aceleração de hardware
+hardware_acceleration_hint = Desligada: cerca de 200 MB a menos de memória, mas mais carga na CPU enquanto a interface se move. Vale após reiniciar o kopuz.
 mini_player = Mini player
 mini_player_expand = Abrir a janela principal
 tray_show_hide = Mostrar / ocultar a janela
 tray_quit = Sair
-ab_repeat = Repetição A–B (definir A, definir B, desativado)
 prefer_explicit = Preferir versões explícitas
 prefer_explicit_description = YouTube Music: se uma faixa ou um álbum existir tanto em versão explícita quanto em versão limpa (sem censura), escolha a explícita. Desative para preferir a versão limpa.
 smart_playlists = Playlists inteligentes
@@ -865,3 +866,15 @@ audiobook-finished = Concluído
 audiobook-mark-finished = Marcar como concluído
 audiobook-reset = Redefinir progresso
 audiobook-no-chapters = Este livro não tem arquivos reproduzíveis.
+
+playback_retry = Tentar novamente
+yt_signin_auto_browser = Vamos abrir seu navegador ({ $browser }) em uma janela separada. Entre na sua conta lá, depois volte e clique em "Concluído" — não há mais nada a configurar.
+yt_signin_other_browser = Usar outro navegador
+yt_signin_other_methods = Outras opções de login
+yt_signin_no_browser = Nenhum navegador compatível encontrado. Instale o Microsoft Edge, Chrome, Brave ou Vivaldi — ou use outra opção de login abaixo.
+yt_signin_save_hint = Clique em "Salvar" abaixo para começar.
+search_start_typing = Digite uma música, álbum, artista ou playlist na caixa de pesquisa acima.
+search_loading = Pesquisando…
+
+skip_non_music = Pular partes que não são música em videoclipes (intros, esquetes — dados: SponsorBlock)
+ytdlp_skip_non_music = Cortar partes que não são música (intros, esquetes)

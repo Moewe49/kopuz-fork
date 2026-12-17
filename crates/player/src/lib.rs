@@ -10,4 +10,6 @@ pub mod speed;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod replaygain;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod silence;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod systemint;

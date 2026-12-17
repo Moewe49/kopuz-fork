@@ -101,6 +101,9 @@ pub fn build(
 
     let cfg = Config::new()
         .with_window(window)
+        // Same profile dir as the main window, or WebView2 starts a second
+        // instance (own browser + GPU process) just for the mini player.
+        .with_data_directory(crate::webview_data_dir())
         .with_menu(None)
         .with_disable_context_menu(true)
         .with_background_color((13, 13, 18, 255))
@@ -108,6 +111,9 @@ pub fn build(
         // Local covers are served through the app's own `artwork` protocol,
         // which every webview has to register for itself.
         .with_asynchronous_custom_protocol("artwork", crate::artwork_protocol);
+    // Must match the main window's arguments: same profile dir, same options.
+    #[cfg(target_os = "windows")]
+    let cfg = cfg.with_windows_browser_args(crate::webview2_browser_args());
     (dom, cfg)
 }
 

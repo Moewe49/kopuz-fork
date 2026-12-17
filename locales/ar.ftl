@@ -479,8 +479,8 @@ sleep_timer_minutes = { $min } دقيقة
 sleep_timer_off = إيقاف
 
 # YT Music manual cookie auth
-yt_auth_browser = تسجيل الدخول عبر المتصفح
-yt_auth_paste = لصق ملفات تعريف الارتباط (يعمل على Windows)
+yt_auth_browser = تسجيل الدخول عبر متصفحي (تلقائياً، يبقى مسجلاً)
+yt_auth_paste = لصق ملفات تعريف الارتباط يدوياً
 yt_auth_anonymous = المتابعة دون تسجيل الدخول (مجهول)
 yt_anon_explainer = سيستخدم kopuz خدمة YouTube Music دون تسجيل دخول. يمكنك التصفح والبحث والتشغيل — لكن الموسيقى المفضلة وقوائم المكتبة والمتابعة/الإعجاب معطّلة.
 yt_paste_step1 = افتح music.youtube.com في متصفحك وسجّل الدخول.
@@ -723,11 +723,12 @@ gapless = التشغيل بدون فواصل
 close_to_tray = الإغلاق إلى صينية النظام
 close_to_tray_linux_hint = يحتاج إلى صينية نظام (AppIndicator). على GNOME ثبّت إضافة "AppIndicator"، وإلا فلن يمكن استرجاع النافذة المخفية.
 mini_player_on_top = المشغل المصغر دائمًا فوق النوافذ
+hardware_acceleration = تسريع الأجهزة
+hardware_acceleration_hint = إيقاف: ذاكرة أقل بنحو 200 ميغابايت، لكن حمل أعلى على المعالج أثناء حركة الواجهة. يسري بعد إعادة تشغيل kopuz.
 mini_player = المشغل المصغر
 mini_player_expand = فتح النافذة الرئيسية
 tray_show_hide = إظهار / إخفاء النافذة
 tray_quit = خروج
-ab_repeat = تكرار A–B (تعيين A، تعيين B، إيقاف)
 prefer_explicit = تفضيل النسخ الصريحة
 prefer_explicit_description = YouTube Music: عندما تتوفر أغنية أو ألبوم بنسختين، صريحة وأخرى نظيفة (منقحة)، يتم اختيار النسخة الصريحة. أوقف هذا الخيار لتفضيل النسخة النظيفة بدلاً من ذلك.
 smart_playlists = قوائم التشغيل الذكية
@@ -866,3 +867,15 @@ audiobook-finished = مكتمل
 audiobook-mark-finished = تعليم إلى "مكتمل"
 audiobook-reset = إعادة تعيين التقدم
 audiobook-no-chapters = لا يحتوي هذا الكتاب على ملفات قابلة للتشغيل.
+
+playback_retry = إعادة المحاولة
+yt_signin_auto_browser = سنفتح متصفحك ({ $browser }) في نافذة منفصلة. سجّل الدخول هناك، ثم عُد واضغط "تم" — لا حاجة لأي إعداد آخر.
+yt_signin_other_browser = استخدام متصفح آخر
+yt_signin_other_methods = خيارات تسجيل دخول أخرى
+yt_signin_no_browser = لم يتم العثور على متصفح مدعوم. يرجى تثبيت Microsoft Edge أو Chrome أو Brave أو Vivaldi — أو استخدام خيار تسجيل دخول آخر أدناه.
+yt_signin_save_hint = انقر على "حفظ" أدناه للبدء.
+search_start_typing = اكتب أغنية أو ألبوماً أو فناناً أو قائمة تشغيل في مربع البحث أعلاه.
+search_loading = جارٍ البحث…
+
+skip_non_music = تخطي الأجزاء غير الموسيقية في مقاطع الفيديو الموسيقية (مقدمات، مشاهد قصيرة — البيانات: SponsorBlock)
+ytdlp_skip_non_music = قص الأجزاء غير الموسيقية (مقدمات، مشاهد قصيرة)

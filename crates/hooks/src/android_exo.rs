@@ -853,6 +853,14 @@ fn absorb_wave(
                 m.attempts.remove(&i);
                 m.resolved_upto = m.resolved_upto.max(i);
             }
+            None if !systemint::ui_visible() => {
+                // Backgrounded: the PO-token WebView / decipher solver are
+                // suspended, so every resolve fails for reasons unrelated to
+                // the track. Don't burn its attempts (3 strikes = the slot is
+                // silently dropped from the queue); retry on a later pass.
+                eprintln!("[exo] refill: slot {i} unresolved while backgrounded — retry later");
+                return (k, true);
+            }
             None => {
                 let tries = {
                     let mut m = mirror().lock().unwrap_or_else(|e| e.into_inner());
@@ -1635,6 +1643,13 @@ async fn handle_event(ev: ExoEvent) {
             };
             if window_incomplete {
                 eprintln!("[exo] ended while the window was still filling — recovering");
+                // The song that just ended is done: continue with the next
+                // one, not a replay of it (the `has_more` branch below does
+                // the same).
+                if idx + 1 < len {
+                    let mut m = mirror().lock().unwrap_or_else(|e| e.into_inner());
+                    m.index += 1;
+                }
                 send_cmd(Cmd::PlayFrom { position_ms: 0 });
                 return;
             }
@@ -1967,6 +1982,14 @@ pub fn pause() {
 }
 pub fn resume() {
     PLAYING.store(true, Ordering::Release);
+    // If the queue ended / the engine gave up, ExoPlayer is IDLE or ENDED and a
+    // bare `playWhenReady = true` does nothing (the UI would show "playing"
+    // while silent; only tapping a queue song recovered). Restart the current
+    // slot through the engine instead.
+    if ENDED_DIRTY.swap(false, Ordering::AcqRel) || stall_pending() {
+        send_cmd(Cmd::PlayFrom { position_ms: 0 });
+        return;
+    }
     systemint::exo_resume();
 }
 pub fn next() {
@@ -1981,6 +2004,16 @@ pub fn seek_ms(ms: i64) {
 }
 pub fn set_volume(v: f32) {
     systemint::exo_set_volume(v);
+}
+
+/// Hands the crossfade setting to the service (only when it changed: this is
+/// called every UI tick and each call is a JNI hop).
+pub fn set_crossfade(seconds: u8) {
+    static LAST: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+    let ms = i32::from(seconds) * 1000;
+    if LAST.swap(ms, Ordering::AcqRel) != ms {
+        systemint::exo_set_crossfade(ms);
+    }
 }
 pub fn stop() {
     PLAYING.store(false, Ordering::Release);

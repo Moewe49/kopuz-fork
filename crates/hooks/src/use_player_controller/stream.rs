@@ -478,7 +478,7 @@ impl PlayerController {
                 ));
             }
             if !cover_url.is_empty() {
-                self.spawn_cover_artwork_refresh(req, cover_url);
+                self.spawn_cover_artwork_refresh(req, cover_url, duration_secs);
             }
         }
     }
@@ -512,7 +512,11 @@ impl PlayerController {
 
     /// Downloads the remote cover to a temp file and swaps it into the OS now-playing
     /// metadata (the engine was started with the remote URL, which media keys can't use).
-    fn spawn_cover_artwork_refresh(&self, req: &PlayRequest, cover_url: &str) {
+    ///
+    /// `duration_secs` is the resolved length the engine was started with: `req.track`
+    /// still carries the queue metadata, which is 0 for many search results, and a 0 here
+    /// made the engine clamp every seek to the track start.
+    fn spawn_cover_artwork_refresh(&self, req: &PlayRequest, cover_url: &str, duration_secs: u64) {
         let mut ctrl = *self;
         let cover_url = cover_url.to_string();
         let track = req.track.clone();
@@ -524,7 +528,11 @@ impl PlayerController {
             let file_path = utils::temp_cover::path_for_url(&cover_url);
             let cached = tokio::fs::try_exists(&file_path).await.unwrap_or(false);
             let ready = cached || {
-                match reqwest::get(&cover_url).await {
+                let client = reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_secs(10))
+                    .build()
+                    .unwrap_or_else(|_| reqwest::Client::new());
+                match client.get(&cover_url).send().await {
                     Ok(response) => match response.bytes().await {
                         Ok(bytes) => tokio::fs::write(&file_path, bytes).await.is_ok(),
                         Err(_) => false,
@@ -539,7 +547,7 @@ impl PlayerController {
                     title: track.title,
                     artist: track.artist,
                     album: track.album,
-                    duration: std::time::Duration::from_secs(track.duration),
+                    duration: std::time::Duration::from_secs(duration_secs),
                     artwork: Some(path_str),
                     replay_gain: Default::default(),
                     album_context: false,
@@ -575,10 +583,14 @@ async fn open_stream_source(
     reresolve: Option<ReResolver>,
     podcast: Option<Option<&'static str>>,
 ) -> Option<OpenedSource> {
-    let source_res = tokio::task::spawn_blocking(move || {
+    let open = tokio::task::spawn_blocking(move || {
         open_stream_blocking(url, is_radio, format, user_agent, reresolve, podcast)
-    })
-    .await;
+    });
+    // A half-dead connection (sleep, network change) must not leave the
+    // player in the loading state forever.
+    let source_res = tokio::time::timeout(std::time::Duration::from_secs(30), open)
+        .await
+        .ok()?;
     source_res.ok().and_then(|opened| opened.ok())
 }
 

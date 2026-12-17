@@ -65,6 +65,8 @@ titlebar_off = Keine Titelleiste
 close_to_tray = In den Infobereich schließen
 close_to_tray_linux_hint = Braucht einen Infobereich (AppIndicator). Unter GNOME die Erweiterung „AppIndicator“ installieren, sonst lässt sich ein verstecktes Fenster nicht zurückholen.
 mini_player_on_top = Mini-Player immer im Vordergrund
+hardware_acceleration = Hardwarebeschleunigung
+hardware_acceleration_hint = Aus: rund 200 MB weniger Arbeitsspeicher, dafür mehr CPU-Last, während sich die Oberfläche bewegt. Wirkt nach einem Neustart von kopuz.
 mini_player = Mini-Player
 mini_player_expand = Hauptfenster öffnen
 tray_show_hide = Fenster anzeigen / verbergen
@@ -220,7 +222,6 @@ shuffle_off = Zufall: Aus
 repeat_off = Wiederholen: Aus
 repeat_queue = Wiederholen: Warteschlange
 repeat_track = Wiederholen: Titel
-ab_repeat = A–B-Wiederholung (A setzen, B setzen, aus)
 rescan_library = Bibliothek neu scannen
 refresh_music_library = Musikbibliothek aktualisieren
 listenbrainz = ListenBrainz
@@ -507,8 +508,8 @@ sleep_timer_minutes = { $min } Minuten
 sleep_timer_off = Ausschalten
 
 # YT Music manual cookie auth
-yt_auth_browser = Auto-Login (verwalteter Browser – empfohlen, bleibt angemeldet)
-yt_auth_paste = Cookies einfügen (funktioniert unter Windows)
+yt_auth_browser = Mit meinem Browser anmelden (automatisch, bleibt angemeldet)
+yt_auth_paste = Cookies manuell einfügen
 yt_auth_anonymous = Ohne Anmeldung fortfahren (anonym)
 yt_anon_explainer = kopuz nutzt YouTube Music ohne Anmeldung. Stöbern, Suchen und Abspielen funktionieren — aber Lieblingsmusik, Bibliotheks-Playlists und Folgen/Liken sind deaktiviert.
 yt_paste_step1 = Öffne ein PRIVATES / Inkognito-Fenster (Strg+Umschalt+N) und melde dich bei music.youtube.com an.
@@ -869,3 +870,16 @@ audiobook-finished = Beendet
 audiobook-mark-finished = Als beendet markieren
 audiobook-reset = Fortschritt zurücksetzen
 audiobook-no-chapters = Dieses Buch hat keine abspielbaren Dateien.
+
+playback_retry = Erneut versuchen
+yt_signin_auto_browser = Wir öffnen deinen Browser ({ $browser }) in einem eigenen Fenster. Melde dich dort an, komm dann zurück und klicke auf „Fertig“ – mehr ist nicht nötig.
+yt_signin_other_browser = Anderen Browser verwenden
+yt_signin_other_methods = Andere Anmeldearten
+yt_signin_no_browser = Kein unterstützter Browser gefunden. Bitte installiere Microsoft Edge, Chrome, Brave oder Vivaldi – oder nutze unten eine andere Anmeldeart.
+yt_signin_save_hint = Klicke unten auf „Speichern“, um zu starten.
+
+search_start_typing = Tippe oben einen Song, Album, Künstler oder eine Playlist ein.
+search_loading = Suche läuft…
+
+skip_non_music = Nicht-Musik-Teile in Musikvideos überspringen (Intros, Sketche – Daten: SponsorBlock)
+ytdlp_skip_non_music = Nicht-Musik-Teile herausschneiden (Intros, Sketche)

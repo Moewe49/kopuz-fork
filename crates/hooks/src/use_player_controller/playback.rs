@@ -197,7 +197,15 @@ impl PlayerController {
     }
 
     /// Error tail: leave the loading state without touching `is_playing`.
-    pub(super) fn fail_loading(&mut self) {
+    ///
+    /// When the start was an automatic advance (`skip_in_progress`), the
+    /// failure is flagged so the player task moves on to the next track
+    /// instead of leaving the queue stranded on the failed one (stream URLs
+    /// that expired while the app was backgrounded fail exactly here).
+    pub(crate) fn fail_loading(&mut self) {
+        if *self.skip_in_progress.peek() {
+            AUTO_ADVANCE_FAILED.store(true, std::sync::atomic::Ordering::Release);
+        }
         self.is_loading.set(false);
         self.skip_in_progress.set(false);
     }
@@ -460,3 +468,8 @@ impl PlayerController {
         self.fail_loading();
     }
 }
+
+/// Set by [`fail_loading`] when an automatic advance failed to start the next
+/// track; consumed by the player task, which then skips onward (bounded).
+pub(crate) static AUTO_ADVANCE_FAILED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);

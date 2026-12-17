@@ -149,6 +149,17 @@ struct QueuedNext {
     gain: f32,
 }
 
+/// Duration to keep when the same track's display info is refreshed: an unknown (zero)
+/// refresh must not wipe a known length, or `seek` clamps every target to 0.
+#[cfg(not(target_arch = "wasm32"))]
+fn refreshed_duration(previous: Duration, refreshed: Duration) -> Duration {
+    if refreshed.is_zero() {
+        previous
+    } else {
+        refreshed
+    }
+}
+
 /// Gapless state shared between [`Player`] and the decoder thread of one session.
 ///
 /// The decoder thread chains the queued track into the same ring buffer at natural EOF
@@ -1023,7 +1034,11 @@ impl Player {
             .decoder_handle
             .as_ref()
             .is_some_and(|h| !h.is_finished())
-            && !self.state.lock().unwrap_or_else(|e| e.into_inner()).finished;
+            && !self
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .finished;
         if !alive || gapless.is_detached() {
             return Err("playback session already ended".to_string());
         }
@@ -1049,7 +1064,11 @@ impl Player {
     /// True while a gapless transition is pending: a track is queued, chained but not
     /// yet audible, or committed but not yet picked up by [`Player::take_track_advanced`].
     pub fn has_queued_next(&self) -> bool {
-        let finished = self.state.lock().unwrap_or_else(|e| e.into_inner()).finished;
+        let finished = self
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .finished;
         !finished && self.gapless.as_ref().is_some_and(|g| g.has_pending())
     }
 
@@ -1186,6 +1205,31 @@ impl Player {
             self.pause_output_stream();
 
             self.update_now_playing_system();
+        }
+    }
+
+    /// Rebuilds the output stream mid-track when the OS invalidated it
+    /// (sleep/resume, device switch). Without this a dead stream stops
+    /// draining the ring buffer, the track never "completes" and nothing
+    /// auto-advances until a new `play()` rebuilds it. Returns `true` when a
+    /// rebuild was attempted and succeeded.
+    pub fn recover_output_if_broken(&mut self) -> bool {
+        if !self.stream_broken.load(Ordering::Acquire) {
+            return false;
+        }
+        let paused = self.state.lock().unwrap_or_else(|e| e.into_inner()).paused;
+        if paused {
+            return false;
+        }
+        match self.ensure_output_stream(false) {
+            Ok(()) => {
+                self.play_output_stream();
+                true
+            }
+            Err(e) => {
+                eprintln!("cannot recover audio output: {e}");
+                false
+            }
         }
     }
 
@@ -1399,6 +1443,7 @@ impl Player {
         {
             meta.replay_gain = prev.replay_gain;
             meta.album_context = prev.album_context;
+            meta.duration = refreshed_duration(prev.duration, meta.duration);
         }
         self.set_now_playing(Some(meta));
         self.update_now_playing_system();
@@ -1619,8 +1664,13 @@ impl DecoderRun {
             self.ctx.target_sample_rate,
             self.ctx.live_speed(),
         );
+        // Only the session's first track may skip leading silence: a chained
+        // track's position is reset at its boundary, and a seek turns it off.
+        let mut trim_leading = true;
         loop {
-            match self.play_track(&mut track, &mut stage) {
+            let end = self.play_track(&mut track, &mut stage, trim_leading);
+            trim_leading = false;
+            match end {
                 TrackEnd::Stopped => return,
                 TrackEnd::Failed => {
                     if self.drain_boundaries() {
@@ -1722,7 +1772,9 @@ impl DecoderRun {
         }
         // The new gain applies from the first decoded packet on; audio of the old track
         // already in the ring keeps the gain it was decoded with.
-        self.ctx.replay_gain.store(gain.to_bits(), Ordering::Relaxed);
+        self.ctx
+            .replay_gain
+            .store(gain.to_bits(), Ordering::Relaxed);
         self.ctx
             .gapless
             .boundaries
@@ -1847,9 +1899,43 @@ impl DecoderRun {
         ok
     }
 
+
+    /// Plays what the silence trimmer still holds (unless it is trailing
+    /// silence to drop), then reports `end`.
+    fn end_with(
+        &mut self,
+        stage: &mut SpeedStage,
+        silence: &mut crate::silence::SilenceTrimmer,
+        end: TrackEnd,
+    ) -> TrackEnd {
+        let mut rest = silence.finish();
+        if rest.is_empty() {
+            return end;
+        }
+        crate::replaygain::apply_gain(
+            &mut rest,
+            f32::from_bits(self.ctx.replay_gain.load(Ordering::Relaxed)),
+        );
+        if self.write_through(stage, &rest) {
+            end
+        } else {
+            TrackEnd::Stopped
+        }
+    }
+
     /// Decodes `track` into the ring until it ends.
-    fn play_track(&mut self, track: &mut TrackDecoder, stage: &mut SpeedStage) -> TrackEnd {
+    fn play_track(
+        &mut self,
+        track: &mut TrackDecoder,
+        stage: &mut SpeedStage,
+        trim_leading: bool,
+    ) -> TrackEnd {
         let state = self.ctx.state.clone();
+        let mut silence = crate::silence::SilenceTrimmer::new(
+            trim_leading,
+            self.ctx.target_channels,
+            self.ctx.target_sample_rate,
+        );
         loop {
             self.poll_advance();
             {
@@ -1877,6 +1963,7 @@ impl DecoderRun {
                         track_id: Some(track.track_id),
                     };
                     drop(st);
+                    silence.reset_after_seek();
                     let seek_result =
                         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                             track.format.seek(SeekMode::Coarse, seek_to)
@@ -1909,11 +1996,11 @@ impl DecoderRun {
 
             let packet = match track.format.next_packet() {
                 Ok(Some(p)) => p,
-                Ok(None) => return TrackEnd::Eof,
+                Ok(None) => return self.end_with(stage, &mut silence, TrackEnd::Eof),
                 Err(symphonia::core::errors::Error::IoError(ref e))
                     if e.kind() == std::io::ErrorKind::UnexpectedEof =>
                 {
-                    return TrackEnd::Eof;
+                    return self.end_with(stage, &mut silence, TrackEnd::Eof);
                 }
                 Err(symphonia::core::errors::Error::ResetRequired) => {
                     track.decoder.reset();
@@ -1921,7 +2008,7 @@ impl DecoderRun {
                 }
                 Err(e) => {
                     eprintln!("format error: {}", e);
-                    return TrackEnd::Failed;
+                    return self.end_with(stage, &mut silence, TrackEnd::Failed);
                 }
             };
 
@@ -1941,12 +2028,25 @@ impl DecoderRun {
                 }
             };
 
-            let mut samples = Player::audio_buf_to_f32_interleaved(
+            let samples = Player::audio_buf_to_f32_interleaved(
                 &decoded,
                 self.ctx.target_channels,
                 track.source_sample_rate,
                 self.ctx.target_sample_rate,
             );
+            // Silence is judged on the raw level, before ReplayGain lowers it.
+            let trimmed = silence.push(samples);
+            if trimmed.skipped_lead_secs > 0.0 {
+                // Nothing of this track is in the ring yet: the position simply
+                // starts where the music does.
+                self.ctx
+                    .position_micros
+                    .fetch_add((trimmed.skipped_lead_secs * 1e6) as u64, Ordering::Relaxed);
+            }
+            let mut samples = trimmed.play;
+            if samples.is_empty() {
+                continue;
+            }
             // Applied before the ring buffer so a crossfading session keeps its own gain
             // and the user volume stays untouched. A settings change reaches the audio
             // only once the ~2 s already buffered has drained.
@@ -2364,6 +2464,7 @@ mod gapless_tests {
         let (position, now_playing) = (h.ctx.position_micros.clone(), h.ctx.now_playing.clone());
         let state = h.ctx.state.clone();
         let (finished, advanced) = (h.finished.clone(), h.advanced.clone());
+        let ring = h.ctx.ring.clone();
 
         let thread = std::thread::spawn({
             let (ctx, producer) = (h.ctx, h.producer);
@@ -2377,6 +2478,11 @@ mod gapless_tests {
             }
         });
 
+        // Let the decoder get B's head into the ring first: reading faster than it
+        // decodes would stop exactly on the boundary and commit B at position 0.
+        wait_for("B's first frames in the ring", || {
+            ring.count() >= (A_FRAMES + 100) * CHANNELS
+        });
         // Play out track A plus 100 frames of B.
         let head = read_exact(&h.consumer, (A_FRAMES + 100) * CHANNELS);
         assert!(head[..A_FRAMES * CHANNELS].iter().all(|&s| s == pcm(1000)));
@@ -2702,7 +2808,7 @@ mod gapless_tests {
         set_live_speed(&run.ctx, 2.0);
         run.ctx.state.lock().unwrap().seek_to = Some(Duration::ZERO);
         assert!(matches!(
-            run.play_track(&mut track, &mut stage),
+            run.play_track(&mut track, &mut stage, false),
             TrackEnd::Eof
         ));
         assert!(run.flush_stage(&mut stage));
@@ -2728,7 +2834,7 @@ mod gapless_tests {
         let mut stage = SpeedStage::new(CHANNELS, RATE, 1.0);
         set_live_speed(&run.ctx, 2.0);
         run.ctx.state.lock().unwrap().seek_to = Some(Duration::ZERO);
-        let _ = run.play_track(&mut track, &mut stage);
+        let _ = run.play_track(&mut track, &mut stage, false);
         // The seek was not carried out, so the live speed goes back to what the ring holds.
         assert_eq!(run.ctx.live_speed(), 1.0);
         assert!(stage.stretcher.is_passthrough());
@@ -2784,7 +2890,11 @@ mod gapless_tests {
             written: 0,
         };
         assert!(matches!(run.chain_next(), Chain::SeekPending));
-        assert_eq!(gapless.boundaries_pending(), 0, "must not chain over a seek");
+        assert_eq!(
+            gapless.boundaries_pending(),
+            0,
+            "must not chain over a seek"
+        );
         assert_eq!(state.lock().unwrap().seek_to, Some(Duration::ZERO));
     }
 
@@ -2812,5 +2922,33 @@ mod gapless_tests {
         assert!(head[..A_FRAMES * CHANNELS].iter().all(|&s| s == pcm(1000)));
         state.lock().unwrap().stopped = true;
         thread.join().unwrap();
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod metadata_refresh_tests {
+    use super::refreshed_duration;
+    use std::time::Duration;
+
+    #[test]
+    fn zero_refresh_keeps_known_duration() {
+        let known = Duration::from_secs(213);
+        assert_eq!(refreshed_duration(known, Duration::ZERO), known);
+    }
+
+    #[test]
+    fn real_refresh_replaces_duration() {
+        let old = Duration::from_secs(10);
+        let new = Duration::from_secs(213);
+        assert_eq!(refreshed_duration(old, new), new);
+        assert_eq!(refreshed_duration(Duration::ZERO, new), new);
+    }
+
+    #[test]
+    fn both_unknown_stays_unknown() {
+        assert_eq!(
+            refreshed_duration(Duration::ZERO, Duration::ZERO),
+            Duration::ZERO
+        );
     }
 }

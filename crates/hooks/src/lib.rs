@@ -2,9 +2,10 @@
 pub mod android_exo;
 pub mod exo_radio;
 pub mod exo_sync;
-pub mod ab_repeat;
 pub mod lyrics;
 pub mod shortcuts;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod skip_non_music;
 pub mod sleep_timer;
 pub mod spoken_playback;
 pub mod spoken_policy;

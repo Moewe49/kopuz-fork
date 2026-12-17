@@ -479,8 +479,8 @@ sleep_timer_minutes = { $min }분
 sleep_timer_off = 끄기
 
 # YT Music manual cookie auth
-yt_auth_browser = 브라우저로 로그인
-yt_auth_paste = 쿠키 붙여넣기 (Windows에서 작동)
+yt_auth_browser = 브라우저로 로그인 (자동, 로그인 상태 유지)
+yt_auth_paste = 쿠키 직접 붙여넣기
 yt_auth_anonymous = 로그인 없이 계속 (익명)
 yt_anon_explainer = kopuz는 로그인 없이 YouTube Music을 사용합니다. 탐색, 검색, 재생은 가능하지만 좋아요 표시한 음악, 라이브러리 재생목록, 팔로우/좋아요는 비활성화됩니다.
 yt_paste_step1 = 브라우저에서 music.youtube.com을 열고 로그인하세요.
@@ -723,11 +723,12 @@ gapless = 간격 없는 재생
 close_to_tray = 트레이로 최소화
 close_to_tray_linux_hint = 시스템 트레이(AppIndicator)가 필요합니다. GNOME에서는 "AppIndicator" 확장을 설치하세요. 그렇지 않으면 숨겨진 창을 다시 불러올 수 없습니다.
 mini_player_on_top = 미니 플레이어 항상 위
+hardware_acceleration = 하드웨어 가속
+hardware_acceleration_hint = 끄기: 메모리를 약 200MB 덜 사용하지만 화면이 움직이는 동안 CPU 부하가 늘어납니다. kopuz를 다시 시작하면 적용됩니다.
 mini_player = 미니 플레이어
 mini_player_expand = 기본 창 열기
 tray_show_hide = 창 표시 / 숨기기
 tray_quit = 종료
-ab_repeat = A–B 반복(A 설정, B 설정, 끔)
 prefer_explicit = 명시적 버전 선호
 prefer_explicit_description = YouTube Music: 곡이나 앨범이 명시적 버전과 깨끗(검열) 버전 모두로 존재할 경우 명시적 버전을 선택합니다. 끄면 깨끗한 버전을 선호합니다.
 smart_playlists = 스마트 재생목록
@@ -866,3 +867,15 @@ audiobook-finished = 다 들음
 audiobook-mark-finished = 다 들은 것으로 표시
 audiobook-reset = 진행 상황 재설정
 audiobook-no-chapters = 이 책에는 재생할 수 있는 파일이 없습니다.
+
+playback_retry = 다시 시도
+yt_signin_auto_browser = 별도 창에서 브라우저({ $browser })를 엽니다. 거기서 로그인한 뒤 돌아와서 "완료"를 클릭하세요 — 그 밖에 설정할 것은 없습니다.
+yt_signin_other_browser = 다른 브라우저 사용
+yt_signin_other_methods = 기타 로그인 옵션
+yt_signin_no_browser = 지원되는 브라우저를 찾을 수 없습니다. Microsoft Edge, Chrome, Brave 또는 Vivaldi를 설치하거나 아래의 다른 로그인 옵션을 사용하세요.
+yt_signin_save_hint = 시작하려면 아래의 "저장"을 클릭하세요.
+search_start_typing = 위 검색창에 곡, 앨범, 아티스트 또는 플레이리스트를 입력하세요.
+search_loading = 검색 중…
+
+skip_non_music = 뮤직비디오의 비음악 구간(인트로, 스킷 — 데이터: SponsorBlock) 건너뛰기
+ytdlp_skip_non_music = 비음악 구간(인트로, 스킷) 잘라내기

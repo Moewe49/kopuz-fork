@@ -21,6 +21,7 @@ pub mod song_radio;
 pub mod replaygain;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scanner;
+pub mod search_rank;
 pub mod server_library;
 pub mod share;
 pub mod styles;

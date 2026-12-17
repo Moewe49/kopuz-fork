@@ -454,6 +454,12 @@ pub fn use_player_task(ctrl: PlayerController) {
             // listener plays something new (a fresh generation).
             #[cfg(not(target_os = "android"))]
             let mut halted_on_gen: Option<usize> = None;
+            // Watchdog for `is_loading` / `skip_in_progress`: a hung resolve or
+            // open must not gate auto-advance forever.
+            #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+            let mut loading_since: Option<web_time::Instant> = None;
+            #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+            let mut fail_chain: u32 = 0;
             let mut last_recent_path: Option<String> = None;
             #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
             let mut skip_watch = SkipWatch::default();
@@ -486,6 +492,7 @@ pub fn use_player_task(ctrl: PlayerController) {
                 // its cached state and reconcile the UI Signals on the Dioxus thread.
                 #[cfg(target_os = "android")]
                 {
+                    crate::android_exo::set_crossfade(config.peek().crossfade_seconds);
                     let update = crate::android_exo::take_ui_update();
                     // The engine changed the queue itself while we may have been
                     // suspended in the background.
@@ -525,6 +532,19 @@ pub fn use_player_task(ctrl: PlayerController) {
                     let progress_secs = (update.position_ms / 1000).max(0) as u64;
                     if *ctrl.current_song_progress.peek() != progress_secs {
                         ctrl.current_song_progress.set(progress_secs);
+                    }
+                    // Skip non-music parts (film intros, skits) of music videos.
+                    if update.playing {
+                        match crate::skip_non_music::check(
+                            &ctrl,
+                            update.position_ms.max(0) as f64 / 1000.0,
+                        ) {
+                            Some(crate::skip_non_music::Action::SeekTo(secs)) => {
+                                crate::android_exo::seek_ms((secs * 1000.0) as i64);
+                            }
+                            Some(crate::skip_non_music::Action::Next) => ctrl.play_next(),
+                            None => {}
+                        }
                     }
                     // The native engine hit the true end of the queue → continue
                     // with autoradio (seeded from the whole finished playlist).
@@ -706,6 +726,29 @@ pub fn use_player_task(ctrl: PlayerController) {
                 let pos = ctrl.player.read().get_position();
                 let mut defer_player_progress = false;
 
+                // Same switch drives the engine's own leading/trailing silence trim
+                // (any source, no external data). Cheap atomic store per tick.
+                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                player::silence::set_enabled(config.peek().skip_non_music.unwrap_or(true));
+
+                // Skip non-music parts (film intros, skits) of music videos.
+                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                if *ctrl.is_playing.peek() && ctrl.pending_crossfade_ui.peek().is_none() {
+                    match crate::skip_non_music::check(&ctrl, pos.as_secs_f64()) {
+                        Some(crate::skip_non_music::Action::SeekTo(secs)) => {
+                            let seeked = ctrl
+                                .player
+                                .write()
+                                .seek(std::time::Duration::from_secs_f64(secs));
+                            if seeked {
+                                ctrl.current_song_progress.set(secs as u64);
+                            }
+                        }
+                        Some(crate::skip_non_music::Action::Next) => ctrl.play_next(),
+                        None => {}
+                    }
+                }
+
                 let pending_crossfade_ui = ctrl.pending_crossfade_ui.read().clone();
                 if let Some(pending) = pending_crossfade_ui {
                     let crossfade_elapsed_secs = pos.as_secs();
@@ -850,26 +893,49 @@ pub fn use_player_task(ctrl: PlayerController) {
                     }
                 }
 
+                #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+                {
+                    const LOADING_TIMEOUT_SECS: u64 = 40;
+                    const MAX_FAIL_CHAIN: u32 = 3;
+                    if *ctrl.is_loading.peek() || *ctrl.skip_in_progress.peek() {
+                        let since = *loading_since.get_or_insert_with(web_time::Instant::now);
+                        if since.elapsed().as_secs() >= LOADING_TIMEOUT_SECS {
+                            loading_since = None;
+                            ctrl.fail_loading();
+                        }
+                    } else {
+                        loading_since = None;
+                    }
+
+                    if is_playing && pos.as_secs() >= 3 {
+                        fail_chain = 0;
+                    }
+                    if is_playing {
+                        ctrl.player.write().recover_output_if_broken();
+                    }
+                    if crate::use_player_controller::playback::AUTO_ADVANCE_FAILED
+                        .swap(false, std::sync::atomic::Ordering::AcqRel)
+                    {
+                        fail_chain += 1;
+                        if fail_chain >= MAX_FAIL_CHAIN {
+                            fail_chain = 0;
+                            ctrl.pause();
+                            ctrl.playback_error.set(Some(
+                                "Playback keeps failing — stopped instead of skipping through the whole queue."
+                                    .to_string(),
+                            ));
+                        } else {
+                            ctrl.play_next();
+                        }
+                        nudge_event_loop();
+                    }
+                }
+
                 if is_playing {
                     #[cfg(not(target_os = "android"))]
                     let duration = *ctrl.current_song_duration.read();
                     #[cfg(not(target_os = "android"))]
                     let pos_secs = pos.as_secs().min(duration);
-                    #[cfg(not(target_os = "android"))]
-                    if let Some(ab) =
-                        try_consume_context::<crate::ab_repeat::AbRepeatState>()
-                        && let Some(target) = ab.0.peek().jump_target(pos.as_millis() as u64)
-                    {
-                        // Only show the jump when the player accepted it (it refuses while
-                        // the next track is already chained behind this one).
-                        if ctrl
-                            .player
-                            .write()
-                            .seek(std::time::Duration::from_millis(target))
-                        {
-                            ctrl.current_song_progress.set(target / 1000);
-                        }
-                    }
                     #[cfg(not(target_os = "android"))]
                     let current_gen = *ctrl.play_generation.read();
 
@@ -1151,7 +1217,7 @@ pub fn use_player_task(ctrl: PlayerController) {
                                 ctrl.playback_error.set(Some(
                                     "Playback keeps failing — YouTube is refusing these streams right now. \
                                      Stopped so it does not skip through your whole queue. \
-                                     Give it a minute, or re-sign in under Settings → YouTube Music."
+                                     Give it a minute, or sign in again under Settings → Media Servers."
                                         .to_string(),
                                 ));
                                 ctrl.skip_in_progress.set(false);

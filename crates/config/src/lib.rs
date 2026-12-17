@@ -78,6 +78,10 @@ pub struct YtdlpOptions {
     pub sponsorblock: bool,
     #[serde(default)]
     pub sponsorblock_mark: bool,
+    /// Cut SponsorBlock "Non-Music Section" parts (film intros, skits,
+    /// silence) out of downloaded music videos.
+    #[serde(default = "default_true")]
+    pub skip_non_music: bool,
     #[serde(default)]
     pub split_chapters: bool,
     #[serde(default)]
@@ -115,6 +119,7 @@ impl Default for YtdlpOptions {
             write_comments: false,
             sponsorblock: false,
             sponsorblock_mark: false,
+            skip_non_music: true,
             split_chapters: false,
             convert_thumbnail: String::new(),
             no_playlist: false,
@@ -646,6 +651,10 @@ pub struct AppConfig {
     pub discord_presence: Option<bool>,
     #[serde(default = "default_discord_presence_paused")]
     pub discord_presence_paused: Option<bool>,
+    /// Skip SponsorBlock "Non-Music Section" parts of YouTube music videos
+    /// while streaming. `None` (older configs) = on.
+    #[serde(default)]
+    pub skip_non_music: Option<bool>,
     #[serde(default = "default_sort_order")]
     pub sort_order: SortOrder,
     #[serde(default = "default_artist_view_order")]
@@ -778,6 +787,11 @@ pub struct AppConfig {
     /// Desktop: the mini player window stays above all other windows.
     #[serde(default = "default_true")]
     pub mini_player_on_top: bool,
+    /// Windows: let WebView2 render on the GPU. Off starts WebView2 with
+    /// `--disable-gpu` (no GPU process, ~200 MB less RAM, more CPU while the UI
+    /// animates). Read once at startup, so a change applies after a restart.
+    #[serde(default = "default_true")]
+    pub hardware_acceleration: bool,
     #[serde(default)]
     pub offline_quality: OfflineQuality,
     #[serde(default)]
@@ -942,6 +956,7 @@ impl std::fmt::Debug for AppConfig {
             .field("device_id", &self.device_id)
             .field("discord_presence", &self.discord_presence)
             .field("discord_presence_paused", &self.discord_presence_paused)
+            .field("skip_non_music", &self.skip_non_music)
             .field("sort_order", &self.sort_order)
             .field("artist_view_order", &self.artist_view_order)
             .field("listen_counts_len", &self.listen_counts.len())
@@ -987,6 +1002,7 @@ impl std::fmt::Debug for AppConfig {
             .field("window_height", &self.window_height)
             .field("window_maximized", &self.window_maximized)
             .field("close_to_tray", &self.close_to_tray)
+            .field("hardware_acceleration", &self.hardware_acceleration)
             .field("mini_player_on_top", &self.mini_player_on_top)
             .field("offline_quality", &self.offline_quality)
             .field("offline_tracks_len", &self.offline_tracks.len())
@@ -1255,6 +1271,7 @@ impl Default for AppConfig {
             device_id: default_device_id(),
             discord_presence: Some(true),
             discord_presence_paused: Some(true),
+            skip_non_music: Some(true),
             sort_order: default_sort_order(),
             artist_view_order: default_artist_view_order(),
             listen_counts: HashMap::new(),
@@ -1296,6 +1313,7 @@ impl Default for AppConfig {
             window_maximized: false,
             close_to_tray: false,
             mini_player_on_top: true,
+            hardware_acceleration: true,
             offline_quality: OfflineQuality::default(),
             offline_tracks: HashMap::new(),
             download_directory: None,
@@ -2082,5 +2100,15 @@ mod window_option_tests {
         let c: AppConfig = serde_json::from_str("{}").expect("empty object deserializes");
         assert!(!c.close_to_tray);
         assert!(c.mini_player_on_top);
+        assert!(c.hardware_acceleration);
+    }
+
+    #[test]
+    fn hardware_acceleration_defaults_on_and_round_trips_off() {
+        assert!(AppConfig::default().hardware_acceleration);
+        let c = AppConfig { hardware_acceleration: false, ..AppConfig::default() };
+        let json = serde_json::to_string(&c).expect("serializes");
+        let back: AppConfig = serde_json::from_str(&json).expect("deserializes");
+        assert!(!back.hardware_acceleration);
     }
 }

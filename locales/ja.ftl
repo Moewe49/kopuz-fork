@@ -479,8 +479,8 @@ sleep_timer_minutes = { $min } 分
 sleep_timer_off = オフにする
 
 # YT Music manual cookie auth
-yt_auth_browser = ブラウザでログイン
-yt_auth_paste = Cookie を貼り付け（Windows で動作）
+yt_auth_browser = ブラウザでログイン（自動、ログイン状態を維持）
+yt_auth_paste = Cookie を手動で貼り付け
 yt_auth_anonymous = ログインせずに続行（匿名）
 yt_anon_explainer = kopuz はログインなしで YouTube Music を使用します。閲覧・検索・再生はできますが、お気に入りやライブラリのプレイリスト、フォロー/高評価は無効です。
 yt_paste_step1 = ブラウザで music.youtube.com を開いてログインします。
@@ -723,11 +723,12 @@ gapless = ギャップレス再生
 close_to_tray = トレイに最小化
 close_to_tray_linux_hint = システムトレイ（AppIndicator）が必要です。GNOME では「AppIndicator」拡張機能をインストールしてください。さもないと非表示のウインドウを再び表示できません。
 mini_player_on_top = ミニプレイヤーを常に最前面に表示
+hardware_acceleration = ハードウェアアクセラレーション
+hardware_acceleration_hint = オフ: メモリ使用量が約200MB減りますが、画面が動いている間のCPU負荷が増えます。kopuzの再起動後に反映されます。
 mini_player = ミニプレイヤー
 mini_player_expand = メインウインドウを開く
 tray_show_hide = ウインドウの表示 / 非表示
 tray_quit = 終了
-ab_repeat = A–B リピート（A 設定、B 設定、オフ）
 prefer_explicit = エクスプリシット版を優先
 prefer_explicit_description = YouTube Music：曲やアルバムにエクスプリシット版とクリーン版の両方が存在する場合、エクスプリシット版を選択します。オフにすると、代わりにクリーン版を優先します。
 smart_playlists = スマートプレイリスト
@@ -866,3 +867,15 @@ audiobook-finished = 聞き終えた
 audiobook-mark-finished = 聞き終えたとしてマーク
 audiobook-reset = 進捗をリセット
 audiobook-no-chapters = このブックには再生可能なファイルがありません。
+
+playback_retry = 再試行
+yt_signin_auto_browser = 別ウィンドウでブラウザ（{ $browser }）を開きます。そこでサインインしてから戻り、「完了」をクリックしてください。設定はこれだけです。
+yt_signin_other_browser = 別のブラウザを使う
+yt_signin_other_methods = その他のサインイン方法
+yt_signin_no_browser = 対応するブラウザが見つかりません。Microsoft Edge、Chrome、Brave、Vivaldi のいずれかをインストールするか、下の別のサインイン方法をお使いください。
+yt_signin_save_hint = 始めるには下の「保存」をクリックしてください。
+search_start_typing = 上の検索ボックスに曲、アルバム、アーティスト、プレイリストを入力してください。
+search_loading = 検索中…
+
+skip_non_music = ミュージックビデオの音楽以外の部分（イントロ、寸劇など — データ: SponsorBlock）をスキップ
+ytdlp_skip_non_music = 音楽以外の部分（イントロ、寸劇など）をカット

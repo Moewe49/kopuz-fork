@@ -76,6 +76,8 @@ titlebar_off = No titlebar
 close_to_tray = Close to tray
 close_to_tray_linux_hint = Needs a system tray (AppIndicator). On GNOME install the "AppIndicator" extension, otherwise a hidden window cannot be brought back.
 mini_player_on_top = Mini player always on top
+hardware_acceleration = Hardware acceleration
+hardware_acceleration_hint = Off: about 200 MB less memory, but more CPU load while the interface moves. Takes effect after restarting kopuz.
 mini_player = Mini player
 mini_player_expand = Open main window
 tray_show_hide = Show / hide window
@@ -336,7 +338,6 @@ shuffle_off = Shuffle: Off
 repeat_off = Repeat: Off
 repeat_queue = Repeat: Queue
 repeat_track = Repeat: Track
-ab_repeat = A–B repeat (set A, set B, off)
 rescan_library = Rescan Library
 refresh_music_library = Refresh Music Library
 listenbrainz = ListenBrainz
@@ -501,8 +502,8 @@ sleep_timer_minutes = { $min } minutes
 sleep_timer_off = Turn off
 
 # YT Music manual cookie auth
-yt_auth_browser = Auto-login (managed browser — recommended, stays signed in)
-yt_auth_paste = Paste cookies (works on Windows)
+yt_auth_browser = Sign in with my browser (automatic, stays signed in)
+yt_auth_paste = Paste cookies manually
 yt_auth_anonymous = Continue without signing in (anonymous)
 yt_anon_explainer = kopuz will use YouTube Music without signing in. You can browse, search, and play — but Liked Music, your library playlists, and following/liking are disabled.
 yt_paste_step1 = Open a PRIVATE / Incognito window (Ctrl+Shift+N) and sign in at music.youtube.com.
@@ -863,3 +864,16 @@ audiobook-finished = Finished
 audiobook-mark-finished = Mark as finished
 audiobook-reset = Reset progress
 audiobook-no-chapters = This book has no playable files.
+
+playback_retry = Try again
+yt_signin_auto_browser = We'll open your browser ({ $browser }) in a separate window. Sign in there, then come back and click "Done" — nothing else to set up.
+yt_signin_other_browser = Use a different browser
+yt_signin_other_methods = Other sign-in options
+yt_signin_no_browser = No supported browser found. Please install Microsoft Edge, Chrome, Brave or Vivaldi — or use another sign-in option below.
+yt_signin_save_hint = Click "Save" below to start.
+
+search_start_typing = Type a song, album, artist or playlist in the search box above.
+search_loading = Searching…
+
+skip_non_music = Skip non-music parts of music videos (intros, skits — data: SponsorBlock)
+ytdlp_skip_non_music = Cut non-music parts (intros, skits)

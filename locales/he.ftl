@@ -479,8 +479,8 @@ sleep_timer_minutes = { $min } דקות
 sleep_timer_off = כיבוי
 
 # YT Music manual cookie auth
-yt_auth_browser = התחברות באמצעות דפדפן
-yt_auth_paste = הדבקת עוגיות (עובד ב-Windows)
+yt_auth_browser = התחברות עם הדפדפן שלי (אוטומטית, נשארים מחוברים)
+yt_auth_paste = הדבקת עוגיות ידנית
 yt_auth_anonymous = המשך ללא התחברות (אנונימי)
 yt_anon_explainer = kopuz ישתמש ב-YouTube Music ללא התחברות. אפשר לעיין, לחפש ולנגן — אבל מוזיקה שאהבתם, פלייליסטים של הספרייה ומעקב/לייקים מושבתים.
 yt_paste_step1 = פתחו את music.youtube.com בדפדפן והתחברו.
@@ -723,11 +723,12 @@ gapless = השמעה ללא הפסקות
 close_to_tray = סגירה למגש המערכת
 close_to_tray_linux_hint = דורש מגש מערכת (AppIndicator). ב-GNOME התקן את התוסף "AppIndicator", אחרת לא ניתן לשחזר חלון מוסתר.
 mini_player_on_top = הנגן המזערי תמיד מעל החלונות
+hardware_acceleration = האצת חומרה
+hardware_acceleration_hint = כבוי: כ-200 MB פחות זיכרון, אבל יותר עומס על המעבד בזמן שהממשק זז. ייכנס לתוקף לאחר הפעלה מחדש של kopuz.
 mini_player = נגן מזערי
 mini_player_expand = פתח את החלון הראשי
 tray_show_hide = הצג / הסתר חלון
 tray_quit = יציאה
-ab_repeat = חזרה A–B (קבע A, קבע B, כבה)
 prefer_explicit = העדף גרסאות מפורשות
 prefer_explicit_description = YouTube Music: כאשר שיר או אלבום קיים גם בגרסה מפורשת וגם בגרסה נקייה (מזוקקת), בוחר בגרסה המפורשת. כבה כדי להעדיף את הגרסה הנקייה במקום.
 smart_playlists = רשימות השמעה חכמות
@@ -866,3 +867,15 @@ audiobook-finished = הושלם
 audiobook-mark-finished = סמן כ"הושלם"
 audiobook-reset = איפוס ההתקדמות
 audiobook-no-chapters = בספר הזה אין קבצים ניתנים להשמעה.
+
+playback_retry = נסה שוב
+yt_signin_auto_browser = נפתח את הדפדפן שלך ({ $browser }) בחלון נפרד. התחבר שם, ואז חזור ולחץ על "סיום" — אין צורך בהגדרות נוספות.
+yt_signin_other_browser = שימוש בדפדפן אחר
+yt_signin_other_methods = אפשרויות התחברות נוספות
+yt_signin_no_browser = לא נמצא דפדפן נתמך. אנא התקן את Microsoft Edge, Chrome, Brave או Vivaldi — או השתמש באפשרות התחברות אחרת למטה.
+yt_signin_save_hint = לחץ על "שמירה" למטה כדי להתחיל.
+search_start_typing = הקלד שיר, אלבום, אמן או פלייליסט בשדה החיפוש שלמעלה.
+search_loading = מחפש…
+
+skip_non_music = דלג על חלקים לא מוזיקליים בסרטוני מוזיקה (פתיחים, סקטצ'ים — נתונים: SponsorBlock)
+ytdlp_skip_non_music = חתוך חלקים לא מוזיקליים (פתיחים, סקטצ'ים)

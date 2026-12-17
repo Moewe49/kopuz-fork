@@ -204,11 +204,13 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
             .server
             .as_ref()
             .and_then(|s| s.yt_browser)
-            .unwrap_or(config::Browser::Chrome)
+            // First-time setup: use the person's own default browser (or any
+            // installed Chromium-family one) without asking.
+            .or_else(::server::ytmusic::isolated_profile::preferred_browser)
+            .unwrap_or(config::Browser::Edge)
     });
-    // YT auth method for the add-server popup. Windows opens on the
-    // cookie-paste flow (its only signed-in path); elsewhere the
-    // one-click browser sign-in stays the default.
+    // YT auth method for the add-server popup. Desktop opens on the managed
+    // browser sign-in; Android (no external browser to drive) on cookie-paste.
     let yt_auth = use_signal(YtAuthMethod::default_for_platform);
     let mut yt_pasted_cookies = use_signal(String::new);
 
@@ -620,10 +622,7 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                         }
                     }
                     Err(e) => {
-                        login_error.set(Some(i18n::t_with(
-                            "login_failed",
-                            &[("error", e)],
-                        )));
+                        login_error.set(Some(i18n::t_with("login_failed", &[("error", e)])));
                     }
                 }
             });
@@ -928,6 +927,18 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                             }
                             if cfg!(target_os = "linux") {
                                 p { class: "text-white/50 text-xs -mt-1 mb-2", "{i18n::t(\"close_to_tray_linux_hint\")}" }
+                            }
+                            if cfg!(target_os = "windows") {
+                                SettingItem {
+                                    title: i18n::t("hardware_acceleration"),
+                                    control: rsx! {
+                                        ToggleSetting {
+                                            enabled: config.read().hardware_acceleration,
+                                            on_change: move |val| config.write().hardware_acceleration = val,
+                                        }
+                                    }
+                                }
+                                p { class: "text-white/50 text-xs -mt-1 mb-2", "{i18n::t(\"hardware_acceleration_hint\")}" }
                             }
                             SettingItem {
                                 title: i18n::t("mini_player_on_top"),
@@ -1355,6 +1366,16 @@ pub fn Settings(config: Signal<AppConfig>) -> Element {
                                         enabled: config.read().gapless,
                                         on_change: move |val| config.write().gapless = val,
                                     }
+                                }
+                            }
+                        }
+                        // SponsorBlock "Non-Music Section" skipping for YT music videos.
+                        SettingItem {
+                            title: i18n::t("skip_non_music"),
+                            control: rsx! {
+                                ToggleSetting {
+                                    enabled: config.read().skip_non_music.unwrap_or(true),
+                                    on_change: move |val| config.write().skip_non_music = Some(val),
                                 }
                             }
                         }

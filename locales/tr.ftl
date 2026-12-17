@@ -479,8 +479,8 @@ sleep_timer_minutes = { $min } dakika
 sleep_timer_off = Kapat
 
 # YT Music manual cookie auth
-yt_auth_browser = Tarayıcıyla oturum aç
-yt_auth_paste = Çerezleri yapıştır (Windows'ta çalışır)
+yt_auth_browser = Tarayıcıyla oturum aç (otomatik, oturum açık kalır)
+yt_auth_paste = Çerezleri elle yapıştır
 yt_auth_anonymous = Oturum açmadan devam et (anonim)
 yt_anon_explainer = kopuz, YouTube Music'i oturum açmadan kullanır. Gezinebilir, arayabilir ve çalabilirsin — ancak beğenilen müzik, kitaplık listeleri ve takip/beğeni devre dışıdır.
 yt_paste_step1 = Tarayıcında music.youtube.com'u aç ve oturum aç.
@@ -723,11 +723,12 @@ gapless = Kesintisiz çalma
 close_to_tray = Sistem tepsisine küçült
 close_to_tray_linux_hint = Sistem tepsisi gerektirir (AppIndicator). GNOME'da «AppIndicator» eklentisini kurun; aksi halde gizlenen pencere geri getirilemez.
 mini_player_on_top = Mini oynatıcı her zaman üstte
+hardware_acceleration = Donanım hızlandırma
+hardware_acceleration_hint = Kapalı: yaklaşık 200 MB daha az bellek, ancak arayüz hareket ederken daha fazla CPU yükü. kopuz yeniden başlatıldıktan sonra geçerli olur.
 mini_player = Mini oynatıcı
 mini_player_expand = Ana pencereyi aç
 tray_show_hide = Pencereyi göster / gizle
 tray_quit = Çık
-ab_repeat = A–B tekrarını (A ayarla, B ayarla, kapat)
 prefer_explicit = Açık sürümleri tercih et
 prefer_explicit_description = YouTube Music: bir parça ya da albüm hem açık hem de temiz (sansürsüz) sürüm olarak mevcutsa açık sürümü seç. Temiz sürümü tercih etmek için bunu kapatın.
 smart_playlists = Akıllı çalma listeleri
@@ -866,3 +867,15 @@ audiobook-finished = Tamamlandı
 audiobook-mark-finished = Tamamlandı olarak işaretle
 audiobook-reset = İlerlemeyi sıfırla
 audiobook-no-chapters = Bu kitabın oynatılabilir dosyası yok.
+
+playback_retry = Tekrar dene
+yt_signin_auto_browser = Tarayıcını ({ $browser }) ayrı bir pencerede açacağız. Orada oturum aç, sonra buraya dönüp "Tamam" düğmesine tıkla — başka bir kurulum gerekmiyor.
+yt_signin_other_browser = Başka bir tarayıcı kullan
+yt_signin_other_methods = Diğer oturum açma seçenekleri
+yt_signin_no_browser = Desteklenen bir tarayıcı bulunamadı. Lütfen Microsoft Edge, Chrome, Brave veya Vivaldi yükleyin — ya da aşağıdaki başka bir oturum açma seçeneğini kullanın.
+yt_signin_save_hint = Başlamak için aşağıdaki "Kaydet" düğmesine tıkla.
+search_start_typing = Yukarıdaki arama kutusuna bir şarkı, albüm, sanatçı veya çalma listesi yaz.
+search_loading = Aranıyor…
+
+skip_non_music = Müzik videolarındaki müzik dışı bölümleri atla (giriş, kısa sketler — veri: SponsorBlock)
+ytdlp_skip_non_music = Müzik dışı bölümleri kes (giriş, sketler)

@@ -157,27 +157,7 @@ fn VolumeControl(
 #[component]
 fn PlaybackControl(mut is_playing: Signal<bool>) -> Element {
     let mut ctrl = use_context::<PlayerController>();
-    let mut state = use_context::<hooks::ab_repeat::AbRepeatState>().0;
-    let ab_active = *state.read() != hooks::ab_repeat::AbRepeat::Off;
     let spoken_bar = crate::spoken_bar::spoken_bar_data(&ctrl);
-    let ab_button = if cfg!(not(target_os = "android")) {
-        Some(rsx! {
-            button {
-                class: format!("{} transition-all active:scale-95 relative flex-shrink-0",
-                    if ab_active { "text-white" } else { "text-white/50 hover:text-white" }
-                ),
-                title: i18n::t("ab_repeat"),
-                onclick: move |_| {
-                    let ms = ctrl.player.peek().get_position().as_millis() as u64;
-                    let next = state.peek().press(ms);
-                    state.set(next);
-                },
-                "{state.read().label()}"
-            }
-        })
-    } else {
-        None
-    };
 
     if let Some(bar) = spoken_bar {
         // Podcast / audiobook: speed chip, chapter (else track) steps around skip back /
@@ -220,7 +200,6 @@ fn PlaybackControl(mut is_playing: Signal<bool>) -> Element {
                         }
                     }
                 }
-                {ab_button}
             }
         };
     }
@@ -286,7 +265,6 @@ fn PlaybackControl(mut is_playing: Signal<bool>) -> Element {
                      }
                 }
             }
-            {ab_button}
         }
     }
 }
