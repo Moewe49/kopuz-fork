@@ -1,5 +1,6 @@
 #[cfg(not(target_arch = "wasm32"))]
 pub mod candidates;
+pub mod audiobook;
 pub mod cover_fetcher;
 pub mod for_you;
 pub mod jamlive;
@@ -10,9 +11,11 @@ pub mod models;
 pub mod profile_add;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod profile_boot;
+pub mod podcast;
 pub mod profile_manage;
 pub mod rediscover;
 pub mod smart_playlist;
+pub mod spoken;
 pub mod song_radio;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod replaygain;

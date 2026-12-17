@@ -36,6 +36,14 @@ pub fn Sidebar(props: SidebarProps) -> Element {
     }
 }
 
+/// Whether the sidebar entry for `item` is highlighted while `current` is shown.
+/// A podcast's / audiobook's detail page keeps its overview entry highlighted.
+pub fn route_is_active(current: Route, item: Route) -> bool {
+    current == item
+        || (item == Route::Podcasts && current == Route::Podcast)
+        || (item == Route::Audiobooks && current == Route::Audiobook)
+}
+
 /// Inline style for the Android off-canvas drawer.
 ///
 /// The drawer slides with `transform`, at a fixed width. It used to animate
@@ -61,6 +69,22 @@ pub fn android_drawer_style(collapsed: bool, extra: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn podcast_detail_highlights_podcasts_entry() {
+        assert!(route_is_active(Route::Podcast, Route::Podcasts));
+        assert!(route_is_active(Route::Podcasts, Route::Podcasts));
+        assert!(!route_is_active(Route::Podcasts, Route::Radio));
+        assert!(!route_is_active(Route::Podcast, Route::Radio));
+    }
+
+    #[test]
+    fn audiobook_detail_highlights_audiobooks_entry() {
+        assert!(route_is_active(Route::Audiobook, Route::Audiobooks));
+        assert!(route_is_active(Route::Audiobooks, Route::Audiobooks));
+        assert!(!route_is_active(Route::Audiobook, Route::Podcasts));
+        assert!(!route_is_active(Route::Podcast, Route::Audiobooks));
+    }
 
     #[test]
     fn collapsed_drawer_is_hidden_not_just_zero_width() {

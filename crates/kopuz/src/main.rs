@@ -2715,6 +2715,8 @@ fn App() -> Element {
     });
 
     let mut selected_album_id = use_signal(String::new);
+    let mut selected_podcast_id = use_signal(|| None::<String>);
+    let mut selected_audiobook_id = use_signal(|| None::<String>);
     let mut selected_playlist_id = use_signal(|| None::<String>);
     let mut discover_selected_playlist_id = use_signal(|| None::<String>);
     // Which route opened the playlist detail view — Discover, Artist or
@@ -2744,6 +2746,15 @@ fn App() -> Element {
     #[cfg(not(target_arch = "wasm32"))]
     let mut did_check_updates = use_signal(|| false);
     let mut auto_switched_to_offline = use_signal(|| false);
+    // Podcast / audiobook state of the active profile (subscriptions, episodes,
+    // progress, books). The player controller reads it from context, so it must
+    // exist before the controller is built.
+    #[cfg(not(target_arch = "wasm32"))]
+    let spoken_store = hooks::use_spoken::use_spoken(profile_store, config_dir, config);
+    #[cfg(target_arch = "wasm32")]
+    let spoken_store = hooks::use_spoken::use_spoken_web(config);
+    use_context_provider(move || spoken_store);
+    hooks::spoken_tasks::use_spoken_tasks(spoken_store);
     let mut ctrl = hooks::use_player_controller(
         player,
         is_playing,
@@ -3687,6 +3698,15 @@ fn App() -> Element {
         let trigger = *trigger_rescan.read();
         let fetch_covers = config.peek().auto_fetch_covers;
         let fetch_strategy = config.peek().cover_fetch_strategy;
+        // Audiobook folders never enter the music library.
+        // Podcast downloads (default folder lies inside the music dir) neither.
+        let audiobook_roots = {
+            let cfg = config.peek();
+            hooks::use_spoken::scan_excluded_roots(
+                &cfg.spoken.audiobook_roots,
+                &hooks::use_spoken::download_root(&cfg.spoken, &cfg),
+            )
+        };
         let lastfm_key = {
             let key = config.peek().lastfm_api_key.trim().to_owned();
             (!key.is_empty()).then_some(key)
@@ -3747,6 +3767,7 @@ fn App() -> Element {
                         dir.clone(),
                         cover_cache(),
                         &mut current_lib,
+                        &audiobook_roots,
                         progress_cb.clone(),
                     )
                     .await;
@@ -3755,9 +3776,13 @@ fn App() -> Element {
                 // One `exists()` stat per track: off the UI thread.
                 let prune_dirs = configured_dirs.clone();
                 let prune_scannable = scannable_dirs.clone();
+                let prune_spoken = audiobook_roots.clone();
                 let Ok(pruned) = tokio::task::spawn_blocking(move || {
                     let mut lib = current_lib;
                     lib.tracks.retain(|t| {
+                        if reader::spoken::is_in_spoken_root(&t.path, &prune_spoken) {
+                            return false;
+                        }
                         let in_configured_root = prune_dirs.iter().any(|d| t.path.starts_with(d));
                         let in_scannable_root =
                             prune_scannable.iter().any(|d| t.path.starts_with(d));
@@ -4427,6 +4452,12 @@ fn App() -> Element {
                         if route == Route::Album {
                             selected_album_id.set(String::new());
                         }
+                        if route == Route::Podcasts {
+                            selected_podcast_id.set(None);
+                        }
+                        if route == Route::Audiobooks {
+                            selected_audiobook_id.set(None);
+                        }
                         if route == Route::Artist {
                             selected_artist_name.set(String::new());
                             selected_artist_channel_id.set(None);
@@ -4477,6 +4508,7 @@ fn App() -> Element {
                                 Route::Artist => !selected_artist_name.read().is_empty(),
                                 Route::Playlists => selected_playlist_id.read().is_some(),
                                 Route::MixDetail => true,
+                                Route::Podcast | Route::Audiobook => true,
                                 _ => false,
                             };
                             let page_title = match *current_route.read() {
@@ -4487,6 +4519,8 @@ fn App() -> Element {
                                 Route::Artist => if is_details { i18n::t("artist") } else { i18n::t("artists") },
                                 Route::Playlists => i18n::t("playlists"),
                                 Route::Favorites => i18n::t("favorites"),
+                                Route::Podcasts | Route::Podcast => i18n::t("podcasts-title"),
+                                Route::Audiobooks | Route::Audiobook => i18n::t("audiobooks-title"),
                                 Route::Settings => i18n::t("settings"),
                                 _ => i18n::t("home"),
                             };
@@ -4505,6 +4539,14 @@ fn App() -> Element {
                                                     }
                                                     Route::Playlists => selected_playlist_id.set(None),
                                                     Route::MixDetail => current_route.set(Route::Home),
+                                                    Route::Podcast => {
+                                                        selected_podcast_id.set(None);
+                                                        current_route.set(Route::Podcasts);
+                                                    }
+                                                    Route::Audiobook => {
+                                                        selected_audiobook_id.set(None);
+                                                        current_route.set(Route::Audiobooks);
+                                                    }
                                                     _ => {}
                                                 }
                                             },
@@ -4812,6 +4854,34 @@ fn App() -> Element {
                         Route::Radio => rsx! {
                             pages::radio::Radio {
                                 config: config,
+                            }
+                        },
+                        Route::Podcasts => rsx! {
+                            pages::podcasts::PodcastsPage {
+                                config,
+                                selected_podcast_id,
+                                current_route,
+                            }
+                        },
+                        Route::Podcast => rsx! {
+                            pages::podcast_show::PodcastShowPage {
+                                config,
+                                selected_podcast_id,
+                                current_route,
+                            }
+                        },
+                        Route::Audiobooks => rsx! {
+                            pages::audiobooks::AudiobooksPage {
+                                config,
+                                selected_audiobook_id,
+                                current_route,
+                            }
+                        },
+                        Route::Audiobook => rsx! {
+                            pages::audiobook_detail::AudiobookDetailPage {
+                                config,
+                                selected_audiobook_id,
+                                current_route,
                             }
                         },
                         #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android"), not(target_os = "ios")))]

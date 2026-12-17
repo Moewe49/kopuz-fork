@@ -37,6 +37,16 @@ const SECTIONS: &[(&str, &[NavItem])] = &[
                 route: Route::Radio,
                 icon: "fa-solid fa-radio",
             },
+            NavItem {
+                key: "podcasts-title",
+                route: Route::Podcasts,
+                icon: "fa-solid fa-podcast",
+            },
+            NavItem {
+                key: "audiobooks-title",
+                route: Route::Audiobooks,
+                icon: "fa-solid fa-book-open",
+            },
         ],
     ),
     (
@@ -260,7 +270,7 @@ pub fn SidebarModern(props: SidebarProps) -> Element {
                             ModernNavItem {
                                 key: "{item.key}",
                                 item: item.clone(),
-                                active: current_route == item.route,
+                                active: crate::sidebar::route_is_active(current_route, item.route),
                                 collapsed,
                                 onclick: move |_| {
                                     props.on_navigate.call(item.route);
@@ -289,7 +299,7 @@ pub fn SidebarModern(props: SidebarProps) -> Element {
                     ModernNavItem {
                         key: "{item.key}",
                         item: item.clone(),
-                        active: current_route == item.route,
+                        active: crate::sidebar::route_is_active(current_route, item.route),
                         collapsed,
                         onclick: move |_| {
                             props.on_navigate.call(item.route);

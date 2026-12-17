@@ -1,3 +1,4 @@
+use config::spoken::{MAX_SPEED, MIN_SPEED, SPEED_STEP, clamp_speed, format_speed};
 use config::{
     AppConfig, BackBehavior, ChannelMode, EqPreset, EqualizerSettings as EqualizerConfig,
     MusicServer, ReplayGainMode, SavedServer,
@@ -104,10 +105,12 @@ pub fn MultiDirectoryPicker(
     current_paths: Vec<std::path::PathBuf>,
     on_add: EventHandler<std::path::PathBuf>,
     on_remove: EventHandler<usize>,
+    /// Text for the empty state; `None` = the music-folder wording.
+    empty_text: Option<String>,
 ) -> Element {
     let add_text = i18n::t("add_folder");
     let remove_text = i18n::t("remove");
-    let no_folders_text = i18n::t("no_music_folders");
+    let no_folders_text = empty_text.unwrap_or_else(|| i18n::t("no_music_folders"));
 
     rsx! {
         div { class: "flex flex-col gap-2 w-full",
@@ -1680,5 +1683,349 @@ pub fn AudioAnalysisSetting(config: Signal<config::AppConfig>) -> Element {
                 p { class: "text-xs text-white/50", "{status}" }
             }
         }
+    }
+}
+
+// --- Podcasts & audiobooks ---------------------------------------------------
+
+/// Skip buttons: 1 s .. 10 min.
+const SPOKEN_SKIP_RANGE: (u32, u32) = (1, 600);
+/// Wait after "played" before the download is deleted: 0 h .. 30 days.
+const SPOKEN_GRACE_RANGE: (u32, u32) = (0, 720);
+/// Feed refresh interval: 0 (manual only) .. 1 week.
+const SPOKEN_REFRESH_RANGE: (u32, u32) = (0, 168);
+/// Episodes kept per feed.
+const SPOKEN_MAX_EPISODES_RANGE: (u32, u32) = (10, 2000);
+/// More audiobook folders than this are never useful; keeps a hostile config.json bounded.
+const SPOKEN_MAX_ROOTS: usize = 32;
+
+/// Parse a number typed into a settings field and clamp it to `min..=max`.
+/// Only plain digits are accepted (no sign, no decimals); digit strings too long for
+/// `u64` saturate to `max`. Anything else gives `None` (the field keeps its old value).
+fn parse_clamped_u32(text: &str, min: u32, max: u32) -> Option<u32> {
+    let t = text.trim();
+    if t.is_empty() || !t.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let n = t.parse::<u64>().unwrap_or(u64::MAX);
+    Some(n.clamp(min as u64, max as u64) as u32)
+}
+
+/// Add an audiobook folder; `false` when it is empty, a duplicate or the list is full.
+fn add_audiobook_root(roots: &mut Vec<std::path::PathBuf>, path: std::path::PathBuf) -> bool {
+    if path.as_os_str().is_empty()
+        || roots.contains(&path)
+        || roots.len() >= SPOKEN_MAX_ROOTS
+    {
+        return false;
+    }
+    roots.push(path);
+    true
+}
+
+/// Remove the folder at `index`; `false` when the index is out of range.
+fn remove_audiobook_root(roots: &mut Vec<std::path::PathBuf>, index: usize) -> bool {
+    if index < roots.len() {
+        roots.remove(index);
+        true
+    } else {
+        false
+    }
+}
+
+/// Whole-number field that commits on change/blur (not per keystroke, so typing "15"
+/// is not clamped to the minimum after the "1"). Invalid text snaps back.
+#[component]
+fn SpokenNumberField(
+    value: u32,
+    range: (u32, u32),
+    unit: String,
+    on_change: EventHandler<u32>,
+) -> Element {
+    let mut draft = use_signal(move || value.to_string());
+    rsx! {
+        div { class: "flex items-center gap-2",
+            input {
+                class: "bg-white/5 border border-white/5 rounded-lg w-24 px-3 py-1.5 text-sm text-white outline-none text-right",
+                r#type: "text",
+                inputmode: "numeric",
+                value: "{draft}",
+                onkeydown: move |e| e.stop_propagation(),
+                oninput: move |evt| draft.set(evt.value()),
+                onchange: move |evt| {
+                    let committed = parse_clamped_u32(&evt.value(), range.0, range.1).unwrap_or(value);
+                    draft.set(committed.to_string());
+                    on_change.call(committed);
+                },
+            }
+            span { class: "text-xs text-white/50 w-8", "{unit}" }
+        }
+    }
+}
+
+/// Settings block for podcasts and audiobooks, editing `AppConfig::spoken`.
+/// Every value is clamped before it is stored.
+#[component]
+pub fn SpokenSettingsSection(config: Signal<AppConfig>) -> Element {
+    let spoken = config.read().spoken.clone();
+    let unit_secs = i18n::t("spoken-unit-seconds");
+    let unit_hours = i18n::t("spoken-unit-hours");
+    let speed = clamp_speed(spoken.default_speed);
+    let max_episodes = spoken.max_episodes_per_feed.min(u32::MAX as usize) as u32;
+    let skip_back = spoken.skip_back_secs.clamp(SPOKEN_SKIP_RANGE.0, SPOKEN_SKIP_RANGE.1);
+    let skip_forward = spoken
+        .skip_forward_secs
+        .clamp(SPOKEN_SKIP_RANGE.0, SPOKEN_SKIP_RANGE.1);
+
+    rsx! {
+        SettingItem {
+            title: i18n::t("spoken-speed"),
+            control: rsx! {
+                div { class: "flex items-center gap-3 min-w-[220px]",
+                    input {
+                        onkeydown: move |e| e.stop_propagation(),
+                        r#type: "range",
+                        min: "{MIN_SPEED}",
+                        max: "{MAX_SPEED}",
+                        step: "{SPEED_STEP}",
+                        value: "{speed}",
+                        class: "w-40",
+                        style: "accent-color: var(--color-indigo-500);",
+                        oninput: move |evt| {
+                            if let Ok(v) = evt.value().parse::<f32>() {
+                                config.write().spoken.default_speed = clamp_speed(v);
+                            }
+                        },
+                    }
+                    span {
+                        class: "text-xs font-mono text-white/80 w-16 text-right",
+                        "{format_speed(speed)}"
+                    }
+                }
+            }
+        }
+        SettingItem {
+            title: i18n::t("spoken-skip-back"),
+            control: rsx! {
+                SpokenNumberField {
+                    value: skip_back,
+                    range: SPOKEN_SKIP_RANGE,
+                    unit: unit_secs.clone(),
+                    on_change: move |v: u32| config.write().spoken.skip_back_secs = v,
+                }
+            }
+        }
+        SettingItem {
+            title: i18n::t("spoken-skip-forward"),
+            control: rsx! {
+                SpokenNumberField {
+                    value: skip_forward,
+                    range: SPOKEN_SKIP_RANGE,
+                    unit: unit_secs,
+                    on_change: move |v: u32| config.write().spoken.skip_forward_secs = v,
+                }
+            }
+        }
+        SettingItem {
+            title: i18n::t("spoken-smart-rewind"),
+            control: rsx! {
+                ToggleSetting {
+                    enabled: spoken.smart_rewind,
+                    on_change: move |val| config.write().spoken.smart_rewind = val,
+                }
+            }
+        }
+        SettingItem {
+            title: i18n::t("spoken-refresh-interval"),
+            control: rsx! {
+                div { class: "flex flex-col items-end gap-1",
+                    SpokenNumberField {
+                        value: spoken.refresh_interval_hours.min(SPOKEN_REFRESH_RANGE.1),
+                        range: SPOKEN_REFRESH_RANGE,
+                        unit: unit_hours.clone(),
+                        on_change: move |v: u32| config.write().spoken.refresh_interval_hours = v,
+                    }
+                    if spoken.refresh_interval_hours == 0 {
+                        span { class: "text-xs text-white/40", "{i18n::t(\"spoken-refresh-manual\")}" }
+                    }
+                }
+            }
+        }
+        SettingItem {
+            title: i18n::t("spoken-max-episodes"),
+            control: rsx! {
+                SpokenNumberField {
+                    value: max_episodes.clamp(SPOKEN_MAX_EPISODES_RANGE.0, SPOKEN_MAX_EPISODES_RANGE.1),
+                    range: SPOKEN_MAX_EPISODES_RANGE,
+                    unit: String::new(),
+                    on_change: move |v: u32| config.write().spoken.max_episodes_per_feed = v as usize,
+                }
+            }
+        }
+        SettingItem {
+            title: i18n::t("spoken-auto-delete"),
+            control: rsx! {
+                ToggleSetting {
+                    enabled: spoken.auto_delete_played,
+                    on_change: move |val| config.write().spoken.auto_delete_played = val,
+                }
+            }
+        }
+        if spoken.auto_delete_played {
+            SettingItem {
+                title: i18n::t("spoken-auto-delete-grace"),
+                control: rsx! {
+                    SpokenNumberField {
+                        value: spoken.auto_delete_grace_hours.min(SPOKEN_GRACE_RANGE.1),
+                        range: SPOKEN_GRACE_RANGE,
+                        unit: unit_hours,
+                        on_change: move |v: u32| config.write().spoken.auto_delete_grace_hours = v,
+                    }
+                }
+            }
+        }
+        if !cfg!(target_arch = "wasm32") {
+            SettingItem {
+                title: i18n::t("spoken-audiobook-folders"),
+                control: rsx! {
+                    MultiDirectoryPicker {
+                        current_paths: spoken.audiobook_roots.clone(),
+                        empty_text: Some(i18n::t("spoken-no-audiobook-folders")),
+                        on_add: move |path: std::path::PathBuf| {
+                            add_audiobook_root(&mut config.write().spoken.audiobook_roots, path);
+                        },
+                        on_remove: move |index: usize| {
+                            remove_audiobook_root(&mut config.write().spoken.audiobook_roots, index);
+                        },
+                    }
+                }
+            }
+            SpokenDownloadDirSetting { config }
+        }
+    }
+}
+
+/// Where podcast downloads go; `None` = `<download folder>/Podcasts`.
+#[component]
+fn SpokenDownloadDirSetting(config: Signal<AppConfig>) -> Element {
+    let custom = config.read().spoken.podcast_download_dir.clone();
+    let display = custom
+        .clone()
+        .unwrap_or_else(|| config.read().resolved_download_dir().join("Podcasts"))
+        .display()
+        .to_string();
+    rsx! {
+        SettingItem {
+            title: i18n::t("spoken-download-dir"),
+            control: rsx! {
+                div { class: "flex flex-col gap-2 w-full max-w-xl",
+                    div { class: "bg-white/5 p-2 rounded w-full",
+                        span {
+                            class: "text-xs text-slate-400 font-mono truncate block",
+                            title: "{display}",
+                            "{display}"
+                        }
+                    }
+                    div { class: "flex items-center gap-2",
+                        ChooseSpokenDownloadDirButton { config }
+                        if custom.is_some() {
+                            button {
+                                class: "text-xs text-white/50 hover:text-white px-2 py-1 rounded bg-white/5 hover:bg-white/10 transition-colors",
+                                onclick: move |_| { config.write().spoken.podcast_download_dir = None; },
+                                "{i18n::t(\"reset_to_default\")}"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
+#[component]
+fn ChooseSpokenDownloadDirButton(config: Signal<AppConfig>) -> Element {
+    rsx! {
+        button {
+            class: "text-xs text-white px-3 py-1 rounded bg-white/10 hover:bg-white/20 transition-colors",
+            onclick: move |_| {
+                let mut config = config;
+                spawn(async move {
+                    if let Some(handle) = AsyncFileDialog::new().pick_folder().await {
+                        config.write().spoken.podcast_download_dir = Some(handle.path().to_path_buf());
+                    }
+                });
+            },
+            i { class: "fa-solid fa-folder mr-1" }
+            "{i18n::t(\"choose_folder\")}"
+        }
+    }
+}
+
+#[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios"))]
+#[component]
+fn ChooseSpokenDownloadDirButton(config: Signal<AppConfig>) -> Element {
+    let _ = config;
+    rsx! {}
+}
+
+#[cfg(test)]
+mod spoken_settings_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn parse_clamped_accepts_digits_and_clamps() {
+        assert_eq!(parse_clamped_u32("15", 1, 600), Some(15));
+        assert_eq!(parse_clamped_u32(" 15 ", 1, 600), Some(15));
+        assert_eq!(parse_clamped_u32("0", 1, 600), Some(1));
+        assert_eq!(parse_clamped_u32("9999", 1, 600), Some(600));
+        assert_eq!(parse_clamped_u32("0", 0, 168), Some(0));
+    }
+
+    #[test]
+    fn parse_clamped_rejects_garbage() {
+        assert_eq!(parse_clamped_u32("", 1, 600), None);
+        assert_eq!(parse_clamped_u32("   ", 1, 600), None);
+        assert_eq!(parse_clamped_u32("-5", 1, 600), None);
+        assert_eq!(parse_clamped_u32("+5", 1, 600), None);
+        assert_eq!(parse_clamped_u32("1.5", 1, 600), None);
+        assert_eq!(parse_clamped_u32("abc", 1, 600), None);
+        assert_eq!(parse_clamped_u32("1e3", 1, 600), None);
+    }
+
+    #[test]
+    fn parse_clamped_saturates_on_overflow() {
+        assert_eq!(parse_clamped_u32("99999999999999999999999999", 1, 600), Some(600));
+    }
+
+    #[test]
+    fn add_root_skips_duplicates_and_empty() {
+        let mut roots = Vec::new();
+        assert!(add_audiobook_root(&mut roots, PathBuf::from("/books")));
+        assert!(!add_audiobook_root(&mut roots, PathBuf::from("/books")));
+        assert!(!add_audiobook_root(&mut roots, PathBuf::new()));
+        assert_eq!(roots, vec![PathBuf::from("/books")]);
+    }
+
+    #[test]
+    fn add_root_stops_at_the_cap() {
+        let mut roots: Vec<PathBuf> = (0..SPOKEN_MAX_ROOTS)
+            .map(|i| PathBuf::from(format!("/b{i}")))
+            .collect();
+        assert!(!add_audiobook_root(&mut roots, PathBuf::from("/one-more")));
+        assert_eq!(roots.len(), SPOKEN_MAX_ROOTS);
+    }
+
+    #[test]
+    fn remove_root_ignores_out_of_range() {
+        let mut roots = vec![PathBuf::from("/a"), PathBuf::from("/b")];
+        assert!(!remove_audiobook_root(&mut roots, 2));
+        assert!(remove_audiobook_root(&mut roots, 0));
+        assert_eq!(roots, vec![PathBuf::from("/b")]);
     }
 }

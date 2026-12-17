@@ -1,3 +1,69 @@
+# HANDOFF – Stand 2026-12-12 abends (r14 gemergt, r15 vor PR)
+
+r14 (feat/player-features-r14) ist als PR #21 nach master gemergt (CI gruen). Vorher Review-Fixes: Shortcuts in
+Eingabefeldern (alle input/select/textarea stoppen keydown, Pruefskript scratchpad kd.py: Muster `input {` ohne
+onkeydown-stop), tolerantes Laden kaputter Smart Playlists, Ueberlauf days*DAY_SECS, gecachte Sortierschluessel,
+Explicit-Album-Vergleich mit Kuenstler, Clean-Marker nur als ganze Woerter, atomarer Seek gegen Gapless-Ketten
+(seek() -> bool, Anzeige nur bei Erfolg). Offen r14: Leertaste auf fokussiertem Button wird von Play/Pause geschluckt.
+
+r15 (feat/podcasts-r15, Worktree C:/Users/nikla/kopuz-r15) enthaelt master + Review-Fixes:
+| Paket | Wer | Status |
+|---|---|---|
+| Merge master -> r15 (player.rs: Speed-Stage + atomarer Seek) | Sonnet | fertig fd89bdfb |
+| Review r15 (15 Funde) | Sonnet | fertig |
+| Fix A: Downloads nicht im Musik-Scan, Profil-Ordner-Schutz, Download-Abschluss pro Profil, Refresh-Merge | Sonnet | fertig 8fc8d9d7 |
+| Fix B: SP-H5 Hintergrund-Task (hooks/src/spoken_tasks.rs), Redirect-Policy oeffentlich->privat, max_redirects, Download-Mindestrate | Sonnet | fertig (Merge nach 8fc8d9d7) |
+| Klemme max_episodes_per_feed, OPML-Titel begrenzt | Claude | fertig b9e68d08 |
+| Q8-r15 Uebersetzungen | Qwen-PC | fertig: alle 21 Locales (d18d96dc), Paritaet + i18n-Nutzung lokal geprueft |
+Pruefskript Uebersetzungen: `python .r15i18n/check.py <loc...>` (Vorlagen .r15i18n/en_new.ftl / de_new.ftl, git-ignoriert).
+FW-Server faellt ca. alle 25 min aus (Ping weg) -> FW fuer lange Pakete ungeeignet.
+
+Offene Review-Folgepunkte r15 (niedrig): Webview laedt Feed-Bilder direkt (IP-Leck, kein Limit); DNS-Rebinding
+nicht erkannt; Feed-Encoding (Latin-1) ignoriert; Lofty liest Cover im Hoerbuch-Scan mit; Smart-Rewind driftet bei
+Neustart; Auto-Download wiederholt abgebrochene Downloads nicht; Download-Ordner wechseln laesst Altdateien;
+jam_sync/SMTC-Seek ignorieren seek()-Ergebnis; bekannt: Flush beim Beenden, leerer Hoerbuch-Scan leert Katalog.
+
+Lehre Q8: je 1 Sprache pro Qwen-Auftrag (~4-10 min); mehrere Sprachen pro Auftrag -> 50k Kontext, Kompaktierung, Haenger.
+Naechste Schritte: 1. PR #22 (Draft) bei gruener CI auf ready. 2. Manuelle Testpfade r15 (User, Liste im PR).
+3. SP-U5 "Weiterhoeren", SP-P4 Android, Folgepunkte oben.
+
+---
+
+# Naechste Schritte fuer Qwen (Stand 2026-12-12, Budget ROT)
+
+Branch feat/podcasts-r15, Worktree C:/Users/nikla/kopuz-r15, HEAD nach Merge 223ca918. Alles gruen:
+hooks 141, components 113, pages 48, reader 426, server 212, player 51, config 109; `cargo check -p kopuz` sauber.
+Fertig: alle Logik-Pakete (C1-C4, R1-R16, P1, P2, H1-H4, H6, S1-S3), UI U1 Podcasts, U2 Show, U3 Hoerbuecher+Scan,
+U4 Spoken-Playerleiste, U6 Einstellungen. Nichts davon wurde in der laufenden App getestet (nur Compiler + Unit-Tests).
+
+Betrieb: PC-llama-server ist AUS (User spielt Valorant + OBS -> VRAM-Konkurrenz, 3 Abstuerze 21:25-21:47). Erst
+starten, wenn das Spiel zu ist; dann OHNE `--spec-type draft-mtp` (2 Abstuerze mit MTP beim ersten Request).
+FW-Server seit 2026-12-11 19:16 unerreichbar (User muss C:\ai\start-qwen4-fw.bat neu starten).
+
+Reihenfolge fuer Qwen (je ein Thread, Ergebnis per Diff + Abnahmebefehl pruefen, Commit nur mit Pfad):
+1. Q8-r15 Uebersetzungen: 74 neue en-Keys seit feat/player-features-r14 in die 19 anderen locales/*.ftl
+   (Liste: `git diff feat/player-features-r14..HEAD -- locales/en.ftl | grep -E "^\+[a-z]"`; de.ftl ist fertig und
+   Vorlage). Platzhalter ($time, $chapter, $count …) unveraendert lassen. 2 Pakete a ~10 Locales (wie Q8a/Q8b in r14).
+   Abnahme: jede Locale hat alle 74 Keys genau einmal, keine leeren Werte, gleiche Platzhalter wie en
+   (Pruefskript wie in r14: fehlend/doppelt/leer/Platzhalter).
+2. Weitere Qwen-Pakete gibt es erst, wenn Claude sie schneidet (Sensor + Ort fehlen sonst).
+
+Offen fuer Claude/Sonnet (erst bei GRUEN/GELB):
+* SP-U5 Home-Regal "Weiterhoeren" (`reader::spoken::continue_listening`, pages/src/local/home.rs bzw. home.rs) – klein.
+* SP-H5 Hintergrund: Refresh nach `due_for_refresh`, Auto-Download, Auto-Loeschen (hooks/src/spoken_tasks.rs neu).
+* SP-P4 Android (exo speed JNI, podcast:-Aufloesung in android_exo, Kotlin nur in CI) + Android-Statistik-Gate
+  (`android_exo.rs:1483 record_skip`).
+* SP-X1 adversariales Review gegen ship-it-right (Netzwerk-/Datei-Code, Profil loeschen, kaputte Dateien).
+* Folgepunkte: Flush beim Beenden (max. 10 s Fortschritt verloren); Redirect-Limit fest 5 statt
+  `FetchLimits::max_redirects`; Aendern der Hoerbuchordner loest keinen Musik-Rescan aus; leerer Hoerbuch-Scan
+  leert den Katalog bis zum naechsten Scan; "Play" auf Episode queued nur diese Episode.
+* Manuelle Testpfade 1-5 (Podcasts abonnieren/abspielen/herunterladen, Hoerbuecher, Spoken-Playerleiste):
+  Checklisten in den Berichten von Sonnet G, H, I (Threads "r15 Sonnet G/H/I").
+* r15 erst nach r14 als PR (r14 noch nicht gepusht, wartet auf User).
+
+Verlauf (Details): Sonnet A-I in eigenen Worktrees, je Branch r15/<name>, alle per --no-ff in feat/podcasts-r15
+gemergt; Qwen-pc lieferte C1-C4, R1-R4, R6, R7, R9; Claude H3 (e847330e) und den Bidi-Fix in paths.rs (5b3d964d).
+
 # HANDOFF – feat/webview-ram: WebView2-RAM senken + Blitz-Probe (2026-12-12)
 
 Basis: feat/player-features-r14 (3256fd3a). Messskript: `scripts/measure-ram.ps1 -Name kopuz` (RAM je WebView2-Profil).
@@ -41,6 +107,9 @@ Schnittstellen + Abnahmetests: 10efb6c5. NIE `cargo fmt` crate-weit (master ist 
 | EQ0 | 10 ISO-Baender + Migration 5→10 (config) | config/src/lib.rs | Claude | fertig | cargo test -p config --lib eq_band (6) |
 | EQ1 | Q1: eq.rs, wasm-Player, Settings-UI auf 10 Baender | player/src/eq.rs, player.rs (85/87/1392/1551), components/src/settings_items.rs | Qwen-pc | fertig (zusammen mit EQ0 committet) | cargo check -p kopuz; cargo test -p player |
 | T1 | Schliessen-in-Tray + Mini-Player (Option) | kopuz/src/main.rs (nicht onkeydown), config, settings | Sonnet (Worktree) | gemergt (c4525b67, 731b6d7b); manuell offen; Linux/GNOME ohne AppIndicator: Fenster evtl. unerreichbar | cargo check -p kopuz |
+| (Welle 2) | Ausgabegeraet/Exclusive (nach G1), Stop-nach/A-B (nach G2: hooks), Visualizer/Waveform | – | Planung | offen | – |
+| SP | Podcasts + Hoerbuecher: Design + Schnittstellen + 285 Abnahmetests committet (279 rot, 6 gruen). Plan: docs/podcasts-audiobooks-plan.md, Pakete s. u. | config, reader, player, server, hooks (neue Module) | Claude (Design) | Schnittstellen fertig; Pakete offen | siehe Plan |
+
 | AB0 | A-B-Repeat Schnittstelle + 6 Tests | hooks/src/ab_repeat.rs | Claude | fertig (uncommitted bis AB1) | cargo test -p hooks --lib ab_repeat |
 | AB1 | Q2: A-B implementieren + Context in main.rs:3839 + Tick in use_player_task.rs:~829 + Button fullscreen.rs + en/de | s. links | Qwen-pc | in Arbeit | Tests + cargo check -p kopuz |
 | P0 | Podcasts/Hoerbuecher: Design-Doku + Schnittstellen + Abnahmetests (inkl. Wiedergabegeschwindigkeit) | docs/podcasts-audiobooks-plan.md + neue Module | Sonnet (Worktree) | fertig: eigener Branch feat/podcasts-r15 (Worktree C:/Users/nikla/kopuz-r15, efc2fbf9), ~40 Pakete SP-*, Tabelle in docs/podcasts-audiobooks-plan.md §9; r14 bleibt gruen | Bericht |
@@ -356,3 +425,29 @@ signed-in nicht nachgestellt. Dabei behoben: require-Shim fuer deno/node (ejs 0.
 Offen: Absturz 17:35 "FORTIFY:
 pthread_mutex_lock called on a destroyed mutex" beim Schliessen ununtersucht. Anzeige bei echtem Autoradio-Start ungeprueft.
 Gemergt als PR #16, Release 0.7.134 (2026-12-09). Lyrics-Sync Android (ExoPlayer-Position) im selben PR, Geraet geprueft.
+
+---
+
+# HANDOFF – Podcasts + Hoerbuecher (Runde 14, Welle 2, Zweig t3/podcasts-audiobooks-design-interfaces)
+
+Design: `docs/podcasts-audiobooks-plan.md` (Architektur, Datenmodell, UI-Skizze, Risiken, Reihenfolge, Auftragsvorlage, Testpfade).
+Schnittstellen + Abnahmetests (Rumpfe `todo!()`): config/src/{spoken,podcast,audiobook}.rs, reader/src/podcast/*, reader/src/audiobook/*,
+reader/src/spoken.rs, player/src/speed.rs, server/src/podcast.rs, hooks/src/spoken_policy.rs. Abnahmebefehle je Paket: Plan Abschnitt 9.
+Qwen-Pakete aendern nie die Tests; widerspricht ein Test der Moduldoku -> `escalate` mit beiden Zitaten.
+
+| ID | Ziel | Wer | Status |
+|----|------|-----|--------|
+| SP-C1..C4 | config/spoken.rs: Speed-Helfer, SpokenRef, SpokenPaths, Store-I/O (23 Tests, 20 rot) | Qwen-pc (ein Lauf) | offen |
+| SP-R1..R4 | ids, date, text, url_policy (44 Tests) | Qwen-pc | offen |
+| SP-R5 | parse_feed RSS+Atom (31) | Qwen-pc, nach 2 Fehlversuchen Sonnet | fertig (Sonnet A, 7956808d + 34cbdd1e), gemergt c95d75bd, 31 Tests |
+| SP-R6..R10 | opml, chapters-json, merge, paths, state (65) | Qwen-pc | fertig: R6 75a1dfdf, R7 62eecf16, R9 5e616098+5b3d964d (Qwen-pc); R8 80795411, R10 fc766006 (Sonnet A); gemergt c95d75bd |
+| SP-R11..R14 | audiobook group, chapters, mp4, scan (59) | Sonnet B | fertig: R12 944adf52, R13 bdf71b90, R11 570dc0f8, R14 00d0a7dc; gemergt 00d7dd00, 59 Tests gruen. Worktree kopuz-r15-fw ungenutzt -> kann weg |
+| SP-R15/R16 | spoken.rs: Track-Bau, Gate, Weiterhoeren-Regal (15) | Qwen-fw | offen (nach C2) |
+| SP-P1 | player/speed.rs WSOLA-Stretcher (16) | Qwen-pc, nach 2 Fehlversuchen Sonnet | fertig (Sonnet, a2054055), gemergt cef149fd; Handtest Klangqualitaet offen |
+| SP-S1..S3 | server/podcast.rs fetch, download, subscribe/refresh (25, 2 gruen) | Sonnet D | fertig: S1 022f0d96, S2 9de48d3e, S3 55b355ed; gemergt 8eac9627, server 212 gruen. Folgepunkt: Redirect-Limit fest 5 pro Client, `FetchLimits::max_redirects` (3 fuer Kapitel) wird nicht pro Request angewandt |
+| SP-H1 | hooks/spoken_policy.rs (7) | Qwen-fw | offen (nach C1, R15) |
+| SP-H3, SP-T1 | Statistik-Gate, Scan-Ausschluss (Q1, exakte Fundstellen vorher per grep) | Qwen | offen |
+| SP-P4, H2, H4, H5, H6, U1-U6, X1 | Player-Integration, Android, Controller, Store-Hook, Hintergrund, UI, Review | Sonnet | offen (SP-P2 fertig: Sonnet 73482e73, gemergt cef149fd, player 51 Tests; Handtest 0,5x/1,5x/3x, Seek, Pause offen) |
+| SP-P3, SP-U7 | Web-Speed (Q1), Texte (Q8) | Qwen | offen |
+
+Naechste Schritte fuer Qwen (Reihenfolge): PC: C1-C4, R1, R2, R3, R4, R6, R7, R9, R8, R10, R5, S1, S2, S3, P1. Framework: R11, R12, R13, R14, dann R15, R16, H1.

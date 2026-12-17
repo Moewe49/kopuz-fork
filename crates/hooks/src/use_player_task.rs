@@ -104,6 +104,24 @@ fn nudge_event_loop() {
     player::systemint::wake_run_loop();
 }
 
+/// A track heard through: bumps `listen_counts` and records the play, but only for
+/// music. Spoken items (podcast episodes, audiobook files) never count as music
+/// listens (`reader::spoken::counts_as_music_listen`, SP-H3).
+/// Returns whether the play was counted.
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+fn count_finished_play(
+    config: &mut AppConfig,
+    track_id: &str,
+    track: &reader::models::Track,
+) -> bool {
+    if !reader::spoken::counts_as_music_listen(track) {
+        return false;
+    }
+    *config.listen_counts.entry(track_id.to_string()).or_insert(0) += 1;
+    record_play(config, track_id, track);
+    true
+}
+
 /// Record a completed play with the metadata needed to use it later.
 ///
 /// Reached only from the two end-of-track paths that already bump
@@ -418,6 +436,8 @@ pub fn use_player_task(ctrl: PlayerController) {
             #[cfg(not(target_os = "android"))]
             let mut last_progress_secs: u64 = u64::MAX;
             let mut prev_playing = false;
+            // Last whole-second position handed to the spoken-progress store.
+            let mut last_spoken_progress_secs: u64 = u64::MAX;
             #[cfg(not(target_os = "android"))]
             let mut crossfade_triggered_for_gen: Option<usize> = None;
             // How many tracks in a row have "finished" almost the instant they
@@ -574,11 +594,7 @@ pub fn use_player_task(ctrl: PlayerController) {
                     if let Some(done) = ctrl.commit_gapless_advance() {
                         let track_id = done.path.to_string_lossy().to_string();
                         let mut config_write = config.write();
-                        *config_write
-                            .listen_counts
-                            .entry(track_id.clone())
-                            .or_insert(0) += 1;
-                        record_play(&mut config_write, &track_id, &done);
+                        count_finished_play(&mut config_write, &track_id, &done);
                     }
                     last_progress_secs = u64::MAX;
                     consecutive_dead_tracks = 0;
@@ -586,10 +602,9 @@ pub fn use_player_task(ctrl: PlayerController) {
                     // right at the boundary, like the normal end-of-track path does.
                     let eot_timer = try_consume_context::<crate::sleep_timer::SleepTimerState>()
                         .filter(|s| {
-                            matches!(
-                                *s.0.peek(),
-                                Some(crate::sleep_timer::SleepAfter::EndOfTrack { .. })
-                            )
+                            s.0.peek()
+                                .as_ref()
+                                .is_some_and(crate::sleep_timer::SleepAfter::stops_at_track_end)
                         });
                     if let Some(mut s) = eot_timer {
                         s.0.set(None);
@@ -602,8 +617,10 @@ pub fn use_player_task(ctrl: PlayerController) {
                 // A track change that was not a finished play is a skip.
                 #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
                 {
+                    // Spoken items are not watched: leaving an episode early is no music skip.
                     let path = ctrl
                         .get_track_at(*ctrl.current_queue_index.peek())
+                        .filter(reader::spoken::counts_as_music_listen)
                         .map(|t| t.path.to_string_lossy().to_string());
                     let playing = is_playing && !*ctrl.is_loading.peek();
                     if let Some((id, heard, dur)) = skip_watch.observe(
@@ -620,6 +637,7 @@ pub fn use_player_task(ctrl: PlayerController) {
                     let current_path: Option<String> = {
                         let idx = *ctrl.current_queue_index.read();
                         ctrl.get_track_at(idx)
+                            .filter(reader::spoken::counts_as_music_listen)
                             .map(|t| t.path.to_string_lossy().to_string())
                     };
                     if let Some(path) = current_path
@@ -865,6 +883,16 @@ pub fn use_player_task(ctrl: PlayerController) {
                     last_now_playing_refresh = web_time::Instant::now();
                 }
 
+                // Podcast / audiobook: write the position into the store (it throttles the
+                // disk writes). Once per displayed second; music returns immediately.
+                if is_playing {
+                    let shown = *ctrl.current_song_progress.peek();
+                    if shown != last_spoken_progress_secs {
+                        last_spoken_progress_secs = shown;
+                        ctrl.record_spoken_progress(false);
+                    }
+                }
+
                 #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
                 {
                     const LOADING_TIMEOUT_SECS: u64 = 40;
@@ -935,6 +963,7 @@ pub fn use_player_task(ctrl: PlayerController) {
                         let near_end = duration == 0
                             || (duration > 0 && remaining <= AUTORADIO_PREFETCH_LEAD_SECS);
                         if config.read().autoradio
+                            && ctrl.current_spoken_ref().is_none()
                             && loop_none
                             && is_last
                             && !is_endless
@@ -1103,9 +1132,8 @@ pub fn use_player_task(ctrl: PlayerController) {
                         let sleep_eot =
                             try_consume_context::<crate::sleep_timer::SleepTimerState>()
                                 .is_some_and(|s| {
-                                    matches!(
-                                        *s.0.peek(),
-                                        Some(crate::sleep_timer::SleepAfter::EndOfTrack { .. })
+                                    s.0.peek().as_ref().is_some_and(
+                                        crate::sleep_timer::SleepAfter::stops_at_track_end,
                                     )
                                 });
                         // Keep the next local track queued in the engine for a gapless
@@ -1117,6 +1145,7 @@ pub fn use_player_task(ctrl: PlayerController) {
                             && duration > 0
                             && pos_secs < duration
                             && ctrl.should_crossfade()
+                            && ctrl.crossfade_allowed_for_next()
                             && ctrl.has_next_track()
                             && remaining_secs <= config.read().crossfade_seconds as u64
                             && crossfade_triggered_for_gen != Some(current_gen);
@@ -1133,11 +1162,7 @@ pub fn use_player_task(ctrl: PlayerController) {
                                 let idx = *ctrl.current_queue_index.peek();
                                 if let Some(track) = ctrl.get_track_at(idx) {
                                     let track_id = track.path.to_string_lossy().to_string();
-                                    *config_write
-                                        .listen_counts
-                                        .entry(track_id.clone())
-                                        .or_insert(0) += 1;
-                                    record_play(&mut config_write, &track_id, &track);
+                                    count_finished_play(&mut config_write, &track_id, &track);
                                 }
                             }
                             ctrl.play_next_with_crossfade();
@@ -1211,11 +1236,7 @@ pub fn use_player_task(ctrl: PlayerController) {
                                     let idx = *ctrl.current_queue_index.peek();
                                     if let Some(track) = ctrl.get_track_at(idx) {
                                         let track_id = track.path.to_string_lossy().to_string();
-                                        *config_write
-                                            .listen_counts
-                                            .entry(track_id.clone())
-                                            .or_insert(0) += 1;
-                                        record_play(&mut config_write, &track_id, &track);
+                                        count_finished_play(&mut config_write, &track_id, &track);
                                     }
                                 }
                                 // End-of-track sleep: stop here instead of advancing
@@ -1225,9 +1246,8 @@ pub fn use_player_task(ctrl: PlayerController) {
                                     crate::sleep_timer::SleepTimerState,
                                 >()
                                 .filter(|s| {
-                                    matches!(
-                                        *s.0.peek(),
-                                        Some(crate::sleep_timer::SleepAfter::EndOfTrack { .. })
+                                    s.0.peek().as_ref().is_some_and(
+                                        crate::sleep_timer::SleepAfter::stops_at_track_end,
                                     )
                                 });
                                 if let Some(mut s) = eot_timer {
@@ -1404,5 +1424,53 @@ mod skip_watch_tests {
         tick(&mut w, "a", 20, 0);
         w.observe(Some("a"), false, 0, 0);
         assert_eq!(w.observe(None, false, 0, 0), Some(("a".to_string(), 20, 0)));
+    }
+}
+
+#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "android"))))]
+mod stats_gate_tests {
+    use super::*;
+    use config::podcast::{Episode, Subscription};
+    use std::path::PathBuf;
+
+    fn podcast_track() -> reader::models::Track {
+        let sub = Subscription {
+            id: "feed1".into(),
+            ..Default::default()
+        };
+        let ep = Episode {
+            id: "ep1".into(),
+            title: "Episode".into(),
+            ..Default::default()
+        };
+        reader::spoken::episode_track(&sub, &ep)
+    }
+
+    fn music_track() -> reader::models::Track {
+        let mut t = podcast_track();
+        t.path = PathBuf::from("/music/a.flac");
+        t.album_id = "album-1".into();
+        t
+    }
+
+    #[test]
+    fn podcast_does_not_count() {
+        let mut config = AppConfig::default();
+        let track = podcast_track();
+        let id = track.path.to_string_lossy().to_string();
+        assert!(!count_finished_play(&mut config, &id, &track));
+        assert!(config.listen_counts.is_empty());
+        assert!(config.play_history.is_empty());
+    }
+
+    #[test]
+    fn music_counts_once_per_finish() {
+        let mut config = AppConfig::default();
+        let track = music_track();
+        let id = track.path.to_string_lossy().to_string();
+        assert!(count_finished_play(&mut config, &id, &track));
+        assert!(count_finished_play(&mut config, &id, &track));
+        assert_eq!(config.listen_counts.get(&id), Some(&2));
+        assert_eq!(config.play_history.get(&id).map(|e| e.plays), Some(2));
     }
 }

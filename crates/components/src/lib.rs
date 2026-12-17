@@ -52,6 +52,7 @@ pub mod smart_playlist_host;
 pub mod smart_playlist_model;
 pub mod smart_playlist_view;
 pub mod soundcloud_search;
+pub mod spoken_bar;
 pub mod spotify_import;
 pub mod stat_card;
 pub mod titlebar;

@@ -30,6 +30,12 @@ pub fn Rightbar(
 
     use_effect(move || {
         let current_track = ctrl.current_track_snapshot.read().clone();
+        // Podcast / audiobook titles are not sent to the lyrics providers.
+        if current_track.as_ref().is_some_and(reader::spoken::is_spoken) {
+            last_key.set(String::new());
+            lyrics.set(Some(None));
+            return;
+        }
 
         let (title, artist, album, duration, track_path) = if let Some(track) = current_track {
             (
@@ -123,7 +129,17 @@ pub fn Rightbar(
     });
 
     let up_next_text = i18n::t("up_next");
-    let lyrics_text = i18n::t("lyrics");
+    // Podcast / audiobook: chapters (when there are some) instead of lyrics.
+    let spoken_bar = crate::spoken_bar::spoken_bar_data(&ctrl);
+    let is_spoken = spoken_bar.is_some();
+    let chapters = spoken_bar
+        .filter(|bar| bar.has_chapters())
+        .map(|bar| bar.chapters);
+    let second_tab_text = if chapters.is_some() {
+        i18n::t("spoken-chapters")
+    } else {
+        i18n::t("lyrics")
+    };
 
     let items = {
         let q = queue.read();
@@ -174,14 +190,16 @@ pub fn Rightbar(
                         onclick: move |_| active_tab.set(0),
                         "{up_next_text}"
                     }
-                    button {
-                        class: if *active_tab.read() == 1 {
-                            "px-2 py-1 text-[10px] font-medium tracking-wider text-white border-b-2 border-white"
-                        } else {
-                            "px-2 py-1 text-[10px] font-medium tracking-wider text-white/40 hover:text-white/70 transition-colors"
-                        },
-                        onclick: move |_| active_tab.set(1),
-                        "{lyrics_text}"
+                    if !is_spoken || chapters.is_some() {
+                        button {
+                            class: if *active_tab.read() == 1 {
+                                "px-2 py-1 text-[10px] font-medium tracking-wider text-white border-b-2 border-white"
+                            } else {
+                                "px-2 py-1 text-[10px] font-medium tracking-wider text-white/40 hover:text-white/70 transition-colors"
+                            },
+                            onclick: move |_| active_tab.set(1),
+                            "{second_tab_text}"
+                        }
                     }
                 }
                 button {
@@ -200,12 +218,16 @@ pub fn Rightbar(
                     current_queue_index,
                     layout: crate::queue_list_view::LayoutMode::Rightbar,
                 }
-            } else if *active_tab.read() == 1 {
+            } else if *active_tab.read() == 1 && !is_spoken {
                 LyricsView {
                     lyrics,
                     current_song_progress,
                     config,
                     layout: crate::lyrics_view::LayoutMode::Rightbar,
+                }
+            } else if *active_tab.read() == 1 {
+                if let Some(chapters) = chapters {
+                    crate::spoken_bar::ChapterList { chapters }
                 }
             }
         }

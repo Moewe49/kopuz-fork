@@ -32,6 +32,16 @@ pub(super) struct StreamItem {
     pub(super) stream_id: String,
     pub(super) is_radio_item: bool,
     pub(super) is_soundcloud_item: bool,
+    /// Set for a podcast episode that is streamed (not downloaded).
+    pub(super) podcast: Option<PodcastStream>,
+}
+
+/// A podcast enclosure that is streamed: the validated URL, its cover and the container
+/// hint for the decoder.
+pub(super) struct PodcastStream {
+    pub(super) url: String,
+    pub(super) cover_url: String,
+    pub(super) extension: Option<&'static str>,
 }
 
 /// A stream URL that is ready to open, with what the resolve learned about it.
@@ -80,7 +90,9 @@ impl PlayerController {
         req: &PlayRequest,
         item: &StreamItem,
     ) -> Option<(String, String)> {
-        if item.is_radio_item {
+        if let Some(podcast) = &item.podcast {
+            Some((podcast.url.clone(), podcast.cover_url.clone()))
+        } else if item.is_radio_item {
             self.station_registry
                 .read()
                 .get(&item.id)
@@ -191,6 +203,7 @@ impl PlayerController {
     ) {
         let mut ctrl = *self;
         let is_radio_path = req.track.path.to_string_lossy().starts_with("radio:");
+        let podcast_hint = item.podcast.as_ref().map(|p| p.extension);
 
         spawn(async move {
             let Some(resolved) = ctrl
@@ -213,7 +226,8 @@ impl PlayerController {
                 return;
             }
             let Some(opened) =
-                open_stream_source(url, is_radio_path, format, user_agent, reresolve).await
+                open_stream_source(url, is_radio_path, format, user_agent, reresolve, podcast_hint)
+                    .await
             else {
                 // A stale open failure must not clear the newer track's loading state.
                 if *ctrl.play_generation.read() == req.current_gen {
@@ -452,16 +466,20 @@ impl PlayerController {
         self.skip_in_progress.set(false);
 
         self.start_radio_metadata(item, is_radio_path);
-        // Don't scrobble if the track is a radio item
+        // Don't scrobble if the track is a radio item or a podcast episode
         if !is_radio_path {
-            spawn(scrobbling::scrobble_server_track(
-                self.config,
-                self.play_generation,
-                req.track.clone(),
-                item.id.clone(),
-                req.current_gen,
-            ));
-            self.spawn_cover_artwork_refresh(req, cover_url, duration_secs);
+            if item.podcast.is_none() {
+                spawn(scrobbling::scrobble_server_track(
+                    self.config,
+                    self.play_generation,
+                    req.track.clone(),
+                    item.id.clone(),
+                    req.current_gen,
+                ));
+            }
+            if !cover_url.is_empty() {
+                self.spawn_cover_artwork_refresh(req, cover_url, duration_secs);
+            }
         }
     }
 
@@ -563,9 +581,10 @@ async fn open_stream_source(
     format: Option<AudioFormat>,
     user_agent: Option<String>,
     reresolve: Option<ReResolver>,
+    podcast: Option<Option<&'static str>>,
 ) -> Option<OpenedSource> {
     let open = tokio::task::spawn_blocking(move || {
-        open_stream_blocking(url, is_radio, format, user_agent, reresolve)
+        open_stream_blocking(url, is_radio, format, user_agent, reresolve, podcast)
     });
     // A half-dead connection (sleep, network change) must not leave the
     // player in the loading state forever.
@@ -582,10 +601,36 @@ fn open_stream_blocking(
     format: Option<AudioFormat>,
     user_agent: Option<String>,
     reresolve: Option<ReResolver>,
+    podcast: Option<Option<&'static str>>,
 ) -> std::io::Result<OpenedSource> {
     if is_radio {
         let stream = utils::stream_buffer::StreamBuffer::with_user_agent(url, true, user_agent);
         Ok(decoder::from_stream_with_hint(stream, "ogg"))
+    } else if let Some(extension) = podcast {
+        // Podcast episode: seekable HTTP ranges (resume position, skip buttons). Hosts
+        // without Range support fall back to the linear reader below.
+        match utils::range_source::RangeStreamSource::new(url.clone(), user_agent.clone(), None) {
+            Ok(range) => {
+                let len = Some(range.total_size());
+                let (source, mut hint) = decoder::from_stream_with_len(range, len);
+                if let Some(ext) = extension {
+                    hint.with_extension(ext);
+                }
+                Ok((source, hint))
+            }
+            Err(e) => {
+                tracing::debug!("podcast: no range support ({e}), reading linearly");
+                let stream =
+                    utils::stream_buffer::StreamBuffer::with_user_agent(url, false, user_agent);
+                stream.wait_for_total_size();
+                let len = stream.known_total_size();
+                let (source, mut hint) = decoder::from_stream_with_len(stream, len);
+                if let Some(ext) = extension {
+                    hint.with_extension(ext);
+                }
+                Ok((source, hint))
+            }
+        }
     } else if let Some(fmt) = format {
         // YT: HTTP Range-backed source. Symphonia
         // can seek freely (Matroska Cues at the
@@ -659,7 +704,7 @@ impl PlayerController {
             ctrl.is_playing.set(started);
             ctrl.skip_in_progress.set(false);
 
-            if started && !item.is_radio_item {
+            if started && !item.is_radio_item && item.podcast.is_none() {
                 spawn(scrobbling::scrobble_server_track(
                     ctrl.config,
                     ctrl.play_generation,

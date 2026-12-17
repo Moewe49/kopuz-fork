@@ -6,6 +6,8 @@ pub mod eq;
 pub mod gapless;
 pub mod player;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod speed;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod replaygain;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod silence;
