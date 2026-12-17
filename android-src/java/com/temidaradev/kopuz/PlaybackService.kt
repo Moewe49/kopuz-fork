@@ -415,11 +415,17 @@ class PlaybackService : MediaSessionService() {
         /** Main-player item index the fader was prepared for (its tail). */
         private var faderForIndex = -1
         private var fadeStartedAt = 0L
+        /** Length of the running ramp: what the fader's tail really has left. */
+        private var fadeLenMs = 1L
+        /** The fader was started silently and is not audible yet; the main player still plays. */
+        private var faderStarting = false
         private var fadeOutFrom = 1f
         private var fadeIn = 1f
         private const val FADE_TICK_MS = 50L
         /** Prepare the fader this long before the fade, so its tail is buffered. */
         private const val FADER_PREPARE_LEAD_MS = 5_000L
+        /** Start the (silent) fader this long before its tail begins: covers its audio start-up. */
+        private const val FADER_START_LEAD_MS = 250L
 
         @JvmStatic fun cmdSetCrossfade(ms: Int) {
             crossfadeMs = ms.coerceIn(0, 12_000)
@@ -431,6 +437,7 @@ class PlaybackService : MediaSessionService() {
             fader = null
             faderForIndex = -1
             fadeStartedAt = 0L
+            faderStarting = false
         }
 
         /** Stop a fade (pause, seek, skip, new queue): the main player gets full volume. */
@@ -462,7 +469,7 @@ class PlaybackService : MediaSessionService() {
             val f = fader
             if (f != null && fadeStartedAt > 0L) {
                 val t = ((android.os.SystemClock.elapsedRealtime() - fadeStartedAt).toFloat() /
-                    crossfadeMs.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    fadeLenMs.coerceAtLeast(1)).coerceIn(0f, 1f)
                 fadeIn = t
                 applyVolume(p)
                 f.volume = (fadeOutFrom * (1f - t)).coerceIn(0f, 1f)
@@ -477,6 +484,26 @@ class PlaybackService : MediaSessionService() {
             // Skipped / seeked elsewhere via the notification or the car: the
             // prepared tail belongs to another item.
             if (f != null && faderForIndex != p.currentMediaItemIndex) releaseFader()
+            val ready0 = fader
+            if (faderStarting && ready0 != null) {
+                // The fader was started silently; the main player kept playing the song at
+                // full volume. Only once the fader's audio is really flowing do we swap:
+                // otherwise the outgoing song would drop out for the fader's start-up time
+                // (a short "pause", then both songs).
+                if (ready0.isPlaying) {
+                    faderStarting = false
+                    val tail = (p.duration - ready0.currentPosition).coerceAtLeast(1L)
+                    fadeLenMs = minOf(crossfadeMs.toLong(), tail)
+                    fadeOutFrom = targetVolume(p)
+                    ready0.volume = fadeOutFrom
+                    fadeStartedAt = android.os.SystemClock.elapsedRealtime()
+                    fadeIn = 0f
+                    crossfadeSwitching = true
+                    p.volume = 0f
+                    p.seekToNextMediaItem()
+                }
+                return
+            }
             val cf = crossfadeMs.toLong()
             val dur = p.duration
             if (cf <= 0L || pauseAtEnd || !p.isPlaying || !p.hasNextMediaItem() ||
@@ -500,19 +527,15 @@ class PlaybackService : MediaSessionService() {
                 return
             }
             val ready = fader
-            if (remaining <= cf && ready != null && faderForIndex == idx &&
+            if (remaining <= cf + FADER_START_LEAD_MS && ready != null && faderForIndex == idx &&
                 ready.playbackState == Player.STATE_READY
             ) {
                 // Already positioned at (duration - crossfade) and buffered: start it
-                // as is (a seek here would drop that buffer and stutter).
-                fadeOutFrom = targetVolume(p)
-                ready.volume = fadeOutFrom
+                // as is (a seek here would drop that buffer and stutter), but silent and
+                // slightly early; the swap happens in the next ticks, once it is audible.
+                ready.volume = 0f
                 ready.playWhenReady = true
-                fadeStartedAt = android.os.SystemClock.elapsedRealtime()
-                fadeIn = 0f
-                crossfadeSwitching = true
-                p.volume = 0f
-                p.seekToNextMediaItem()
+                faderStarting = true
             }
         }
 
