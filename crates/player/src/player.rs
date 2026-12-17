@@ -435,11 +435,16 @@ impl Player {
                                 .unwrap_or_else(|e| e.into_inner());
                             if let Some(fade) = fade.as_mut() {
                                 let frames = read / channels.max(1);
+                                // The ramp only advances over frames the incoming track really
+                                // delivered. While its decoder is still starting up the outgoing
+                                // track keeps full gain instead of fading into silence.
+                                let active_frames = active_read / channels.max(1);
                                 if frames == 0 {
                                     false
                                 } else {
                                     for frame_idx in 0..frames {
-                                        let progress = ((fade.progress_frames + frame_idx as u64)
+                                        let ramp_idx = frame_idx.min(active_frames);
+                                        let progress = ((fade.progress_frames + ramp_idx as u64)
                                             .min(fade.total_frames))
                                             as f32
                                             / fade.total_frames.max(1) as f32;
@@ -456,8 +461,10 @@ impl Player {
                                         }
                                     }
                                     fade.progress_frames =
-                                        fade.progress_frames.saturating_add(frames as u64);
-                                    if fade.progress_frames >= fade.total_frames {
+                                        fade.progress_frames.saturating_add(active_frames as u64);
+                                    // Outgoing track ran dry (it ended mid-fade): nothing left to fade.
+                                    if fading_read == 0 || fade.progress_frames >= fade.total_frames
+                                    {
                                         *fade = CrossfadeState {
                                             total_frames: fade.total_frames,
                                             progress_frames: fade.total_frames,
@@ -770,11 +777,6 @@ impl Player {
         let old_ring_buf = self.ring_buf.take();
         let old_decoder_handle = self.decoder_handle.take();
 
-        if let Some(old_consumer) = old_consumer
-            && let Ok(mut fading_consumer) = self.fading_consumer.lock()
-        {
-            *fading_consumer = Some(old_consumer);
-        }
         if let Ok(mut fading_state) = self.fading_session_state.lock() {
             *fading_state = Some(old_state);
         }
@@ -803,15 +805,27 @@ impl Player {
         let consumer = Arc::new(Mutex::new(consumer));
         self.ring_buf_consumer = Some(consumer.clone());
         self.ring_buf = Some(ring_buf.clone());
-        if let Ok(mut active_consumer) = self.active_consumer.lock() {
-            *active_consumer = Some(consumer);
-        }
+        // The ramp must exist before the callback can see two consumers; otherwise it plays
+        // only the still empty incoming ring and the outgoing track drops out for a moment.
         if let Ok(mut fade) = self.crossfade_state.lock() {
             let total_frames = (duration.as_secs_f64() * device_sample_rate as f64).round() as u64;
             *fade = Some(CrossfadeState {
                 total_frames: total_frames.max(1),
                 progress_frames: 0,
             });
+        }
+        // Swap both consumers under both locks (callback order: active, then fading).
+        {
+            let mut active = self
+                .active_consumer
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let mut fading = self
+                .fading_consumer
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            *fading = old_consumer;
+            *active = Some(consumer);
         }
 
         self.start_position_thread();
