@@ -94,19 +94,6 @@ jobs:
           if (Test-Path $app) {
             Compress-Archive -Path "$app/*" -DestinationPath dist/Kopuz-windows-portable.zip -Force
           }
-      # Double-click installer (.msi, WiX). Published IN ADDITION to the zip, which
-      # stays the download the in-app updater uses. An MSI only ever removes the
-      # files it installed, so unlike the old NSIS setup it cannot touch
-      # %APPDATA%\temidaradev (config, playlists, favorites). yt-dlp/ffmpeg are
-      # not bundled: Kopuz downloads and refreshes them itself on first launch.
-      # continue-on-error so a packaging hiccup never blocks the release.
-      - name: MSI installer
-        continue-on-error: true
-        shell: pwsh
-        run: |
-          dx bundle --release --platform desktop --package kopuz --package-types msi
-          $msi = Get-ChildItem target/dx -Recurse -Filter *.msi | Select-Object -First 1
-          if ($msi) { Copy-Item $msi.FullName dist/Kopuz-windows-x64.msi }
       # The NSIS installer is deliberately NOT published any more.
       #
       # Running it over an existing installation cost a user their entire setup:
