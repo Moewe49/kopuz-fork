@@ -19,6 +19,16 @@ Analyse-Swarm (4 Sonnet + 4 Verifier) bestaetigt (a),(c), Album-Hero-Bug.
 
 Nicht committet (fremder WIP, unveraendert gelassen): crates/server/src/ytmusic/player.rs `tail_unreachable`.
 
+Nachtrag 18:25 (Messung statt Annahme):
+- 0:00-Haenger, echte Ursache: Handy laeuft ueber ProtonVPN (tun0, Kopuz appId 10416 im VPN). YouTube bot-checkt
+  VISIONOS/ANDROID_VR/TV von dieser IP -> nur WEB_REMIX-Decipher ohne PO-Token. Dieser Stream liefert NUR das erste
+  1 MB (PC-Probe: `bytes=0-1048575` 206, `bytes=0-` 403, alles ab 1 MB 403, UA egal). A2 (Cue-Seek aus + UA) hilft
+  daher nicht: ExoPlayer fragt `bytes=0-` -> 403 bei pos=0 (logcat `KopuzPlayback: http 403 ... linear=true`).
+  -> Kopuz im VPN ausnehmen (Split-Tunneling) oder VPN aus; A2-Code ist Kandidat fuer Rueckbau.
+| A6 | Crossfade-"Stopper": Swap wartete auf isPlaying (sofort true) -> ~70 ms kein AudioTrack bei Laenge-Crossfade. Jetzt onAudioPositionAdvancing + 1 s Fallback, gelernter Vorlauf, Abbruch bei fehlendem Next/haengendem Fader | PlaybackService.kt | Claude | fertig, CI gruen; Messung am Geraet offen (braucht spielbare Songs) | logcat `crossfade swap after N ms (audible=true)` |
+| A7 | Fehler unterbricht Look-ahead-Refill (vorher 15 s bei 0:00), auch Transition-Refill im selben Batch | android_exo.rs, systemint/android.rs | Claude | 1. Teil am Geraet bestaetigt (25 ms), 2. Teil CI 50347441264 | logcat `refill ... cut short` |
+| A8 | Diagnose: 403-Details im logcat; url_probe nimmt Account-Datei | PlaybackService.kt, server/examples/url_probe.rs | Claude | fertig | – |
+
 ---
 
 # HANDOFF – Stand 2026-12-12 abends (r14 gemergt, r15 vor PR)
