@@ -36,6 +36,7 @@ import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.Extractor
@@ -423,6 +424,10 @@ class PlaybackService : MediaSessionService() {
         private var fadeLenMs = 1L
         /** The fader was started silently and is not audible yet; the main player still plays. */
         private var faderStarting = false
+        /** The fader's audio position really advances (its AudioTrack plays out). */
+        @Volatile private var faderAudible = false
+        /** When the silent fader was started (elapsedRealtime), for the audible timeout. */
+        private var faderStartedAt = 0L
         private var fadeOutFrom = 1f
         private var fadeIn = 1f
         private const val FADE_TICK_MS = 50L
@@ -430,6 +435,8 @@ class PlaybackService : MediaSessionService() {
         private const val FADER_PREPARE_LEAD_MS = 5_000L
         /** Start the (silent) fader this long before its tail begins: covers its audio start-up. */
         private const val FADER_START_LEAD_MS = 250L
+        /** Swap anyway if the fader never reports advancing audio (should not happen). */
+        private const val FADER_AUDIBLE_TIMEOUT_MS = 1_000L
 
         @JvmStatic fun cmdSetCrossfade(ms: Int) {
             val next = ms.coerceIn(0, 12_000)
@@ -444,6 +451,8 @@ class PlaybackService : MediaSessionService() {
             faderForIndex = -1
             fadeStartedAt = 0L
             faderStarting = false
+            faderAudible = false
+            faderStartedAt = 0L
         }
 
         /** Stop a fade (pause, seek, skip, new queue): the main player gets full volume. */
@@ -456,8 +465,8 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
-        private fun newFader(context: Context): ExoPlayer =
-            ExoPlayer.Builder(context)
+        private fun newFader(context: Context): ExoPlayer {
+            val f = ExoPlayer.Builder(context)
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(C.USAGE_MEDIA)
@@ -469,6 +478,20 @@ class PlaybackService : MediaSessionService() {
                 .setWakeMode(C.WAKE_MODE_NETWORK)
                 .setMediaSourceFactory(DefaultMediaSourceFactory(cachingDataSourceFactory(context), LinearAwareExtractorsFactory))
                 .build()
+            // isPlaying turns true the moment playWhenReady is set on a READY player,
+            // long before its AudioTrack plays anything. Swapping on isPlaying left
+            // ~70 ms with no audio at all at (duration - crossfade): the "stopper".
+            // This event fires once the audio position really advances.
+            f.addAnalyticsListener(object : AnalyticsListener {
+                override fun onAudioPositionAdvancing(
+                    eventTime: AnalyticsListener.EventTime,
+                    playoutStartSystemTimeMs: Long,
+                ) {
+                    if (fader === f) faderAudible = true
+                }
+            })
+            return f
+        }
 
         /** One 50 ms step: prepare the fader, start the fade, or ramp the volumes. */
         private fun crossfadeStep(context: Context, p: ExoPlayer) {
@@ -496,7 +519,10 @@ class PlaybackService : MediaSessionService() {
                 // full volume. Only once the fader's audio is really flowing do we swap:
                 // otherwise the outgoing song would drop out for the fader's start-up time
                 // (a short "pause", then both songs).
-                if (ready0.isPlaying) {
+                val waited = android.os.SystemClock.elapsedRealtime() - faderStartedAt
+                if (faderAudible || (ready0.isPlaying && waited >= FADER_AUDIBLE_TIMEOUT_MS)) {
+                    Log.i(TAG, "crossfade swap after ${waited} ms (audible=$faderAudible), " +
+                        "main ${p.currentPosition}/${p.duration}, fader ${ready0.currentPosition}")
                     faderStarting = false
                     val tail = (p.duration - ready0.currentPosition).coerceAtLeast(1L)
                     fadeLenMs = minOf(crossfadeMs.toLong(), tail)
@@ -540,6 +566,8 @@ class PlaybackService : MediaSessionService() {
                 // as is (a seek here would drop that buffer and stutter), but silent and
                 // slightly early; the swap happens in the next ticks, once it is audible.
                 ready.volume = 0f
+                faderAudible = false
+                faderStartedAt = android.os.SystemClock.elapsedRealtime()
                 ready.playWhenReady = true
                 faderStarting = true
             }
