@@ -131,7 +131,7 @@ pub async fn resolve(video_id: &str, cookies: Option<&str>) -> Result<YtStreamIn
     let decipher_first = cookies.is_some() && tier_memo::decipher_first(tier);
     if decipher_first && decipher::solver_ready() {
         match decipher_attempt(video_id, cookies, uid.as_deref()).await {
-            DecipherOutcome::Premium(info) => return Ok(info),
+            DecipherOutcome::Full(info) => return Ok(info),
             DecipherOutcome::NonPremium(info) => decipher_fallback = Some(info),
             DecipherOutcome::Failed => {}
         }
@@ -150,7 +150,7 @@ pub async fn resolve(video_id: &str, cookies: Option<&str>) -> Result<YtStreamIn
     // stream (or the linear-read non-Premium fallback) may be all that is left.
     if !decipher_first && cookies.is_some() && decipher::solver_ready() {
         match decipher_attempt(video_id, cookies, uid.as_deref()).await {
-            DecipherOutcome::Premium(info) => return Ok(info),
+            DecipherOutcome::Full(info) => return Ok(info),
             DecipherOutcome::NonPremium(info) => decipher_fallback = Some(info),
             DecipherOutcome::Failed => {}
         }
@@ -296,7 +296,9 @@ pub async fn resolve(video_id: &str, cookies: Option<&str>) -> Result<YtStreamIn
 }
 
 enum DecipherOutcome {
-    Premium(YtStreamInfo),
+    /// A stream that serves the whole file: Premium, or non-Premium with an
+    /// accepted GVS PO token.
+    Full(YtStreamInfo),
     NonPremium(YtStreamInfo),
     Failed,
 }
@@ -313,11 +315,16 @@ async fn decipher_attempt(
             if let Some(u) = uid {
                 tier_memo::remember_tier(u, true);
             }
-            DecipherOutcome::Premium(info)
+            DecipherOutcome::Full(info)
         }
         Ok(info) => {
             if let Some(u) = uid {
                 tier_memo::remember_tier(u, false);
+            }
+            // With an accepted GVS PO token the stream serves the whole file
+            // (seekable, cacheable) — see `gvs_pot`.
+            if let Some(full) = super::gvs_pot::upgrade(video_id, &info).await {
+                return DecipherOutcome::Full(full);
             }
             tracing::warn!(
                 "[yt-player] {video_id} signed-in but non-Premium (itag={:?}) — needs a content pot, trying ANDROID_VR",

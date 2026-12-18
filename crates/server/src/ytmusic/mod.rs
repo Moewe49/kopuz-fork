@@ -40,6 +40,7 @@ pub mod cookies;
 pub mod decipher;
 pub mod discover;
 pub mod explicit;
+mod gvs_pot;
 pub mod innertube;
 pub mod isolated_profile;
 pub mod lyrics;
