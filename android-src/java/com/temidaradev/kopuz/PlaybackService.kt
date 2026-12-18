@@ -465,6 +465,7 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
+        @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
         private fun newFader(context: Context): ExoPlayer {
             val f = ExoPlayer.Builder(context)
                 .setAudioAttributes(
