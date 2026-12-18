@@ -1,3 +1,26 @@
+# HANDOFF – fix/android-playback-stuck: Android spielt nicht (0:00), UI-Freeze, Crossfade (2026-12-18)
+
+Basis: origin/master 0.7.139 (cfaa6ea4). Geraet: Pixel per USB (`C:/Users/nikla/platform-tools/adb.exe -s 67291FDDV003HX`).
+Befunde live: (a) Play auf beim Start wiederhergestellte Queue -> kein `[exo]`-Befehl, ExoPlayer leer; (b) YouTube bot-checkt
+VISIONOS ("Sign in to confirm you're not a bot") -> WEB_REMIX-Decipher-Fallback -> ExoPlayer 403 (WebM-Cues am Dateiende);
+(c) UI-Freeze: __events in ~5 ms beantwortet, aber 0 Edit-Frames (dioxus-desktop wartet auf Edit-Ack, edits.rs/webview.rs:563);
+(d) Crossfade: Handy-config `crossfade_seconds = 0` (Desktop 6) -> am Handy in Einstellungen setzen.
+Analyse-Swarm (4 Sonnet + 4 Verifier) bestaetigt (a),(c), Album-Hero-Bug.
+
+| ID | Ziel | Dateien | Wer | Status | Abnahme |
+|----|------|---------|-----|--------|---------|
+| A1 | resume() ohne ExoPlayer-Session startet Titel an gespeicherter Position | hooks/src/use_player_controller.rs, android_exo.rs | Claude | fertig 759ba879 | Geraet: App neu starten, Mini-Play -> `[exo] fast-start`, Position laeuft |
+| A2 | linearOnly-Items: Matroska ohne Cue-Seek + UA | android_exo.rs, PlaybackService.kt | Claude | fertig 759ba879 | Geraet bei Bot-Check: kein 403, Song laeuft |
+| A3 | Edit-Ack immer senden (rAF/250 ms, finally) | kopuz/src/main.rs ANDROID_INPUT_FILTER | Claude | fertig 759ba879; live per CDP mit simulierter Exception geprueft | logcat `[kopuz] edit batch failed` statt Freeze |
+| A4 | Hero "Start listening" sucht Server-Alben in jellyfin_tracks | kopuz/src/main.rs on_play_album | Claude | fertig 759ba879 | Geraet |
+| A5 | Crossfade-Wert pro play neu senden + Log im Service | android_exo.rs, PlaybackService.kt | Claude | fertig 759ba879 | logcat `KopuzPlayback: crossfade N ms` |
+| CI | APK bauen (mobile.yml workflow_dispatch) und per adb installieren | – | Claude | laeuft | Run 50338611882 |
+| OFFEN | Seek innerhalb linearOnly-Streams (deep range 403) nicht moeglich; welche Edit-Exception den Freeze ausloest (nach A3 im logcat sichtbar); Albumseite zeigt "0 songs" fuer YT-Hero-Album | – | – | offen | – |
+
+Nicht committet (fremder WIP, unveraendert gelassen): crates/server/src/ytmusic/player.rs `tail_unreachable`.
+
+---
+
 # HANDOFF – Stand 2026-12-12 abends (r14 gemergt, r15 vor PR)
 
 r14 (feat/player-features-r14) ist als PR #21 nach master gemergt (CI gruen). Vorher Review-Fixes: Shortcuts in
