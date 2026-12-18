@@ -433,8 +433,10 @@ class PlaybackService : MediaSessionService() {
         private const val FADE_TICK_MS = 50L
         /** Prepare the fader this long before the fade, so its tail is buffered. */
         private const val FADER_PREPARE_LEAD_MS = 5_000L
-        /** Start the (silent) fader this long before its tail begins: covers its audio start-up. */
-        private const val FADER_START_LEAD_MS = 250L
+        /** Start the (silent) fader this long before its tail begins: covers its audio
+         *  start-up. Learned from the last swap; starts at 250 ms. */
+        private var faderLeadMs = 250L
+        private const val FADER_MAX_LEAD_MS = 500L
         /** Swap anyway if the fader never reports advancing audio (should not happen). */
         private const val FADER_AUDIBLE_TIMEOUT_MS = 1_000L
 
@@ -521,9 +523,24 @@ class PlaybackService : MediaSessionService() {
                 // otherwise the outgoing song would drop out for the fader's start-up time
                 // (a short "pause", then both songs).
                 val waited = android.os.SystemClock.elapsedRealtime() - faderStartedAt
-                if (faderAudible || (ready0.isPlaying && waited >= FADER_AUDIBLE_TIMEOUT_MS)) {
+                val timedOut = waited >= FADER_AUDIBLE_TIMEOUT_MS
+                // The queue lost its next item meanwhile (trim / shuffle), or the fader
+                // stalled (buffering, error): give up and let the song end naturally.
+                // faderForIndex stays set so the same tail is not prepared again.
+                if (!p.hasNextMediaItem() || (timedOut && !ready0.isPlaying)) {
+                    Log.i(TAG, "crossfade skipped (next=${p.hasNextMediaItem()}, fader state ${ready0.playbackState})")
+                    val idx = faderForIndex
+                    releaseFader()
+                    faderForIndex = idx
+                    return
+                }
+                if (faderAudible || timedOut) {
                     Log.i(TAG, "crossfade swap after ${waited} ms (audible=$faderAudible), " +
                         "main ${p.currentPosition}/${p.duration}, fader ${ready0.currentPosition}")
+                    // Next time start the fader just as early as its audio really needs.
+                    if (faderAudible) {
+                        faderLeadMs = (waited + FADE_TICK_MS).coerceIn(FADE_TICK_MS, FADER_MAX_LEAD_MS)
+                    }
                     faderStarting = false
                     val tail = (p.duration - ready0.currentPosition).coerceAtLeast(1L)
                     fadeLenMs = minOf(crossfadeMs.toLong(), tail)
@@ -560,7 +577,7 @@ class PlaybackService : MediaSessionService() {
                 return
             }
             val ready = fader
-            if (remaining <= cf + FADER_START_LEAD_MS && ready != null && faderForIndex == idx &&
+            if (remaining <= cf + faderLeadMs && ready != null && faderForIndex == idx &&
                 ready.playbackState == Player.STATE_READY
             ) {
                 // Already positioned at (duration - crossfade) and buffered: start it
