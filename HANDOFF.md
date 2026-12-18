@@ -28,6 +28,9 @@ Nachtrag 18:25 (Messung statt Annahme):
 | A6 | Crossfade-"Stopper": Swap wartete auf isPlaying (sofort true) -> ~70 ms kein AudioTrack bei Laenge-Crossfade. Jetzt onAudioPositionAdvancing + 1 s Fallback, gelernter Vorlauf, Abbruch bei fehlendem Next/haengendem Fader | PlaybackService.kt | Claude | fertig, CI gruen; Messung am Geraet offen (braucht spielbare Songs) | logcat `crossfade swap after N ms (audible=true)` |
 | A7 | Fehler unterbricht Look-ahead-Refill (vorher 15 s bei 0:00), auch Transition-Refill im selben Batch | android_exo.rs, systemint/android.rs | Claude | 1. Teil am Geraet bestaetigt (25 ms), 2. Teil CI 50347441264 | logcat `refill ... cut short` |
 | A8 | Diagnose: 403-Details im logcat; url_probe nimmt Account-Datei | PlaybackService.kt, server/examples/url_probe.rs | Claude | fertig | – |
+| A9 | GVS-PO-Token (video-gebunden, vorhandener BotGuard-Minter) an non-Premium-WEB_REMIX-URL, nur bei bedientem letztem Byte | server/src/ytmusic/gvs_pot.rs, player.rs decipher_attempt | Claude | fertig + am Geraet MIT VPN bestaetigt: alle Pots akzeptiert, Song spielt, Seek auf 1:52 ok | logcat `GVS pot accepted (tail served)` |
+| A10 | Crossfade am Geraet: Swap bei 126,6/132,1 s ohne Audio-Luecke; kalter Fader braucht ~710 ms -> Startvorlauf 750 ms, Max 1,5 s | PlaybackService.kt | Claude | CI 50353469979 | logcat `crossfade swap after N ms` |
+| OFFEN | Nach App-Start: erster Song (fast-start, idx 33, AAC/itag 140?) endete nach ~10 s (441008 Frames), danach STOPPED; Mini-Play tat nichts (resume() bei aktiver Session, aber Exo ENDED/IDLE). Verdacht Head-Cache (256 KB) mit falscher Laenge. Repro: App force-stop, starten, Mini-Play. Ended-Event wartet ebenfalls hinter Refill (wie A7, nur fuer Error geloest). A2-Linear-Code (Cue-Seek aus) ist nach A9 praktisch tot -> Rueckbau pruefen. | – | – | offen | – |
 
 ---
 
