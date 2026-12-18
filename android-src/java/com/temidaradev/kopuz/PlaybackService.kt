@@ -39,10 +39,6 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.extractor.DefaultExtractorsFactory
-import androidx.media3.extractor.Extractor
-import androidx.media3.extractor.ExtractorsFactory
-import androidx.media3.extractor.mkv.MatroskaExtractor
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.MediaStyleNotificationHelper
@@ -114,7 +110,7 @@ class PlaybackService : MediaSessionService() {
             // slept and playback stopped after a few songs. Needs WAKE_LOCK
             // (declared in the manifest).
             .setWakeMode(C.WAKE_MODE_NETWORK)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(cachingDataSourceFactory(this), LinearAwareExtractorsFactory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(cachingDataSourceFactory(this)))
             .build()
 
         player.addListener(object : Player.Listener {
@@ -481,7 +477,7 @@ class PlaybackService : MediaSessionService() {
                     /* handleAudioFocus = */ false
                 )
                 .setWakeMode(C.WAKE_MODE_NETWORK)
-                .setMediaSourceFactory(DefaultMediaSourceFactory(cachingDataSourceFactory(context), LinearAwareExtractorsFactory))
+                .setMediaSourceFactory(DefaultMediaSourceFactory(cachingDataSourceFactory(context)))
                 .build()
             // isPlaying turns true the moment playWhenReady is set on a READY player,
             // long before its AudioTrack plays anything. Swapping on isPlaying left
@@ -600,12 +596,9 @@ class PlaybackService : MediaSessionService() {
         fun cmdPlay(context: Context, itemsJson: String, startIndex: Int, positionMs: Long) {
             val items = parseItems(itemsJson)
             ensureStarted(context)
-            // A front-only stream cannot start mid-file (deep range -> 403): from the top.
-            val startUrl = items.getOrNull(startIndex)?.localConfiguration?.uri?.toString()
-            val startMs = if (startUrl != null && isLinearStream(startUrl)) 0L else positionMs.coerceAtLeast(0)
             onPlayer { p ->
                 cancelCrossfade(p)
-                p.setMediaItems(items, startIndex, startMs)
+                p.setMediaItems(items, startIndex, positionMs.coerceAtLeast(0))
                 p.prepare()
                 p.playWhenReady = true
                 prefetchUpcoming(p)
@@ -763,13 +756,12 @@ class PlaybackService : MediaSessionService() {
             while (c != null && c !is HttpDataSource.InvalidResponseCodeException) c = c.cause
             val e = c as? HttpDataSource.InvalidResponseCodeException ?: return
             val spec = e.dataSpec
-            val url = spec.uri.toString()
             val headers = spec.httpRequestHeaders.entries.joinToString { (k, v) ->
                 if (k.equals("User-Agent", true)) "$k=${v.take(40)}" else "$k=$v"
             }
             val body = e.responseBody.decodeToString().take(160).replace('\n', ' ')
             Log.w(TAG, "http ${e.responseCode} host=${spec.uri.host} pos=${spec.position} " +
-                "len=${spec.length} linear=${isLinearStream(url)} key=${spec.key != null} " +
+                "len=${spec.length} key=${spec.key != null} " +
                 "headers=[$headers] body=\"$body\"")
         }
 
@@ -789,15 +781,7 @@ class PlaybackService : MediaSessionService() {
         @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
         private fun rangedDataSourceFactory(context: Context): DataSource.Factory {
             val upstream = DefaultDataSource.Factory(context, DefaultHttpDataSource.Factory())
-            return ResolvingDataSource.Factory(upstream) { spec -> withOpenRange(withLinearUserAgent(spec)) }
-        }
-
-        /** Sends the resolving client's User-Agent to a front-only stream (see [linearStreams]). */
-        @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
-        private fun withLinearUserAgent(spec: DataSpec): DataSpec {
-            val ua = linearUserAgent(spec.uri.toString()) ?: return spec
-            if (ua.isEmpty() || spec.httpRequestHeaders.containsKey("User-Agent")) return spec
-            return spec.withAdditionalHeaders(mapOf("User-Agent" to ua))
+            return ResolvingDataSource.Factory(upstream) { spec -> withOpenRange(spec) }
         }
 
         @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
@@ -965,35 +949,6 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
-        /**
-         * googlevideo URLs that only serve from the front (the non-Premium decipher
-         * fallback: deep byte ranges get 403), mapped to the User-Agent of the client
-         * that resolved them. Bounded: URLs expire anyway, old ones just fall out.
-         */
-        private val linearStreams = object : LinkedHashMap<String, String>(64, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) =
-                size > 256
-        }
-
-        /**
-         * Key that survives a googlevideo redirect (which may change host and some
-         * parameters): the stream's `id` and `itag`. Falls back to the whole URL.
-         */
-        private fun linearKey(url: String): String = try {
-            val uri = Uri.parse(url)
-            val id = uri.getQueryParameter("id")
-            val itag = uri.getQueryParameter("itag")
-            if (id.isNullOrEmpty() || itag.isNullOrEmpty()) url else "$id/$itag"
-        } catch (_: Exception) {
-            url
-        }
-
-        fun isLinearStream(url: String): Boolean =
-            synchronized(linearStreams) { linearStreams.containsKey(linearKey(url)) }
-
-        private fun linearUserAgent(url: String): String? =
-            synchronized(linearStreams) { linearStreams[linearKey(url)] }
-
         private fun parseItems(json: String): List<MediaItem> {
             val out = ArrayList<MediaItem>()
             try {
@@ -1002,9 +957,6 @@ class PlaybackService : MediaSessionService() {
                     val o = arr.getJSONObject(i)
                     val url = o.optString("url")
                     if (url.isEmpty()) continue
-                    if (o.optBoolean("linearOnly", false)) {
-                        synchronized(linearStreams) { linearStreams[linearKey(url)] = o.optString("userAgent") }
-                    }
                     val metaBuilder = MediaMetadata.Builder()
                         .setTitle(o.optString("title"))
                         .setArtist(o.optString("artist"))
@@ -1034,28 +986,6 @@ class PlaybackService : MediaSessionService() {
             return out
         }
     }
-}
-
-/**
- * Extractors for the player. A front-only stream ([PlaybackService.isLinearStream])
- * gets a WebM extractor that does NOT jump to the Cues at the end of the file:
- * googlevideo answers that deep range with 403 and the track never starts. Such a
- * track plays front to back and is not seekable; everything else is untouched.
- */
-@androidx.annotation.OptIn(markerClass = [UnstableApi::class])
-private object LinearAwareExtractorsFactory : ExtractorsFactory {
-    private val normal = DefaultExtractorsFactory()
-    private val linear = DefaultExtractorsFactory()
-        .setMatroskaExtractorFlags(MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES)
-
-    override fun createExtractors(): Array<Extractor> = normal.createExtractors()
-
-    override fun createExtractors(uri: Uri, responseHeaders: Map<String, List<String>>): Array<Extractor> =
-        if (PlaybackService.isLinearStream(uri.toString())) {
-            linear.createExtractors(uri, responseHeaders)
-        } else {
-            normal.createExtractors(uri, responseHeaders)
-        }
 }
 
 /**

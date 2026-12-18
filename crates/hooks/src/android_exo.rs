@@ -637,8 +637,6 @@ async fn resolve_item(
     let mut local_file: Option<String> = None;
     // Stable ExoPlayer cache key (URLs expire); only YT Music streams are cached.
     let mut cache_key = String::new();
-    // Set for googlevideo URLs that only serve from the front (see below).
-    let mut linear: Option<String> = None;
     let url = if let Some(local) = downloaded {
         local_file = Some(local.clone());
         format!("file://{local}")
@@ -653,15 +651,6 @@ async fn resolve_item(
                 // upstream at the head's end (256 KiB in) — a deep range.
                 if let (Some(itag), true) = (info.itag, info.deep_range_safe) {
                     cache_key = format!("yt:{vid}:{itag}");
-                }
-                // The decipher fallback 403s any byte range deep in the file, and
-                // ExoPlayer's WebM extractor jumps to the Cues at the very end
-                // before the first note: the track sat at 0:00 and failed with
-                // "Response code: 403" (Pixel, 2026-12-18, while YouTube bot-checked
-                // VISIONOS). The service reads such URLs front to back, with the
-                // resolving client's User-Agent.
-                if !info.deep_range_safe {
-                    linear = Some(info.user_agent.clone());
                 }
                 info.url
             }
@@ -699,10 +688,6 @@ async fn resolve_item(
     });
     if let Some(gain) = gain {
         item["gain"] = serde_json::json!(gain);
-    }
-    if let Some(user_agent) = linear {
-        item["linearOnly"] = serde_json::json!(true);
-        item["userAgent"] = serde_json::json!(user_agent);
     }
     Some(item)
 }
