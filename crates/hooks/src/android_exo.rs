@@ -1771,7 +1771,7 @@ pub fn play(
     clear_stall_retry();
     forget_radio_for_old_queue();
     NEEDS_RELOAD.store(false, Ordering::Release);
-    SESSION_ACTIVE.store(true, Ordering::Release);
+    let had_session = SESSION_ACTIVE.swap(true, Ordering::AcqRel);
     REPLACE_PENDING.store(false, Ordering::Release);
     // Events still queued describe the OLD playlist: their mediaIds would be
     // read against the new mirror (by the engine and by `apply_live_ui`) and
@@ -1790,12 +1790,13 @@ pub fn play(
     DURATION_MS.store(0, Ordering::Release);
     // Stop the OLD track instantly so it doesn't keep playing (and the timer
     // resets) while the new one resolves (~seconds). cmdPlay repopulates it.
-    if position_ms <= 0 {
+    if position_ms <= 0 || had_session {
         set_position_ms(0);
         systemint::exo_clear();
-    } else {
-        // Resuming a restored queue: show the saved position, not 0:00, while
-        // the stream resolves.
+    }
+    if position_ms > 0 {
+        // Starting at a saved position (restored queue, jam join): show it, not
+        // 0:00, while the stream resolves.
         set_position_ms(position_ms);
     }
     send_cmd(Cmd::PlayFrom { position_ms });

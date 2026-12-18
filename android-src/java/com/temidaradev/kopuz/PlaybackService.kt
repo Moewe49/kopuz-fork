@@ -552,9 +552,12 @@ class PlaybackService : MediaSessionService() {
         fun cmdPlay(context: Context, itemsJson: String, startIndex: Int, positionMs: Long) {
             val items = parseItems(itemsJson)
             ensureStarted(context)
+            // A front-only stream cannot start mid-file (deep range -> 403): from the top.
+            val startUrl = items.getOrNull(startIndex)?.localConfiguration?.uri?.toString()
+            val startMs = if (startUrl != null && isLinearStream(startUrl)) 0L else positionMs.coerceAtLeast(0)
             onPlayer { p ->
                 cancelCrossfade(p)
-                p.setMediaItems(items, startIndex, positionMs.coerceAtLeast(0))
+                p.setMediaItems(items, startIndex, startMs)
                 p.prepare()
                 p.playWhenReady = true
                 prefetchUpcoming(p)
@@ -907,9 +910,24 @@ class PlaybackService : MediaSessionService() {
                 size > 256
         }
 
-        fun isLinearStream(url: String): Boolean = synchronized(linearStreams) { linearStreams.containsKey(url) }
+        /**
+         * Key that survives a googlevideo redirect (which may change host and some
+         * parameters): the stream's `id` and `itag`. Falls back to the whole URL.
+         */
+        private fun linearKey(url: String): String = try {
+            val uri = Uri.parse(url)
+            val id = uri.getQueryParameter("id")
+            val itag = uri.getQueryParameter("itag")
+            if (id.isNullOrEmpty() || itag.isNullOrEmpty()) url else "$id/$itag"
+        } catch (_: Exception) {
+            url
+        }
 
-        private fun linearUserAgent(url: String): String? = synchronized(linearStreams) { linearStreams[url] }
+        fun isLinearStream(url: String): Boolean =
+            synchronized(linearStreams) { linearStreams.containsKey(linearKey(url)) }
+
+        private fun linearUserAgent(url: String): String? =
+            synchronized(linearStreams) { linearStreams[linearKey(url)] }
 
         private fun parseItems(json: String): List<MediaItem> {
             val out = ArrayList<MediaItem>()
@@ -920,7 +938,7 @@ class PlaybackService : MediaSessionService() {
                     val url = o.optString("url")
                     if (url.isEmpty()) continue
                     if (o.optBoolean("linearOnly", false)) {
-                        synchronized(linearStreams) { linearStreams[url] = o.optString("userAgent") }
+                        synchronized(linearStreams) { linearStreams[linearKey(url)] = o.optString("userAgent") }
                     }
                     val metaBuilder = MediaMetadata.Builder()
                         .setTitle(o.optString("title"))
