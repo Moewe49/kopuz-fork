@@ -436,9 +436,9 @@ class PlaybackService : MediaSessionService() {
         /** Prepare the fader this long before the fade, so its tail is buffered. */
         private const val FADER_PREPARE_LEAD_MS = 5_000L
         /** Start the (silent) fader this long before its tail begins: covers its audio
-         *  start-up. Learned from the last swap; starts at 250 ms. */
-        private var faderLeadMs = 250L
-        private const val FADER_MAX_LEAD_MS = 500L
+         *  start-up. Learned from the last swap; starts at 750 ms (measured: a cold fader needed ~710 ms). */
+        private var faderLeadMs = 750L
+        private const val FADER_MAX_LEAD_MS = 1_500L
         /** Swap anyway if the fader never reports advancing audio (should not happen). */
         private const val FADER_AUDIBLE_TIMEOUT_MS = 1_000L
 
