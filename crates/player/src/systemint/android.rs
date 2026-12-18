@@ -1040,6 +1040,16 @@ pub fn peek_exo_ui() -> (Option<String>, Option<(bool, i64, i64)>) {
     (media, state)
 }
 
+/// Whether an unhandled playback error is queued. The engine checks this while
+/// it fills its look-ahead window (tens of seconds), so a failed current track
+/// is handled at once instead of after the whole pass.
+pub fn exo_error_queued() -> bool {
+    EXO_EVENTS
+        .lock()
+        .map(|v| v.iter().any(|e| matches!(e, ExoEvent::Error { .. })))
+        .unwrap_or(false)
+}
+
 /// Drain the pending ExoPlayer events. Called by the hooks driver loop.
 pub fn take_exo_events() -> Vec<ExoEvent> {
     EXO_EVENTS

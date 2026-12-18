@@ -758,11 +758,19 @@ async fn refill_window(from: usize, to: usize, cookies: &Option<String>, flush: 
             tokio::select! {
                 _ = tokio::time::sleep(pause) => {}
                 _ = queue_replaced(gen_at_start) => {}
+                _ = error_queued() => {}
             }
         }
         if QUEUE_GEN.load(Ordering::Acquire) != gen_at_start {
             eprintln!("[exo] refill {from}..={to} abandoned — queue changed");
             return;
+        }
+        // The playing track failed: stop here so the engine loop handles the
+        // error now (re-resolve / skip) instead of after the rest of the pass —
+        // measured 15 s of a dead track at 0:00 behind a 20-slot window.
+        if systemint::exo_error_queued() {
+            eprintln!("[exo] refill {from}..={to} cut short — playback error queued");
+            break;
         }
         let wave_end = to.min(i + RESOLVE_CONCURRENCY - 1);
         let wave = wave_tracks(i, wave_end);
@@ -776,6 +784,10 @@ async fn refill_window(from: usize, to: usize, cookies: &Option<String>, flush: 
             _ = queue_replaced(gen_at_start) => {
                 eprintln!("[exo] refill {from}..={to} abandoned mid-resolve — queue changed");
                 return;
+            }
+            _ = error_queued() => {
+                eprintln!("[exo] refill {from}..={to} cut short mid-resolve — playback error queued");
+                break;
             }
         };
         // The resolves took seconds; the queue may have changed underneath them.
@@ -802,6 +814,14 @@ async fn refill_window(from: usize, to: usize, cookies: &Option<String>, flush: 
 /// play command is not stuck behind a window that no longer matters.
 async fn queue_replaced(generation: u64) {
     while QUEUE_GEN.load(Ordering::Acquire) == generation {
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+}
+
+/// Resolves once ExoPlayer has reported a playback error that the engine has not
+/// handled yet (checked every 25 ms), like [`queue_replaced`].
+async fn error_queued() {
+    while !systemint::exo_error_queued() {
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }
 }

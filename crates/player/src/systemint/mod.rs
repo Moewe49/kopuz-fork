@@ -24,7 +24,7 @@ mod android;
 
 #[cfg(target_os = "android")]
 pub use android::{
-    ExoEvent, SystemEvent, exo_clear, exo_next, exo_pause, exo_play, exo_position, exo_prev,
+    ExoEvent, SystemEvent, exo_clear, exo_error_queued, exo_next, exo_pause, exo_play, exo_position, exo_prev,
     exo_replace_upcoming, exo_resume, exo_seek, exo_set_crossfade, exo_set_pause_at_end,
     exo_set_upcoming, exo_set_volume, exo_stop, exo_trim_upcoming_from, get_android_music_dir,
     get_files_dir, init, install_apk, move_task_to_back, peek_exo_ui, request_permissions,
