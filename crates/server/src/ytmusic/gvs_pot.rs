@@ -39,14 +39,15 @@ pub(crate) fn with_pot_param(url: &str, pot: &str) -> String {
 
 /// What googlevideo said to a request for the last byte of the stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TailProbe {
+pub(crate) enum TailProbe {
     Served,
     Refused,
     /// Network error, timeout or an unexpected status: proves nothing.
     Unknown,
 }
 
-async fn probe_tail(url: &str, user_agent: &str, content_length: u64) -> TailProbe {
+/// Asks googlevideo for the last byte of a stream of `content_length` bytes.
+pub(crate) async fn probe_tail(url: &str, user_agent: &str, content_length: u64) -> TailProbe {
     let last = content_length - 1;
     let resp = innertube::http_client()
         .get(url)
