@@ -472,9 +472,21 @@ fn engine_tx() -> &'static Sender<Cmd> {
                         while let Ok(cmd) = rx.try_recv() {
                             handle_cmd(cmd).await;
                         }
-                        for ev in coalesce_events(systemint::take_exo_events()) {
+                        let events = coalesce_events(systemint::take_exo_events());
+                        // A transition handled before the batch's error must not
+                        // start a full refill first (measured 13 s at 0:00).
+                        ERROR_IN_BATCH.store(
+                            events.iter().any(|e| matches!(e, ExoEvent::Error { .. })),
+                            Ordering::Release,
+                        );
+                        for ev in events {
+                            let is_error = matches!(ev, ExoEvent::Error { .. });
+                            if is_error {
+                                ERROR_IN_BATCH.store(false, Ordering::Release);
+                            }
                             handle_event(ev).await;
                         }
+                        ERROR_IN_BATCH.store(false, Ordering::Release);
                         // Playback stalled because nothing would resolve (almost
                         // always: the app was backgrounded, so the minter/decipher
                         // WebViews were suspended). Try again — when the app comes
@@ -768,7 +780,7 @@ async fn refill_window(from: usize, to: usize, cookies: &Option<String>, flush: 
         // The playing track failed: stop here so the engine loop handles the
         // error now (re-resolve / skip) instead of after the rest of the pass —
         // measured 15 s of a dead track at 0:00 behind a 20-slot window.
-        if systemint::exo_error_queued() {
+        if error_pending() {
             eprintln!("[exo] refill {from}..={to} cut short — playback error queued");
             break;
         }
@@ -818,10 +830,20 @@ async fn queue_replaced(generation: u64) {
     }
 }
 
+/// The engine loop drained an error with this batch of events and has not
+/// handled it yet (it handles the batch's transition first).
+static ERROR_IN_BATCH: AtomicBool = AtomicBool::new(false);
+
+/// An ExoPlayer playback error is waiting for the engine: still queued, or
+/// drained with the batch being handled.
+fn error_pending() -> bool {
+    ERROR_IN_BATCH.load(Ordering::Acquire) || systemint::exo_error_queued()
+}
+
 /// Resolves once ExoPlayer has reported a playback error that the engine has not
 /// handled yet (checked every 25 ms), like [`queue_replaced`].
 async fn error_queued() {
-    while !systemint::exo_error_queued() {
+    while !error_pending() {
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }
 }
