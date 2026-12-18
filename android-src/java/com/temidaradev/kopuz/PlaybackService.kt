@@ -37,6 +37,10 @@ import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.Extractor
+import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.mkv.MatroskaExtractor
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.MediaStyleNotificationHelper
@@ -108,7 +112,7 @@ class PlaybackService : MediaSessionService() {
             // slept and playback stopped after a few songs. Needs WAKE_LOCK
             // (declared in the manifest).
             .setWakeMode(C.WAKE_MODE_NETWORK)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(cachingDataSourceFactory(this)))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(cachingDataSourceFactory(this), LinearAwareExtractorsFactory))
             .build()
 
         player.addListener(object : Player.Listener {
@@ -428,7 +432,9 @@ class PlaybackService : MediaSessionService() {
         private const val FADER_START_LEAD_MS = 250L
 
         @JvmStatic fun cmdSetCrossfade(ms: Int) {
-            crossfadeMs = ms.coerceIn(0, 12_000)
+            val next = ms.coerceIn(0, 12_000)
+            if (next != crossfadeMs) Log.i(TAG, "crossfade ${next} ms")
+            crossfadeMs = next
             if (crossfadeMs == 0) onPlayer { cancelCrossfade(it) }
         }
 
@@ -461,7 +467,7 @@ class PlaybackService : MediaSessionService() {
                     /* handleAudioFocus = */ false
                 )
                 .setWakeMode(C.WAKE_MODE_NETWORK)
-                .setMediaSourceFactory(DefaultMediaSourceFactory(cachingDataSourceFactory(context)))
+                .setMediaSourceFactory(DefaultMediaSourceFactory(cachingDataSourceFactory(context), LinearAwareExtractorsFactory))
                 .build()
 
         /** One 50 ms step: prepare the fader, start the fade, or ramp the volumes. */
@@ -715,7 +721,15 @@ class PlaybackService : MediaSessionService() {
         @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
         private fun rangedDataSourceFactory(context: Context): DataSource.Factory {
             val upstream = DefaultDataSource.Factory(context, DefaultHttpDataSource.Factory())
-            return ResolvingDataSource.Factory(upstream) { spec -> withOpenRange(spec) }
+            return ResolvingDataSource.Factory(upstream) { spec -> withOpenRange(withLinearUserAgent(spec)) }
+        }
+
+        /** Sends the resolving client's User-Agent to a front-only stream (see [linearStreams]). */
+        @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
+        private fun withLinearUserAgent(spec: DataSpec): DataSpec {
+            val ua = linearUserAgent(spec.uri.toString()) ?: return spec
+            if (ua.isEmpty() || spec.httpRequestHeaders.containsKey("User-Agent")) return spec
+            return spec.withAdditionalHeaders(mapOf("User-Agent" to ua))
         }
 
         @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
@@ -883,6 +897,20 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
+        /**
+         * googlevideo URLs that only serve from the front (the non-Premium decipher
+         * fallback: deep byte ranges get 403), mapped to the User-Agent of the client
+         * that resolved them. Bounded: URLs expire anyway, old ones just fall out.
+         */
+        private val linearStreams = object : LinkedHashMap<String, String>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) =
+                size > 256
+        }
+
+        fun isLinearStream(url: String): Boolean = synchronized(linearStreams) { linearStreams.containsKey(url) }
+
+        private fun linearUserAgent(url: String): String? = synchronized(linearStreams) { linearStreams[url] }
+
         private fun parseItems(json: String): List<MediaItem> {
             val out = ArrayList<MediaItem>()
             try {
@@ -891,6 +919,9 @@ class PlaybackService : MediaSessionService() {
                     val o = arr.getJSONObject(i)
                     val url = o.optString("url")
                     if (url.isEmpty()) continue
+                    if (o.optBoolean("linearOnly", false)) {
+                        synchronized(linearStreams) { linearStreams[url] = o.optString("userAgent") }
+                    }
                     val metaBuilder = MediaMetadata.Builder()
                         .setTitle(o.optString("title"))
                         .setArtist(o.optString("artist"))
@@ -920,6 +951,28 @@ class PlaybackService : MediaSessionService() {
             return out
         }
     }
+}
+
+/**
+ * Extractors for the player. A front-only stream ([PlaybackService.isLinearStream])
+ * gets a WebM extractor that does NOT jump to the Cues at the end of the file:
+ * googlevideo answers that deep range with 403 and the track never starts. Such a
+ * track plays front to back and is not seekable; everything else is untouched.
+ */
+@androidx.annotation.OptIn(markerClass = [UnstableApi::class])
+private object LinearAwareExtractorsFactory : ExtractorsFactory {
+    private val normal = DefaultExtractorsFactory()
+    private val linear = DefaultExtractorsFactory()
+        .setMatroskaExtractorFlags(MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES)
+
+    override fun createExtractors(): Array<Extractor> = normal.createExtractors()
+
+    override fun createExtractors(uri: Uri, responseHeaders: Map<String, List<String>>): Array<Extractor> =
+        if (PlaybackService.isLinearStream(uri.toString())) {
+            linear.createExtractors(uri, responseHeaders)
+        } else {
+            normal.createExtractors(uri, responseHeaders)
+        }
 }
 
 /**

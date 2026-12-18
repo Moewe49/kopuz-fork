@@ -357,7 +357,6 @@ impl PlayerController {
         }
     }
 
-    #[cfg(not(target_os = "android"))]
     fn pending_resume_seek(&self, track: &Track) -> (Option<u64>, bool) {
         let pending = self.pending_resume.read().clone();
         let restore_seek_secs = pending.as_ref().and_then(|pending| {
@@ -1321,9 +1320,13 @@ impl PlayerController {
     pub fn resume(&mut self) {
         #[cfg(target_os = "android")]
         {
-            // The engine was cleared (current track removed from the queue):
-            // load the track now at the current position instead of resuming.
-            if crate::android_exo::take_needs_reload() {
+            // The engine holds no playlist: it was cleared (current track removed
+            // from the queue), or nothing was started since launch and the queue was
+            // only restored from disk. A bare resume would set playWhenReady on an
+            // empty ExoPlayer: the UI shows "playing" at 0:00 and nothing sounds.
+            // Load the current track instead (at its restored position).
+            let needs_reload = crate::android_exo::take_needs_reload();
+            if needs_reload || !crate::android_exo::session_active() {
                 let idx = *self.current_queue_index.peek();
                 if self.get_track_at(idx).is_some() {
                     self.play_track_no_history(idx);
@@ -1621,15 +1624,22 @@ impl PlayerController {
         let offline = self.config.peek().offline_tracks.clone();
         // Let the engine start end-of-queue autoradio itself (works backgrounded).
         crate::android_exo::set_autoradio(self.config.peek().autoradio);
+        // A queue restored at launch resumes where it was left, like on desktop.
+        let (resume_secs, had_pending) = self.pending_resume_seek(track);
+        if had_pending {
+            self.clear_pending_resume();
+        }
+        let start_secs = resume_secs.unwrap_or(0);
         self.current_queue_index.set(idx);
-        self.hydrate_current_track_metadata(idx, 0);
+        self.hydrate_current_track_metadata(idx, start_secs);
         let cover = self.cover_url_for_track(track);
         self.current_song_cover_url.set(cover);
-        self.current_song_progress.set(0);
+        self.current_song_progress.set(start_secs);
         self.is_playing.set(true);
         self.is_loading.set(true);
         self.skip_in_progress.set(false);
-        crate::android_exo::play(tracks, idx, cookies, offline, 0);
+        let position_ms = i64::try_from(start_secs.saturating_mul(1000)).unwrap_or(0);
+        crate::android_exo::play(tracks, idx, cookies, offline, position_ms);
     }
 
     /// ExoPlayer auto-advanced to play-order index `idx` — sync the UI without

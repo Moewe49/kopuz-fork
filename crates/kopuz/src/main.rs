@@ -965,6 +965,15 @@ fn sweep_update_leftovers() {
 ///   `touchend` of every tap. Clicks and everything else stay synchronous.
 ///   If a future Dioxus no longer exposes `window.interpreter` the hook simply
 ///   never fires and events go the normal way.
+/// - Every edit batch is acknowledged, always. dioxus-desktop stops running the
+///   VirtualDom until the WebView confirms the last batch over the edits
+///   websocket, and stock Dioxus confirms only from a `requestAnimationFrame`
+///   callback *after* applying it. One edit that throws (or a frame that never
+///   comes) therefore froze the whole UI for good: taps still reached Rust in
+///   ~5 ms, but nothing ever rendered again (seen on a Pixel, 0.7.139). The
+///   batch is now applied on the next frame or after 250 ms, whichever comes
+///   first, and confirmed in a `finally`; a throwing edit is logged
+///   (`[kopuz] edit batch failed`, visible in logcat) instead of killing the UI.
 ///
 /// Runs from `<head>`, before the interpreter registers its listeners, and
 /// again on any WebView reload.
@@ -1016,6 +1025,29 @@ const ANDROID_INPUT_FILTER: &str = r#"<script>
       return orig.apply(this, arguments);
     };
     ip.__kzAsyncTouch = true;
+
+    if (typeof ip.rafEdits === "function" && typeof ip.flushQueuedBytes === "function" &&
+        typeof ip.markEditsFinished === "function" && !ip.headless) {
+      ip.rafEdits = function (bytes) {
+        var self = this, done = false;
+        self.enqueueBytes(bytes);
+        function finish() {
+          if (done) return;
+          done = true;
+          try {
+            self.flushQueuedBytes();
+          } catch (err) {
+            console.error("[kopuz] edit batch failed: " + (err && err.stack || err));
+          } finally {
+            try { self.markEditsFinished(); } catch (err2) {
+              console.error("[kopuz] edit ack failed: " + err2);
+            }
+          }
+        }
+        requestAnimationFrame(finish);
+        setTimeout(finish, 250);
+      };
+    }
   }
   var current;
   try {
@@ -4586,12 +4618,24 @@ fn App() -> Element {
                                 on_play_album: move |id: String| {
                                     selected_album_id.set(id.clone());
 
-                                    let lib = library.peek();
-                                    let is_jelly = id.starts_with("jellyfin:");
-                                    let mut tracks: Vec<reader::Track> = if is_jelly {
-                                        lib.jellyfin_tracks.iter().filter(|t| t.album_id == id).cloned().collect()
-                                    } else {
-                                        lib.tracks.iter().filter(|t| t.album_id == id).cloned().collect()
+                                    // Server albums (Jellyfin, Subsonic, YouTube Music) all
+                                    // live in `jellyfin_tracks`, but only Jellyfin ids carry
+                                    // a "jellyfin:" prefix. Picking the store by that prefix
+                                    // sent a YouTube Music hero album to the local library:
+                                    // "Start listening" queued nothing. Look in both.
+                                    let mut tracks: Vec<reader::Track> = {
+                                        let lib = library.peek();
+                                        let server: Vec<reader::Track> = lib
+                                            .jellyfin_tracks
+                                            .iter()
+                                            .filter(|t| t.album_id == id)
+                                            .cloned()
+                                            .collect();
+                                        if server.is_empty() {
+                                            lib.tracks.iter().filter(|t| t.album_id == id).cloned().collect()
+                                        } else {
+                                            server
+                                        }
                                     };
 
                                     if !tracks.is_empty() {
