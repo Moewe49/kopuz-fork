@@ -27,6 +27,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.CacheDataSource
@@ -179,6 +180,7 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                logHttpFailure(error)
                 // The player is IDLE now (no wake lock) while Rust re-resolves or skips.
                 holdBridge("error ${error.errorCode}")
                 safeNative { nativeOnError(player.currentMediaItem?.mediaId ?: "", error.errorCode) }
@@ -753,6 +755,23 @@ class PlaybackService : MediaSessionService() {
             p.duration.let { if (it == C.TIME_UNSET || it < 0) 0L else it }
 
         // --- helpers -------------------------------------------------------
+
+        /** Logs what googlevideo refused (range, headers, body) — never the URL's query. */
+        @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
+        private fun logHttpFailure(error: PlaybackException) {
+            var c: Throwable? = error
+            while (c != null && c !is HttpDataSource.InvalidResponseCodeException) c = c.cause
+            val e = c as? HttpDataSource.InvalidResponseCodeException ?: return
+            val spec = e.dataSpec
+            val url = spec.uri.toString()
+            val headers = spec.httpRequestHeaders.entries.joinToString { (k, v) ->
+                if (k.equals("User-Agent", true)) "$k=${v.take(40)}" else "$k=$v"
+            }
+            val body = e.responseBody.decodeToString().take(160).replace('\n', ' ')
+            Log.w(TAG, "http ${e.responseCode} host=${spec.uri.host} pos=${spec.position} " +
+                "len=${spec.length} linear=${isLinearStream(url)} key=${spec.key != null} " +
+                "headers=[$headers] body=\"$body\"")
+        }
 
         /**
          * Data sources for ExoPlayer that always send a Range header to googlevideo.

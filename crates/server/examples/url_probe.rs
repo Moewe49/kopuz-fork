@@ -7,9 +7,14 @@
 use std::time::Duration;
 
 fn cookies() -> Option<String> {
-    let p = directories::ProjectDirs::from("com", "temidaradev", "kopuz")?
-        .config_dir()
-        .join("config.json");
+    // Optional 2nd arg: the config/account JSON holding `server.access_token`
+    // (profiles keep it in `profiles/<id>/account.json`).
+    let p = match std::env::args().nth(2) {
+        Some(path) => std::path::PathBuf::from(path),
+        None => directories::ProjectDirs::from("com", "temidaradev", "kopuz")?
+            .config_dir()
+            .join("config.json"),
+    };
     let text = std::fs::read_to_string(p).ok()?;
     let v: serde_json::Value = serde_json::from_str(&text).ok()?;
     v.get("server")?
@@ -112,6 +117,21 @@ async fn main() {
                 resp.content_length()
             ),
             Err(e) => println!("{label:38} -> transport error: {e}"),
+        }
+    }
+    println!("--- open range from 0 (what ExoPlayer sends), by User-Agent ---");
+    let exo_ua = "kopuz/0.7 (Linux; Android 16) AndroidXMedia3/1.4.1";
+    for (label, ua) in [("resolver UA", info.user_agent.as_str()), ("ExoPlayer default UA", exo_ua)] {
+        let c = reqwest::Client::builder()
+            .user_agent(ua.to_string())
+            .timeout(Duration::from_secs(20))
+            .build()
+            .unwrap();
+        for range in ["bytes=0-", "bytes=65536-"] {
+            match c.get(&info.url).header("Range", range).send().await {
+                Ok(resp) => println!("{:24} {:14} -> {} len={:?}", label, range, resp.status(), resp.content_length()),
+                Err(e) => println!("{label:24} {range:14} -> transport error: {e}"),
+            }
         }
     }
     println!("--- Range header ---");
