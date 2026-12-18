@@ -42,7 +42,7 @@ pub(crate) fn with_pot_param(url: &str, pot: &str) -> String {
 enum TailProbe {
     Served,
     Refused,
-    /// Network error, timeout or an unexpected status: says nothing about the token.
+    /// Network error, timeout or an unexpected status: proves nothing.
     Unknown,
 }
 
@@ -79,18 +79,20 @@ pub(crate) async fn upgrade(video_id: &str, info: &YtStreamInfo) -> Option<YtStr
             }
         };
         let url = with_pot_param(&info.url, &minted.pot);
+        // Only a served tail proves the token. Accepting an unclear probe would
+        // skip every other client for a stream that may die at 1 MB.
         match probe_tail(&url, &info.user_agent, len).await {
-            TailProbe::Refused => {
-                tracing::warn!(
-                    "[yt-player] {video_id} GVS pot refused by googlevideo (attempt {attempt}/{MINT_ATTEMPTS})"
-                );
-            }
-            probe => {
-                tracing::info!("[yt-player] {video_id} GVS pot accepted ({probe:?} tail probe)");
+            TailProbe::Served => {
+                tracing::info!("[yt-player] {video_id} GVS pot accepted (tail served)");
                 let mut up = info.clone();
                 up.url = url;
                 up.deep_range_safe = true;
                 return Some(up);
+            }
+            probe => {
+                tracing::warn!(
+                    "[yt-player] {video_id} GVS pot not confirmed: {probe:?} (attempt {attempt}/{MINT_ATTEMPTS})"
+                );
             }
         }
     }
