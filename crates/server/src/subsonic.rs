@@ -221,7 +221,9 @@ impl SubsonicClient {
     pub fn new(base_url: &str, username: &str, password: &str) -> Self {
         let builder = reqwest::Client::builder();
         #[cfg(not(target_arch = "wasm32"))]
-        let builder = builder.timeout(std::time::Duration::from_secs(10));
+        let builder = builder
+            .connect_timeout(crate::http_retry::CONNECT_TIMEOUT)
+            .timeout(crate::http_retry::REQUEST_TIMEOUT);
         let http_client = builder.build().unwrap_or_else(|_| reqwest::Client::new());
 
         Self {
@@ -245,7 +247,7 @@ impl SubsonicClient {
         size: usize,
     ) -> Result<Vec<SubsonicAlbum>, String> {
         let data = self
-            .call::<GetAlbumList2Data>(
+            .call_read::<GetAlbumList2Data>(
                 "getAlbumList2.view",
                 vec![
                     ("type".to_string(), "alphabeticalByName".to_string()),
@@ -260,7 +262,7 @@ impl SubsonicClient {
     /// Ids of the most recently added albums, newest first (`type=newest`).
     pub async fn get_newest_album_ids(&self, size: usize) -> Result<Vec<String>, String> {
         let data = self
-            .call::<GetAlbumList2Data>(
+            .call_read::<GetAlbumList2Data>(
                 "getAlbumList2.view",
                 vec![
                     ("type".to_string(), "newest".to_string()),
@@ -273,7 +275,7 @@ impl SubsonicClient {
 
     pub async fn get_album_songs(&self, album_id: &str) -> Result<Vec<SubsonicSong>, String> {
         let data = self
-            .call::<GetAlbumData>(
+            .call_read::<GetAlbumData>(
                 "getAlbum.view",
                 vec![("id".to_string(), album_id.to_string())],
             )
@@ -283,7 +285,7 @@ impl SubsonicClient {
 
     pub async fn get_playlists(&self) -> Result<Vec<SubsonicPlaylist>, String> {
         let data = self
-            .call::<GetPlaylistsData>("getPlaylists.view", vec![])
+            .call_read::<GetPlaylistsData>("getPlaylists.view", vec![])
             .await?;
         Ok(data.playlists.playlist)
     }
@@ -293,7 +295,7 @@ impl SubsonicClient {
         playlist_id: &str,
     ) -> Result<Vec<SubsonicSong>, String> {
         let data = self
-            .call::<GetPlaylistData>(
+            .call_read::<GetPlaylistData>(
                 "getPlaylist.view",
                 vec![("id".to_string(), playlist_id.to_string())],
             )
@@ -388,7 +390,7 @@ impl SubsonicClient {
 
     pub async fn get_artists(&self) -> Result<Vec<SubsonicArtist>, String> {
         let data = self
-            .call::<GetArtistsData>("getArtists.view", vec![])
+            .call_read::<GetArtistsData>("getArtists.view", vec![])
             .await?;
         Ok(data
             .artists
@@ -400,7 +402,7 @@ impl SubsonicClient {
 
     pub async fn get_starred_song_ids(&self) -> Result<Vec<String>, String> {
         let data = self
-            .call::<GetStarred2Data>("getStarred2.view", vec![])
+            .call_read::<GetStarred2Data>("getStarred2.view", vec![])
             .await?;
         Ok(data
             .starred2
@@ -514,22 +516,41 @@ impl SubsonicClient {
             .collect()
     }
 
+    /// Like [`Self::call`], but retries transient failures. Only for
+    /// read-only endpoints (library listings); never for mutations.
+    async fn call_read<T: DeserializeOwned + Default>(
+        &self,
+        endpoint: &str,
+        extra_params: Vec<(String, String)>,
+    ) -> Result<T, String> {
+        self.call_inner(endpoint, extra_params, true).await
+    }
+
     async fn call<T: DeserializeOwned + Default>(
         &self,
         endpoint: &str,
+        extra_params: Vec<(String, String)>,
+    ) -> Result<T, String> {
+        self.call_inner(endpoint, extra_params, false).await
+    }
+
+    async fn call_inner<T: DeserializeOwned + Default>(
+        &self,
+        endpoint: &str,
         mut extra_params: Vec<(String, String)>,
+        retry: bool,
     ) -> Result<T, String> {
         let url = format!("{}/rest/{}", self.base_url, endpoint);
 
         let mut params = self.auth_params();
         params.append(&mut extra_params);
 
-        let resp = self
-            .http_client
-            .get(&url)
-            .query(&params)
-            .send()
-            .await
+        let request = self.http_client.get(&url).query(&params);
+        let resp = if retry {
+            crate::http_retry::send_get_with_retry(request).await
+        } else {
+            request.send().await
+        }
             // The request URL carries the auth token + salt (`t`/`s`); keep it
             // out of error strings, which end up in logs and the UI.
             .map_err(|e| e.without_url().to_string())?;

@@ -1,5 +1,6 @@
 pub mod deps;
 pub mod download_queue;
+pub mod http_retry;
 pub mod jellyfin;
 pub mod mixes;
 pub mod podcast;
