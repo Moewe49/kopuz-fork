@@ -161,6 +161,12 @@ fn stream_cache_get(account: &str, video_id: &str) -> Option<YtStreamInfo> {
 
 fn stream_cache_put(account: &str, video_id: &str, info: &YtStreamInfo) {
     if let Ok(mut cache) = stream_cache().lock() {
+        let key = (account.to_string(), video_id.to_string());
+        // Overwriting an entry does not grow the cache: nothing to evict.
+        if cache.contains_key(&key) {
+            cache.insert(key, (std::time::Instant::now(), info.clone()));
+            return;
+        }
         // Memory bound: drop expired entries first, then the oldest-inserted.
         let now = now_unix_secs();
         let keys: Vec<StreamCacheKey> = cache.keys().cloned().collect();
@@ -175,10 +181,7 @@ fn stream_cache_put(account: &str, video_id: &str, info: &YtStreamInfo) {
         for i in eviction_victims(&meta, STREAM_CACHE_CAP) {
             cache.remove(&keys[i]);
         }
-        cache.insert(
-            (account.to_string(), video_id.to_string()),
-            (std::time::Instant::now(), info.clone()),
-        );
+        cache.insert(key, (std::time::Instant::now(), info.clone()));
     }
 }
 
