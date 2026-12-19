@@ -6,12 +6,15 @@ Neu (Commit "ping-pong crossfade"): alter Song laeuft unangetastet weiter; Stand
 stumm, ohne Fokus) startet, sobald sein Audio laeuft -> handOver(): MediaSession.setPlayer, Listener, Audio-Fokus (erst A
 abgeben, dann B anfordern), Rust bekommt Transition AUTO; Equal-Power-Rampe in 20-ms-Schritten; alter Player = warmer Standby.
 Messung: scrcpy 5.0.1 (winget) nimmt WAV vom Handy auf, Auswertung scratchpad gaps.py (Loecher >=10 ms, Klicks).
-`scrcpy -s 67291FDDV003HX --no-video --no-playback --no-window --audio-codec=raw --record=x.wav --time-limit=30`
+`scrcpy -s 67291FDDV003HX --no-video --no-playback --no-window --audio-source=playback --audio-codec=raw --record=x.wav --time-limit=30`
+(`--audio-source=playback` nimmt VOR der Medienlautstaerke auf -> funktioniert auch bei Lautstaerke 0, User hoert nichts.)
 
 | ID | Ziel | Dateien | Wer | Status | Abnahme |
 |----|------|---------|-----|--------|---------|
-| X1 | Ping-Pong-Crossfade | PlaybackService.kt | Claude | CI 50494129188 | logcat `crossfade hand-over after N ms`; gaps.py: 0 Loecher/Klicks im Uebergang |
-| X2 | Review-Swarm (Compile, Zustandsautomat, Rust-Vertrag) | – | Sonnet x3 + Verifier | laeuft | Funde eingearbeitet |
+| X1 | Ping-Pong-Crossfade | PlaybackService.kt | Claude | fertig, CI 50494560466, am Pixel gemessen | 3 Uebergaenge: hand-over nach 106-110 ms, outgoing ohne Sprung (alt: +61 ms Sprung), incoming bei 30-35 ms; WAV (scrcpy --audio-source=playback, vor Lautstaerke): 0 Aussetzer/digitale Stille; Skip/Pause/Play per Media-Taste waehrend Fade ok |
+| X2 | Review-Swarm (Compile, Zustandsautomat, Rust-Vertrag) | – | Sonnet x3 + Verifier | fertig, 6 bestaetigte Funde eingearbeitet (Controller-Seek/Skip, EOT-Timer, Queue-Wechsel, Crossfade 0, Fokus) | – |
+| X3 | onPlayer-Race beim Service-Start (Audit) | PlaybackService.kt | Claude | fertig | Code-Review |
+| B1 | Batch 1 (Sonnet-Worktrees, Qwen-Server aus): yt-dlp-Timeout, Stream-Cache-Eviction, HTTP-Retry Jellyfin/Subsonic, Subsonic-Sync parallel | server, pages | Sonnet x4 + Review | laeuft | cargo test -p server --lib / -p pages --lib |
 | AU | Audit-Vorschlaege (verifiziert): onPlayer-Race beim Service-Start (PlaybackService.kt onPlayer/pending), yt-dlp ohne Timeout (ytdlp_resolve.rs:102), Single-Flight fuer Stream-Resolve (ytmusic/mod.rs:423), Subsonic-Sync seriell + bricht bei 1 Fehler ab (subsonic_sync.rs:596), Jellyfin/Subsonic ohne Retry/Connect-Timeout (jellyfin.rs:258, subsonic.rs:224), Stream-Cache leert alles bei >256 (ytmusic/mod.rs:116), Refill-25-ms-Polling (android_exo.rs:812) | s. links | offen | offen | je Paket eigener Test |
 
 ---
