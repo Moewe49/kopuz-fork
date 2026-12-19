@@ -107,7 +107,12 @@ pub fn build(
         .with_menu(None)
         .with_disable_context_menu(true)
         .with_background_color((13, 13, 18, 255))
-        .with_custom_head(format!("<style>{MINI_CSS}</style>"))
+        // The edit-ack fix keeps the mini player from freezing while it draws
+        // no frames (see `EDIT_ACK_FILTER`).
+        .with_custom_head(format!(
+            "<style>{MINI_CSS}</style>{}",
+            crate::EDIT_ACK_FILTER
+        ))
         // Local covers are served through the app's own `artwork` protocol,
         // which every webview has to register for itself.
         .with_asynchronous_custom_protocol("artwork", crate::artwork_protocol);

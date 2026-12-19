@@ -941,6 +941,91 @@ fn sweep_update_leftovers() {
     }
 }
 
+/// JS helper `kzPatchEditAck(ip)`: every edit batch is acknowledged, always.
+///
+/// dioxus-desktop stops running the VirtualDom, and with it every task started
+/// with `spawn` (stream resolves and their timeouts, end-of-track detection,
+/// auto-skip, the loading watchdog), until the WebView confirms the last edit
+/// batch over the edits websocket. Stock Dioxus confirms only from a
+/// `requestAnimationFrame` callback *after* applying the batch, so:
+/// - one edit that throws froze the whole UI for good: taps still reached Rust
+///   in ~5 ms, but nothing ever rendered again (seen on a Pixel, 0.7.139);
+/// - a window that draws no frames (minimized, hidden in the tray, covered by
+///   another window) froze playback logic until it was shown again: the song
+///   ended, the next one never started, and a 2.5 s mint timeout reported after
+///   4 minutes (seen on Windows, 0.7.139).
+///
+/// The batch is now applied on the next frame or after 250 ms, whichever comes
+/// first, and confirmed in a `finally`; a throwing edit is logged
+/// (`[kopuz] edit batch failed`) instead of killing the UI. Timers in a hidden
+/// page are clamped to about once per second, which is still fine for playback.
+/// The 250 ms timer is not chained (it starts from a websocket message), so
+/// Chromium's intensive throttling of long-hidden pages does not apply to it.
+#[cfg(not(target_arch = "wasm32"))]
+macro_rules! edit_ack_js {
+    () => {
+        r#"
+  function kzPatchEditAck(ip) {
+    if (!ip || ip.__kzEditAck || ip.headless ||
+        typeof ip.rafEdits !== "function" || typeof ip.enqueueBytes !== "function" ||
+        typeof ip.flushQueuedBytes !== "function" || typeof ip.markEditsFinished !== "function") return;
+    ip.__kzEditAck = true;
+    ip.rafEdits = function (bytes) {
+      var self = this, done = false;
+      self.enqueueBytes(bytes);
+      function finish() {
+        if (done) return;
+        done = true;
+        try {
+          self.flushQueuedBytes();
+        } catch (err) {
+          console.error("[kopuz] edit batch failed: " + (err && err.stack || err));
+        } finally {
+          try { self.markEditsFinished(); } catch (err2) {
+            console.error("[kopuz] edit ack failed: " + err2);
+          }
+        }
+      }
+      requestAnimationFrame(finish);
+      setTimeout(finish, 250);
+    };
+  }
+"#
+    };
+}
+
+/// JS tail that calls the script's own `patch(interpreter)` as soon as Dioxus
+/// assigns `window.interpreter`. The script runs from `<head>`, before the
+/// interpreter module, and again on any WebView reload. If a future Dioxus no
+/// longer assigns `window.interpreter`, `patch` simply never runs.
+#[cfg(not(target_arch = "wasm32"))]
+macro_rules! interpreter_hook_js {
+    () => {
+        r#"
+  var current;
+  try {
+    Object.defineProperty(window, "interpreter", {
+      configurable: true,
+      enumerable: true,
+      get: function () { return current; },
+      set: function (v) { current = v; patch(v); }
+    });
+  } catch (err) {}
+})();
+</script>"#
+    };
+}
+
+/// Desktop `<head>` script: only the edit-ack fix (see [`edit_ack_js`]).
+/// Used by the main window and the mini player.
+#[cfg(any(test, all(not(target_arch = "wasm32"), not(target_os = "android"))))]
+pub(crate) const EDIT_ACK_FILTER: &str = concat!(
+    "<script>\n(function () {\n",
+    edit_ack_js!(),
+    "  function patch(ip) { kzPatchEditAck(ip); }\n",
+    interpreter_hook_js!()
+);
+
 /// Keeps input events that no Android handler needs away from Dioxus.
 ///
 /// Dioxus delivers every DOM event of a type that has a listener anywhere in
@@ -963,22 +1048,10 @@ fn sweep_update_leftovers() {
 ///   `preventDefault` (the click handlers already swallow the click after a
 ///   long-press). That takes the blocking round-trip off `touchstart` and
 ///   `touchend` of every tap. Clicks and everything else stay synchronous.
-///   If a future Dioxus no longer exposes `window.interpreter` the hook simply
-///   never fires and events go the normal way.
-/// - Every edit batch is acknowledged, always. dioxus-desktop stops running the
-///   VirtualDom until the WebView confirms the last batch over the edits
-///   websocket, and stock Dioxus confirms only from a `requestAnimationFrame`
-///   callback *after* applying it. One edit that throws (or a frame that never
-///   comes) therefore froze the whole UI for good: taps still reached Rust in
-///   ~5 ms, but nothing ever rendered again (seen on a Pixel, 0.7.139). The
-///   batch is now applied on the next frame or after 250 ms, whichever comes
-///   first, and confirmed in a `finally`; a throwing edit is logged
-///   (`[kopuz] edit batch failed`, visible in logcat) instead of killing the UI.
-///
-/// Runs from `<head>`, before the interpreter registers its listeners, and
-/// again on any WebView reload.
-#[cfg(target_os = "android")]
-const ANDROID_INPUT_FILTER: &str = r#"<script>
+/// - Every edit batch is acknowledged, always (see [`edit_ack_js`]).
+#[cfg(any(target_os = "android", test))]
+const ANDROID_INPUT_FILTER: &str = concat!(
+    r#"<script>
 (function () {
   function synthetic(e) {
     return e.sourceCapabilities ? e.sourceCapabilities.firesTouchEvents : true;
@@ -1014,6 +1087,9 @@ const ANDROID_INPUT_FILTER: &str = r#"<script>
     xhr.setRequestHeader("dioxus-data", btoa(bin));
     xhr.send();
   }
+"#,
+    edit_ack_js!(),
+    r#"
   function patch(ip) {
     if (!ip || typeof ip.sendSerializedEvent !== "function" || ip.__kzAsyncTouch) return;
     var orig = ip.sendSerializedEvent;
@@ -1025,41 +1101,11 @@ const ANDROID_INPUT_FILTER: &str = r#"<script>
       return orig.apply(this, arguments);
     };
     ip.__kzAsyncTouch = true;
-
-    if (typeof ip.rafEdits === "function" && typeof ip.flushQueuedBytes === "function" &&
-        typeof ip.markEditsFinished === "function" && !ip.headless) {
-      ip.rafEdits = function (bytes) {
-        var self = this, done = false;
-        self.enqueueBytes(bytes);
-        function finish() {
-          if (done) return;
-          done = true;
-          try {
-            self.flushQueuedBytes();
-          } catch (err) {
-            console.error("[kopuz] edit batch failed: " + (err && err.stack || err));
-          } finally {
-            try { self.markEditsFinished(); } catch (err2) {
-              console.error("[kopuz] edit ack failed: " + err2);
-            }
-          }
-        }
-        requestAnimationFrame(finish);
-        setTimeout(finish, 250);
-      };
-    }
+    kzPatchEditAck(ip);
   }
-  var current;
-  try {
-    Object.defineProperty(window, "interpreter", {
-      configurable: true,
-      enumerable: true,
-      get: function () { return current; },
-      set: function (v) { current = v; patch(v); }
-    });
-  } catch (err) {}
-})();
-</script>"#;
+"#,
+    interpreter_hook_js!()
+);
 
 /// Passed by the updater to the new process it starts.
 #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
@@ -2115,10 +2161,9 @@ fn main() {
         let webview_data_dir = webview_data_dir();
 
         let config = dioxus::desktop::Config::new()
-            .with_custom_head(
-                "<style>html,body{background:#000;margin:0;padding:0}body{opacity:0}</style>"
-                    .to_string(),
-            )
+            .with_custom_head(format!(
+                "<style>html,body{{background:#000;margin:0;padding:0}}body{{opacity:0}}</style>{EDIT_ACK_FILTER}"
+            ))
             .with_background_color((0, 0, 0, 255))
             .with_data_directory(webview_data_dir)
             .with_window(window)
@@ -5051,6 +5096,39 @@ async fn device_has_internet(
         }
     }
     false
+}
+
+#[cfg(test)]
+mod edit_ack_filter_tests {
+    use super::{ANDROID_INPUT_FILTER, EDIT_ACK_FILTER};
+
+    fn assert_installs_edit_ack(script: &str) {
+        assert!(script.starts_with("<script>"), "must be a <script> block");
+        assert!(script.trim_end().ends_with("</script>"));
+        assert!(script.contains("function kzPatchEditAck(ip)"));
+        // The ack must not depend on requestAnimationFrame alone: a window that
+        // draws no frames would otherwise stall the VirtualDom (and playback).
+        assert!(script.contains("requestAnimationFrame(finish);"));
+        assert!(script.contains("setTimeout(finish, 250);"));
+        assert!(script.contains("finally"));
+        assert!(script.contains("self.markEditsFinished();"));
+        assert!(script.contains("set: function (v) { current = v; patch(v); }"));
+    }
+
+    #[test]
+    fn desktop_head_acks_edits_without_a_frame() {
+        assert_installs_edit_ack(EDIT_ACK_FILTER);
+        assert!(EDIT_ACK_FILTER.contains("function patch(ip) { kzPatchEditAck(ip); }"));
+    }
+
+    #[test]
+    fn android_head_keeps_touch_filter_and_acks_edits() {
+        assert_installs_edit_ack(ANDROID_INPUT_FILTER);
+        assert!(
+            ANDROID_INPUT_FILTER.contains("ip.__kzAsyncTouch = true;\n    kzPatchEditAck(ip);")
+        );
+        assert!(ANDROID_INPUT_FILTER.contains("stopImmediatePropagation"));
+    }
 }
 
 #[cfg(test)]
