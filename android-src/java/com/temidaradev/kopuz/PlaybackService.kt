@@ -72,10 +72,15 @@ class PlaybackService : MediaSessionService() {
         player.addListener(mainListener)
 
         mediaSession = MediaSession.Builder(this, player).build()
-        INSTANCE = this
+        // Publish the instance and take the queued commands in one step: a command
+        // racing in from the engine thread either lands in `pending` before this, or
+        // sees INSTANCE and posts itself after it. None is lost or reordered.
+        val queued = synchronized(pendingLock) {
+            INSTANCE = this
+            pending.also { pending = null }
+        }
         // Apply anything queued before the service finished starting.
-        pending?.let { it(player) }
-        pending = null
+        queued?.let { it(player) }
 
         // The position ticker (see positionTick) is started from onIsPlayingChanged(true).
     }
@@ -89,8 +94,27 @@ class PlaybackService : MediaSessionService() {
         private val player: ExoPlayer?
             get() = mediaSession?.player as? ExoPlayer
 
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            val p = player ?: return
+            // A seek or skip from a controller (notification, lock screen, car,
+            // headset) does not pass through cmdSeek/cmdNext: stop the fade here too,
+            // or the old tail would play on under the newly chosen position.
+            if (crossfadeBusy() && reason != Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
+                cancelCrossfade(p)
+            }
+        }
+
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val p = player ?: return
+            if (crossfadeBusy() && reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+                reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED
+            ) {
+                cancelCrossfade(p)
+            }
             applyVolume(p)
             safeNative { nativeOnTransition(mediaItem?.mediaId ?: "", p.currentMediaItemIndex, reason) }
             refreshNotification()
@@ -183,8 +207,13 @@ class PlaybackService : MediaSessionService() {
         incoming.repeatMode = outgoing.repeatMode
         incoming.addListener(mainListener)
         session.player = incoming
-        if (incoming.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
-            Log.w(TAG, "crossfade: incoming player suppressed (${incoming.playbackSuppressionReason})")
+        if (!incoming.playWhenReady ||
+            incoming.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
+        ) {
+            // Focus was refused in the instant between release and request (a call):
+            // the outgoing player holds none and must not play on alone.
+            Log.w(TAG, "crossfade: incoming player lost focus (${incoming.playbackSuppressionReason})")
+            cancelCrossfade(incoming)
         }
         // To Rust this is the song ending naturally (no skip, play counted).
         safeNative {
@@ -379,7 +408,7 @@ class PlaybackService : MediaSessionService() {
         }
         mediaSession = null
         cancelPrefetch()
-        if (INSTANCE === this) INSTANCE = null
+        synchronized(pendingLock) { if (INSTANCE === this) INSTANCE = null }
         RendererRecovery.onPlaybackMaybeIdle()
         super.onDestroy()
     }
@@ -387,7 +416,8 @@ class PlaybackService : MediaSessionService() {
     companion object {
         @Volatile private var INSTANCE: PlaybackService? = null
         // A command that arrived before onCreate finished; replayed once the player exists.
-        @Volatile private var pending: ((Player) -> Unit)? = null
+        private var pending: ((Player) -> Unit)? = null
+        private val pendingLock = Any()
         private val main = Handler(Looper.getMainLooper())
         private const val POSITION_TICK_MS = 500L
         private const val TAG = "KopuzPlayback"
@@ -524,14 +554,18 @@ class PlaybackService : MediaSessionService() {
         private const val STANDBY_MAX_LEAD_MS = 1_500L
         /** Hand over anyway once the standby plays but never reports advancing audio. */
         private const val STANDBY_AUDIBLE_TIMEOUT_MS = 1_500L
+        /** Tolerance on the remaining time while the standby starts (ticks, position jitter). */
+        private const val SEEK_SLACK_MS = 500L
 
         @JvmStatic fun cmdSetCrossfade(ms: Int) {
             val next = ms.coerceIn(0, 12_000)
             if (next != crossfadeMs) Log.i(TAG, "crossfade ${next} ms")
             crossfadeMs = next
             if (crossfadeMs == 0) onPlayer {
-                cancelCrossfade(it)
-                // No crossfades any more: free the idle second player too.
+                // No crossfades any more: drop the standby (idle or starting). A fade
+                // already running finishes its ramp; finishOutgoing then releases that
+                // player instead of keeping it warm.
+                resetStandby()
                 standby?.let { s -> try { s.release() } catch (_: Exception) {} }
                 standby = null
             }
@@ -637,8 +671,17 @@ class PlaybackService : MediaSessionService() {
                     resetStandby()
                     return
                 }
-                if (!nextStillMatches(p)) return skipCrossfade("queue changed")
+                if (!nextStillMatches(p)) {
+                    // Shuffle / trim: prepare again for the new next item while time remains.
+                    Log.i(TAG, "crossfade restart (queue changed)")
+                    resetStandby()
+                    return
+                }
                 if (!p.isPlaying) return skipCrossfade("session not playing")
+                if (pauseAtEnd) return skipCrossfade("pause at end")
+                // A controller seek moved the session player away from its end.
+                val left = p.duration - p.currentPosition
+                if (left > crossfadeMs + standbyLeadMs + SEEK_SLACK_MS) return skipCrossfade("seeked")
                 if (s.playerError != null || (timedOut && !s.isPlaying)) {
                     return skipCrossfade("standby state ${s.playbackState}")
                 }
@@ -683,7 +726,11 @@ class PlaybackService : MediaSessionService() {
             if (s != null && standbyForIndex == idx && remaining <= cf + standbyLeadMs &&
                 s.playbackState == Player.STATE_READY
             ) {
-                if (!nextStillMatches(p)) return skipCrossfade("queue changed")
+                if (!nextStillMatches(p)) {
+                    Log.i(TAG, "crossfade restart (queue changed)")
+                    resetStandby()
+                    return
+                }
                 s.volume = 0f
                 standbyAudible = false
                 standbyStartedAt = android.os.SystemClock.elapsedRealtime()
@@ -1076,13 +1123,14 @@ class PlaybackService : MediaSessionService() {
 
         /** Run `block` on the ExoPlayer on the main thread; queue it if the service isn't up yet. */
         private fun onPlayer(block: (Player) -> Unit) {
-            val inst = INSTANCE
-            if (inst == null) {
-                // Chain onto any existing pending command so none are lost.
-                val prev = pending
-                pending = { p -> prev?.invoke(p); block(p) }
-                return
-            }
+            val inst = synchronized(pendingLock) {
+                INSTANCE ?: run {
+                    // Chain onto any existing pending command so none are lost.
+                    val prev = pending
+                    pending = { p -> prev?.invoke(p); block(p) }
+                    null
+                }
+            } ?: return
             main.post {
                 inst.mediaSession?.player?.let(block)
             }

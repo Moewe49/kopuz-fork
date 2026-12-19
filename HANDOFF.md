@@ -1,3 +1,21 @@
+# HANDOFF – Crossfade Ping-Pong + Verbesserungs-Audit (2026-12-19)
+
+Ursache des "kurzen Stops": alter Crossfade zog das ENDE des alten Songs auf einen zweiten Player um und liess den
+Hauptplayer zum naechsten Titel springen -> Positionssprung/Doppelung (BitChord misst 9-41 ms) + linearer Fade (-3 dB Loch).
+Neu (Commit "ping-pong crossfade"): alter Song laeuft unangetastet weiter; Standby-Player (gleiche Queue, naechster Titel,
+stumm, ohne Fokus) startet, sobald sein Audio laeuft -> handOver(): MediaSession.setPlayer, Listener, Audio-Fokus (erst A
+abgeben, dann B anfordern), Rust bekommt Transition AUTO; Equal-Power-Rampe in 20-ms-Schritten; alter Player = warmer Standby.
+Messung: scrcpy 5.0.1 (winget) nimmt WAV vom Handy auf, Auswertung scratchpad gaps.py (Loecher >=10 ms, Klicks).
+`scrcpy -s 67291FDDV003HX --no-video --no-playback --no-window --audio-codec=raw --record=x.wav --time-limit=30`
+
+| ID | Ziel | Dateien | Wer | Status | Abnahme |
+|----|------|---------|-----|--------|---------|
+| X1 | Ping-Pong-Crossfade | PlaybackService.kt | Claude | CI 50494129188 | logcat `crossfade hand-over after N ms`; gaps.py: 0 Loecher/Klicks im Uebergang |
+| X2 | Review-Swarm (Compile, Zustandsautomat, Rust-Vertrag) | – | Sonnet x3 + Verifier | laeuft | Funde eingearbeitet |
+| AU | Audit-Vorschlaege (verifiziert): onPlayer-Race beim Service-Start (PlaybackService.kt onPlayer/pending), yt-dlp ohne Timeout (ytdlp_resolve.rs:102), Single-Flight fuer Stream-Resolve (ytmusic/mod.rs:423), Subsonic-Sync seriell + bricht bei 1 Fehler ab (subsonic_sync.rs:596), Jellyfin/Subsonic ohne Retry/Connect-Timeout (jellyfin.rs:258, subsonic.rs:224), Stream-Cache leert alles bei >256 (ytmusic/mod.rs:116), Refill-25-ms-Polling (android_exo.rs:812) | s. links | offen | offen | je Paket eigener Test |
+
+---
+
 # HANDOFF – fix/android-playback-stuck: Android spielt nicht (0:00), UI-Freeze, Crossfade (2026-12-18)
 
 Basis: origin/master 0.7.139 (cfaa6ea4). Geraet: Pixel per USB (`C:/Users/nikla/platform-tools/adb.exe -s 67291FDDV003HX`).
