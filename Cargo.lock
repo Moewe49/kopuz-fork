@@ -5254,6 +5254,7 @@ dependencies = [
  "dioxus",
  "directories",
  "discord-presence",
+ "futures-util",
  "hooks",
  "i18n",
  "kopuz_route",
