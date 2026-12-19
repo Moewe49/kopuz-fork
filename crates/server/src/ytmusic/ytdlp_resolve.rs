@@ -40,6 +40,63 @@ pub async fn resolve_url(url: &str, cookies: Option<&str>) -> Result<YtStreamInf
         .map_err(|e| format!("yt-dlp task: {e}"))?
 }
 
+/// Total wall-clock limit for one yt-dlp resolve.
+const RESOLVE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45);
+
+/// Run `cmd` to completion, killing and reaping it if it exceeds `timeout`.
+/// stdout/stderr are drained on threads so a full pipe can't stall the child.
+fn run_with_timeout(
+    cmd: &mut std::process::Command,
+    timeout: std::time::Duration,
+) -> Result<std::process::Output, String> {
+    use std::io::Read;
+    use std::process::Stdio;
+
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("yt-dlp spawn: {e}"))?;
+
+    fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut p) = pipe {
+                let _ = p.read_to_end(&mut buf);
+            }
+            buf
+        })
+    }
+    let out_t = drain(child.stdout.take());
+    let err_t = drain(child.stderr.take());
+
+    let deadline = std::time::Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("yt-dlp wait: {e}"));
+            }
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("yt-dlp timed out after {}s", timeout.as_secs_f32()));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+
+    Ok(std::process::Output {
+        status,
+        stdout: out_t.join().unwrap_or_default(),
+        stderr: err_t.join().unwrap_or_default(),
+    })
+}
+
 fn resolve_blocking(
     binary: &str,
     url: &str,
@@ -65,6 +122,7 @@ fn resolve_blocking(
         // real browser UA so the client-id negotiation isn't blocked.
         .args(["--extractor-retries", "3"])
         .args(["--retries", "5"])
+        .args(["--socket-timeout", "30"])
         .args([
             "--user-agent",
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
@@ -99,7 +157,7 @@ fn resolve_blocking(
         cmd.creation_flags(0x0800_0000);
     }
 
-    let output = cmd.output().map_err(|e| format!("yt-dlp spawn: {e}"))?;
+    let output = run_with_timeout(&mut cmd, RESOLVE_TIMEOUT)?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stdout);
         let err = String::from_utf8_lossy(&output.stderr);
@@ -475,5 +533,43 @@ mod tests {
         assert!(body.starts_with("# Netscape HTTP Cookie File"));
         assert!(body.contains("\tSID\tabc"));
         assert!(body.contains("\tSAPISID\tdef"));
+    }
+
+    fn sleep_cmd(secs: u32) -> std::process::Command {
+        if cfg!(windows) {
+            let mut c = std::process::Command::new("powershell");
+            c.args(["-NoProfile", "-Command", &format!("Start-Sleep {secs}")]);
+            c
+        } else {
+            let mut c = std::process::Command::new("sh");
+            c.args(["-c", &format!("sleep {secs}")]);
+            c
+        }
+    }
+
+    #[test]
+    fn run_with_timeout_kills_slow_command() {
+        let mut cmd = sleep_cmd(20);
+        let start = std::time::Instant::now();
+        let res = run_with_timeout(&mut cmd, std::time::Duration::from_millis(300));
+        let err = res.unwrap_err();
+        assert!(err.contains("timed out"), "unexpected error: {err}");
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+    }
+
+    #[test]
+    fn run_with_timeout_returns_stdout_of_fast_command() {
+        let mut cmd = if cfg!(windows) {
+            let mut c = std::process::Command::new("cmd");
+            c.args(["/C", "echo hello"]);
+            c
+        } else {
+            let mut c = std::process::Command::new("sh");
+            c.args(["-c", "echo hello"]);
+            c
+        };
+        let out = run_with_timeout(&mut cmd, std::time::Duration::from_secs(30)).unwrap();
+        assert!(out.status.success());
+        assert!(String::from_utf8_lossy(&out.stdout).contains("hello"));
     }
 }
