@@ -255,7 +255,9 @@ impl JellyfinClient {
 
         let builder = reqwest::Client::builder();
         #[cfg(not(target_arch = "wasm32"))]
-        let builder = builder.timeout(std::time::Duration::from_secs(10));
+        let builder = builder
+            .connect_timeout(crate::http_retry::CONNECT_TIMEOUT)
+            .timeout(crate::http_retry::REQUEST_TIMEOUT);
         let http_client = builder.build().unwrap_or_else(|_| reqwest::Client::new());
 
         Self {
@@ -330,11 +332,11 @@ impl JellyfinClient {
     where
         T: DeserializeOwned,
     {
-        let resp = self
-            .authorized_request(reqwest::Method::GET, path)?
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
+        let resp = crate::http_retry::send_get_with_retry(
+            self.authorized_request(reqwest::Method::GET, path)?,
+        )
+        .await
+        .map_err(|e| e.to_string())?;
 
         let context = format!("Request failed for {}", path);
         let resp = Self::ensure_success(resp, &context).await?;
@@ -347,12 +349,12 @@ impl JellyfinClient {
         T: DeserializeOwned,
         Q: Serialize + ?Sized,
     {
-        let resp = self
-            .authorized_request(reqwest::Method::GET, path)?
-            .query(query)
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
+        let resp = crate::http_retry::send_get_with_retry(
+            self.authorized_request(reqwest::Method::GET, path)?
+                .query(query),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
 
         let context = format!("Request failed for {}", path);
         let resp = Self::ensure_success(resp, &context).await?;
