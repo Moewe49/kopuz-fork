@@ -24,10 +24,10 @@ pub fn AlbumDetails(
     let cover_url = utils::format_artwork_url(album.cover_path.as_ref());
     let current_cover = album.cover_path.clone();
     let current_manual = album.manual_cover;
-    let cover_cache = directories::ProjectDirs::from("com", "temidaradev", "kopuz")
+    let cover_cache = config::app_dirs()
         .map(|d| d.cache_dir().join("covers"))
         .unwrap_or_else(|| PathBuf::from("./cache/covers"));
-    let lib_path = directories::ProjectDirs::from("com", "temidaradev", "kopuz")
+    let lib_path = config::app_dirs()
         .map(|d| d.config_dir().join("library.json"))
         .unwrap_or_else(|| PathBuf::from("./config/library.json"));
 
@@ -125,11 +125,7 @@ pub fn AlbumDetails(
                                 Ok(d) => d,
                                 Err(_) => return,
                             };
-                            let cover_cache = directories::ProjectDirs::from(
-                                    "com",
-                                    "temidaradev",
-                                    "kopuz",
-                                )
+                            let cover_cache = config::app_dirs()
                                 .map(|d| d.cache_dir().join("covers"))
                                 .unwrap_or_else(|| PathBuf::from("./cache/covers"));
                             if let Ok(saved) = reader::utils::save_cover(
@@ -153,11 +149,7 @@ pub fn AlbumDetails(
                                     None
                                 };
                                 drop(lib);
-                                let lib_path = directories::ProjectDirs::from(
-                                        "com",
-                                        "temidaradev",
-                                        "kopuz",
-                                    )
+                                let lib_path = config::app_dirs()
                                     .map(|d| d.config_dir().join("library.json"))
                                     .unwrap_or_else(|| PathBuf::from("./config/library.json"));
                                 if library.read().save(&lib_path).is_err() {
@@ -184,11 +176,7 @@ pub fn AlbumDetails(
                         #[cfg(not(target_arch = "wasm32"))]
                         if std::fs::remove_file(&t.path).is_ok() {
                             library.write().remove_track(&t.path);
-                            let lib_path = directories::ProjectDirs::from(
-                                    "com",
-                                    "temidaradev",
-                                    "kopuz",
-                                )
+                            let lib_path = config::app_dirs()
                                 .map(|d| d.config_dir().join("library.json"))
                                 .unwrap_or_else(|| PathBuf::from("./config/library.json"));
                             let _ = library.read().save(&lib_path);
@@ -203,7 +191,7 @@ pub fn AlbumDetails(
                                 library.write().remove_track(path);
                             }
                         }
-                        let lib_path = directories::ProjectDirs::from("com", "temidaradev", "kopuz")
+                        let lib_path = config::app_dirs()
                             .map(|d| d.config_dir().join("library.json"))
                             .unwrap_or_else(|| PathBuf::from("./config/library.json"));
                         let _ = library.read().save(&lib_path);

@@ -3,14 +3,17 @@
 //! Split out of the home screen so the shelf can also trigger a forced rebuild
 //! (the refresh button) through the same code path as the launch-time one.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+use ::server::genres::ArtistGenres;
 use ::server::mixes::{self, MixAction, MixSet};
-use config::{AppConfig, MusicService};
+use ::server::taste_mixes::{self, Heard};
+use config::{AppConfig, MusicService, PlayRecord};
 use dioxus::prelude::*;
+use reader::{Library, models::Track};
 
 /// What the mix shelf should show while it has no mixes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +30,30 @@ pub enum MixState {
 /// Global rather than a context: the pipeline outlives the home screen
 /// (`spawn_forever`), and writing to a signal owned by a dropped scope panics.
 pub static MIX_STATE: GlobalSignal<MixState> = Signal::global(|| MixState::Idle);
+
+/// Genre families the listener plays, once enough of their artists are known to
+/// tell; empty until then. The home screen hides YouTube's regional charts
+/// (K-pop above all) from people who play none of it.
+pub static PLAYED_FAMILIES: GlobalSignal<HashSet<&'static str>> = Signal::global(HashSet::new);
+
+/// Artists with a known genre needed before anything is hidden on its account.
+const ENOUGH_ARTISTS: usize = 8;
+
+fn publish_families(heard: &[Heard], genres: &ArtistGenres) {
+    let artists: HashSet<&str> = heard
+        .iter()
+        .map(|h| h.track.artist.as_str())
+        .filter(|a| genres.get(a).is_some())
+        .collect();
+    let families = if artists.len() >= ENOUGH_ARTISTS {
+        taste_mixes::known_families(heard, genres)
+    } else {
+        HashSet::new()
+    };
+    if *PLAYED_FAMILIES.peek() != families {
+        *PLAYED_FAMILIES.write() = families;
+    }
+}
 
 /// Only one pipeline at a time: a double tap on refresh, or a remount of the
 /// home screen mid-build, must not fire a second burst of radio requests.
@@ -64,7 +91,7 @@ pub fn mixes_dir() -> std::path::PathBuf {
             return dir;
         }
     }
-    directories::ProjectDirs::from("com", "temidaradev", "kopuz")
+    config::app_dirs()
         .map(|d| d.config_dir().to_path_buf())
         .unwrap_or_else(|| std::path::PathBuf::from("./config"))
 }
@@ -88,6 +115,12 @@ pub fn mixes_path() -> std::path::PathBuf {
         .unwrap_or_else(|| mixes_dir().join("mixes.json"))
 }
 
+/// Looked-up artist genres, beside the mixes: which artists are in there says
+/// what a profile listens to, so it is stored per profile like the mixes.
+pub fn genres_path() -> std::path::PathBuf {
+    mixes_path().with_file_name("artist_genres.json")
+}
+
 /// Forget the in-memory mix state (profile switch). Also frees the "one
 /// pipeline at a time" flag: a build still running for the old profile is
 /// stale (it checks the profile epoch before every write) and must not keep
@@ -95,6 +128,7 @@ pub fn mixes_path() -> std::path::PathBuf {
 pub fn reset_mix_state() {
     RUNNING.store(false, Ordering::SeqCst);
     *MIX_STATE.write() = MixState::Idle;
+    PLAYED_FAMILIES.write().clear();
 }
 
 /// Record a mix set on disk, whoever built it.
@@ -165,6 +199,64 @@ fn yt_plays(conf: &AppConfig) -> Vec<(String, u64)> {
         .collect()
 }
 
+/// The video id inside a history key (`ytmusic:<id>:urlhex_...`).
+fn yt_id(key: &str) -> Option<&str> {
+    let mut parts = key.split(':');
+    (parts.next()? == "ytmusic").then(|| parts.next())?
+}
+
+/// Everything played or liked on YouTube Music, with how much it counts.
+///
+/// The play history carries artist and title, so a song counts even when it
+/// was never added to the library. Likes come from the library.
+fn heard_songs(
+    history: &HashMap<String, PlayRecord>,
+    library: &[Track],
+    likes: &[String],
+    now: u64,
+) -> Vec<Heard> {
+    let liked: HashSet<&str> = likes.iter().map(String::as_str).collect();
+    let mut by_id: HashMap<&str, (Track, u64, u64)> = HashMap::new();
+    for (key, record) in history {
+        let Some(id) = yt_id(key) else { continue };
+        if record.artist.trim().is_empty() || record.title.trim().is_empty() {
+            continue;
+        }
+        let entry = by_id.entry(id).or_insert_with(|| {
+            let mut track = mixes::track_from(id, &record.artist, &record.title, "");
+            // The key is a full path, artwork included.
+            track.path = PathBuf::from(key);
+            (track, 0, 0)
+        });
+        entry.1 += record.plays;
+        entry.2 = entry.2.max(record.last_played);
+    }
+    let paths: Vec<(String, &Track)> = library
+        .iter()
+        .map(|t| (t.path.to_string_lossy().into_owned(), t))
+        .collect();
+    for (path, track) in &paths {
+        let Some(id) = yt_id(path) else { continue };
+        if let Some(entry) = by_id.get_mut(id) {
+            // The library knows more about a song: its album, its length.
+            entry.0 = (*track).clone();
+        } else if liked.contains(id) {
+            by_id.insert(id, ((*track).clone(), 0, 0));
+        }
+    }
+    let mut out: Vec<Heard> = by_id
+        .into_iter()
+        .filter(|(_, (t, ..))| reader::candidates::reject(&t.title).is_none())
+        .map(|(id, (track, plays, last))| Heard {
+            weight: taste_mixes::heard_weight(plays, last, liked.contains(id), now),
+            track,
+        })
+        .collect();
+    // Hash order would make ties, and with them the shelf, differ per launch.
+    out.sort_by(|a, b| a.track.path.cmp(&b.track.path));
+    out
+}
+
 /// Load the mixes from disk, run the load/decide/fetch/build/publish sequence.
 ///
 /// `likes` are the liked video ids; `force` rebuilds now, ignoring the
@@ -172,6 +264,7 @@ fn yt_plays(conf: &AppConfig) -> Vec<(String, u64)> {
 pub fn start(
     mut mixes: Signal<MixSet>,
     config: Signal<AppConfig>,
+    library: Signal<Library>,
     likes: Vec<String>,
     force: bool,
 ) {
@@ -222,17 +315,32 @@ pub fn start(
         .map(|s| s.service == MusicService::YtMusic)
         .unwrap_or(false);
     // Seeds: top plays plus a daily draw of likes. The day number varies the
-    // draw across days but keeps one day's shelf stable.
+    // draw across days but keeps one day's shelf stable. Someone who presses
+    // refresh wants to see something else, so that draws anew.
+    let seed = if force { now } else { now / 86_400 };
     let likes: Vec<String> = if is_yt {
         likes.into_iter().filter(|id| is_video_id(id)).collect()
     } else {
         Vec::new()
     };
     let anchors: Vec<String> = if is_yt {
-        mixes::pick_anchors(&yt_plays(&conf), &likes, now / 86_400)
+        let mut anchors = mixes::pick_anchors(&yt_plays(&conf), &likes, seed);
+        anchors.truncate(DIRECTION_ANCHORS);
+        anchors
     } else {
         Vec::new()
     };
+    let heard = if is_yt {
+        heard_songs(
+            &conf.play_history,
+            &library.peek().jellyfin_tracks,
+            &likes,
+            now,
+        )
+    } else {
+        Vec::new()
+    };
+    publish_families(&heard, &ArtistGenres::load(&genres_path()));
     let exclude = exclusions(&likes, &conf.recently_played_server);
     let cookies = conf
         .server
@@ -255,30 +363,37 @@ pub fn start(
             mixes,
             relay,
             vectors_version,
-            anchors,
-            exclude,
-            cookies,
+            taste_mixes::Input {
+                heard,
+                anchors,
+                measured: None,
+                exclude,
+                cookies,
+                now,
+                seed,
+            },
             source,
-            now,
             force,
         )
         .await;
     });
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Anchors for the artist directions. Each costs a radio request, and the genre
+/// mixes need up to sixteen more.
+const DIRECTION_ANCHORS: usize = 6;
+
 async fn run(
     epoch: u64,
     mut mixes: Signal<MixSet>,
     relay: relay::RelayConfig,
     vectors_version: u8,
-    anchors: Vec<String>,
-    exclude: HashSet<String>,
-    cookies: String,
+    mut input: taste_mixes::Input,
     source: String,
-    now: u64,
     force: bool,
 ) {
+    let now = input.now;
+    let has_anchors = !input.anchors.is_empty();
     // The branching lives in `mixes::decide`, where it can be tested. A device
     // with no vectors reads, a device with vectors authors. A forced refresh
     // skips it: it has to build, not ask the relay for the set it already has.
@@ -338,34 +453,68 @@ async fn run(
         action = mixes::decide(&mixes.peek(), now, vectors_version, false);
     }
 
-    if action == MixAction::Build && !anchors.is_empty() {
+    if action == MixAction::Build && has_anchors {
         *MIX_STATE.write() = MixState::Loading;
         // Analysed audio when there is any: it groups tracks by what they sound
-        // like and costs no requests. The radio path is the fallback, so the
-        // shelf works on day one and for anyone who never opts in.
+        // like and costs no requests. It supplies the directions; the daily and
+        // genre mixes are built the same way with or without it.
         let vectors = mixes_dir().join("style_vectors.bin");
         let labels_path = mixes_dir().join("style_meta.json");
-        let from_audio = reader::vectors::VectorStore::load(&vectors, 400)
+        input.measured = reader::vectors::VectorStore::load(&vectors, 400)
             .ok()
             .filter(|store| !store.is_empty())
             .map(|store| {
                 let labels = mixes::load_labels(&labels_path);
-                mixes::from_vectors(&store, &labels, now, 42)
+                mixes::from_vectors(&store, &labels, now, 42).mixes
             })
-            .filter(|set| !set.mixes.is_empty());
+            .filter(|m| !m.is_empty());
 
-        let mut built = match from_audio {
-            Some(set) => set,
-            None => mixes::generate(&anchors, &cookies, now, &exclude).await,
+        // Read before the first await: after a profile switch this path would
+        // name the other profile's file.
+        let genres_file = genres_path();
+        let mut artist_genres = ArtistGenres::load(&genres_file);
+        let heard = input.heard.clone();
+        let set_of = |list: Vec<mixes::Mix>, generated: u64| MixSet {
+            mixes: list,
+            generated,
+            feature_version: vectors_version,
+            relay_version: 0,
+            source: source.clone(),
+            recipe: mixes::RECIPE,
         };
+        // An empty shelf is filled as soon as there is something to show. One
+        // that has mixes is left alone until the new set is complete, so tiles
+        // do not move about while somebody is reaching for one. A partial set
+        // is not recorded, and generated 0 marks it as unfinished.
+        let was_empty = mixes.peek().mixes.is_empty();
+        let list = taste_mixes::build(input, &mut artist_genres, |partial, known| {
+            if stale() {
+                return false;
+            }
+            known.save(&genres_file);
+            if was_empty && !partial.is_empty() {
+                mixes.set(set_of(partial, 0));
+            }
+            true
+        })
+        .await;
+        let Some(list) = list else { return };
         if stale() {
             return;
         }
-        built.source = source.clone();
-        if built.mixes.is_empty() && force && !mixes.peek().mixes.is_empty() {
-            // A refresh that came back empty (offline, throttled) must not
-            // wipe a working shelf.
-            tracing::warn!("mix refresh produced nothing; keeping the current mixes");
+        artist_genres.save(&genres_file);
+        publish_families(&heard, &artist_genres);
+        let built = set_of(list, now);
+        if built.mixes.is_empty() && !mixes.peek().mixes.is_empty() {
+            // A build that came back empty (offline, throttled) must not wipe a
+            // working shelf. Dated so that it is tried again within the hour.
+            tracing::warn!("mix build produced nothing; keeping the current mixes");
+            let mut kept = mixes.peek().clone();
+            kept.generated = now.saturating_sub(mixes::REFRESH_SECS - mixes::RETRY_SECS);
+            kept.feature_version = vectors_version;
+            kept.recipe = mixes::RECIPE;
+            save(&kept);
+            mixes.set(kept);
         } else {
             // Written even when empty. An unrecorded attempt is an attempt that
             // repeats on every single visit to this screen.
@@ -373,7 +522,7 @@ async fn run(
             mixes.set(built);
         }
     }
-    *MIX_STATE.write() = if mixes.peek().mixes.is_empty() && !anchors.is_empty() {
+    *MIX_STATE.write() = if mixes.peek().mixes.is_empty() && has_anchors {
         MixState::Failed
     } else if mixes.peek().mixes.is_empty() {
         MixState::NoHistory
@@ -417,6 +566,36 @@ mod tests {
         assert!(!is_video_id("0123456789abcdef0123456789abcdef"));
         assert!(!is_video_id(""));
         assert!(!is_video_id("has space!!"));
+    }
+
+    fn play(artist: &str, plays: u64) -> PlayRecord {
+        PlayRecord {
+            title: "Song".into(),
+            artist: artist.into(),
+            plays,
+            last_played: 1_000,
+        }
+    }
+
+    #[test]
+    fn heard_songs_come_from_plays_and_likes_and_keep_their_artwork() {
+        let history = HashMap::from([
+            ("ytmusic:aaaaaaaaaaa:urlhex_61".to_string(), play("A", 4)),
+            ("/music/local.flac".to_string(), play("Local", 9)),
+            ("ytmusic:bbbbbbbbbbb".to_string(), play("", 9)),
+        ]);
+        let library = vec![
+            mixes::track_from("ccccccccccc", "Liked", "Loved", ""),
+            mixes::track_from("ddddddddddd", "Just There", "Saved", ""),
+        ];
+        let heard = heard_songs(&history, &library, &["ccccccccccc".into()], 1_000);
+        let artists: Vec<&str> = heard.iter().map(|h| h.track.artist.as_str()).collect();
+        assert_eq!(artists, ["A", "Liked"]);
+        assert_eq!(
+            heard[0].track.path,
+            PathBuf::from("ytmusic:aaaaaaaaaaa:urlhex_61")
+        );
+        assert!(heard[0].weight > heard[1].weight);
     }
 
     #[test]

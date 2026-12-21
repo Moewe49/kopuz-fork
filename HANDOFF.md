@@ -1,3 +1,42 @@
+# HANDOFF - Genre-/Daily-Mixes + kleinere exe + weniger CPU (2026-12-21)
+
+Worktree F:/kopuz-build/merge (detached, NICHT committet, alles gestaged; Branch fehlt noch), Basis
+`fix/android-playback-stuck` 63b06723 + Gesamtpatch vom Laptop (sha256 e2455ed3..., Basis cfaa6ea4).
+Ziel des Nutzers: Mixes nach Genre + Daily Mix statt falscher "K-Pop"-Titel; App so klein/sparsam wie moeglich (Win + Android).
+
+| ID | Ziel | Dateien | Wer | Status | Abnahme |
+|----|------|---------|-----|--------|---------|
+| M1 | Genre je Kuenstler: ListenBrainz (Kuenstler+Titel -> MBID -> Tags), iTunes nur ohne Tags; Tag -> Familie | scrobble/src/artist_tags.rs, server/src/genres.rs | Laptop-Swarm | fertig | cargo test -p scrobble -p server; Bake-off 116 Kuenstler: 112 ok, 0 falsches K-Pop |
+| M2 | Regal: Daily Mix (50), bis 8 Genre-Mixes (40), "Neu fuer dich" (30), max. 3 Kuenstler-Richtungen; Herkunfts-Stile ("K-pop") nie als Mix-Name aus Audio | server/src/taste_mixes.rs, mixes.rs, pages/src/server/{mix_pipeline,home,mixes_shelf}.rs, locales | Laptop-Swarm | fertig | `cargo run -p server --example mix_probe` (live, erfundener Hoerer): 9 Mixes, kein K-Pop, erste 5 nach ~4 s |
+| M3 | Alte mixes.json (RECIPE 0) wird nach dem Update sofort neu gebaut | mixes.rs is_stale, server/tests/real_mixes_file.rs | Claude | fertig | Test gegen echte Datei (KOPUZ_MIXES_FILE) gruen |
+| S1 | exe kleiner: fat LTO, opt-level "s" fuer UI/Glue-Crates, ico verkleinert, tracing TRACE raus, jellyfin-sdk raus | Cargo.toml, crates/*/Cargo.toml, kopuz/assets | Laptop-Swarm | fertig | `cargo build --release -p kopuz`: 35.033.600 -> 28.106.240 B (-19,8 %) |
+| R1 | Desktop-Laufzeit: SignalWatch statt 250-ms-Polling, Player-Tick 4 s im Leerlauf, Queue-Position statt ganzer Queue speichern, Decoder-Warten 100 ms/1 s, Audio-Ausgabe zu im Leerlauf, max. 4 tokio-Worker | hooks/src/{signal_watch,use_player_task}.rs, kopuz/src/{main,queue_state}.rs, player/src/player.rs | Laptop-Agent | fertig | Messung unten |
+| A1 | Android: Engine schlaeft statt 120-ms-Poll (exo_idle), kein 200-ms-Heartbeat, Positions-Tick 1,5 s wenn App verdeckt, YtRefresh ohne Bilder/nur bei Bedarf, Release-Variante (R8) mit GLEICHEM Schluessel + verify_apk.py | hooks/src/{android_exo,exo_idle}.rs, player/src/systemint/android.rs, android-src/*, Justfile, workflows | Laptop-Agent | Rust: `cargo check --target aarch64-linux-android -p kopuz` ok; Kotlin/APK NICHT gebaut (kein SDK am PC) | CI mobile.yml + verify_apk.py; Geraetetest Pixel |
+| A2 | Merge mit Ping-Pong-Crossfade: Fade-Ticker 50/20 ms nur ab 5 s + Crossfade vor Songende bzw. waehrend Standby/Rampe, sonst 1 s, aus bei Crossfade 0; Seek setzt Ticker neu | PlaybackService.kt (scheduleFadeTick/armFadeTicker) | Claude | fertig, ungeprueft am Geraet | logcat `crossfade hand-over after N ms`, Uebergang ohne Luecke (scrcpy-WAV wie X1) |
+
+Tests (PC, Gesamtstand): 1385 bestanden, 0 fehlgeschlagen, 8 ignoriert (alle Lib/Bin/Integrationstests aller Crates + Doctests).
+
+Messung Windows, Release-exe, alt (Branch-Stand, Datenordner umgeleitet) und neu GLEICHZEITIG, unsichtbarer Desktop,
+Lautstaerke 0, offline, 800 Titel Queue; Mittel aus 2 Runden a 29 s (scenario.py, scratch F:/kopuz-build/measure):
+
+| Zustand | App-CPU ms/s alt -> neu | Kontextwechsel/s | Plattenschreiben KB/min | Threads | App privat MB |
+|---|---|---|---|---|---|
+| Leerlauf | 3,2 -> 0,8 | 168 -> 4 | 0 -> 0 | 47 -> 18 | 14,3 -> 12,2 |
+| Spielt | 6,8 -> 2,5 | 388 -> 152 | 4600 -> 1,2 | 48 -> 24 | 16,8 -> 13,8 |
+| Pause | 5,1 -> 0,3 | 364 -> 104 | 0 -> 0 | 45 -> 19 | 16,7 -> 13,6 |
+| Spielt, minimiert | 4,1 -> 2,2 | 377 -> 146 | 4213 -> 1,1 | 48 -> 19 | 16,9 -> 13,6 |
+
+WebView2-Baum (privat ~193 MB) unveraendert: der RAM-Grossteil ist WebView2, nicht die App.
+
+Offen:
+- APK bauen (CI) + am Pixel testen: Crossfade-Uebergaenge, Hintergrund-Wiedergabe ueber mehrere Songs mit Bildschirm aus,
+  Update ueber v0.7.139 ohne Datenverlust (verify_apk.py prueft Zertifikat). Das ADB-Geraet "rockchip cm01_se" am PC ist NICHT das Handy.
+- Pause: noch ~104 Kontextwechsel/s (Leerlauf 4) -> pruefen, ob die Audio-Ausgabe nach Pause wirklich schliesst.
+- Neue Mix-Kacheln nutzen evtl. Tailwind-Klassen, die im eingecheckten tailwind.css fehlen (CI baut es neu; lokal pruefen).
+- "Failed to save library" beim ersten Start mit leerem Profil: alt und neu gleich, nicht von diesem Paket.
+
+---
+
 # HANDOFF – Crossfade Ping-Pong + Verbesserungs-Audit (2026-12-19)
 
 Ursache des "kurzen Stops": alter Crossfade zog das ENDE des alten Songs auf einen zweiten Player um und liess den

@@ -13,7 +13,7 @@ info_plist_path = "Info.plist"
 
 # Shared by desktop + android (native, non-web).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-directories = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
 discord-presence = { workspace = true }
 # Integrity check of the downloaded update package.
 sha2 = "0.10"
@@ -46,7 +46,9 @@ web-sys = { workspace = true }
 
 [dependencies]
 uuid = { workspace = true }
-tracing = { workspace = true }
+# Compiles the TRACE events of hyper, h2, tokio, ... out of release builds.
+# Nothing in this workspace logs at that level; RUST_LOG=debug still works.
+tracing = { workspace = true, features = ["release_max_level_debug"] }
 player = { workspace = true }
 components = { workspace = true }
 reader = { workspace = true }

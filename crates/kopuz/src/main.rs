@@ -73,7 +73,7 @@ mod windows_titlebar;
 
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn migrate_legacy_locations() {
-    let Some(dirs) = directories::ProjectDirs::from("com", "temidaradev", "kopuz") else {
+    let Some(dirs) = config::app_dirs() else {
         return;
     };
     let new_config = dirs.config_dir().to_path_buf();
@@ -141,7 +141,7 @@ static PRESENCE: std::sync::OnceLock<Option<Arc<Presence>>> = std::sync::OnceLoc
 
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn build_window_icon() -> Option<Icon> {
-    let image = image::load_from_memory(include_bytes!("../assets/logo-512.png")).ok()?;
+    let image = utils::image_decode::decode_image(include_bytes!("../assets/logo-512.png")).ok()?;
     let image = image.into_rgba8();
     let (width, height) = image.dimensions();
     Icon::from_rgba(image.into_raw(), width, height).ok()
@@ -1127,7 +1127,20 @@ fn acquire_single_instance() -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{
         FindWindowW, IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
     };
-    use windows::core::{PCWSTR, w};
+    use windows::core::PCWSTR;
+
+    // A copy running on its own data directory is a separate installation: it
+    // must neither block nor focus the regular one.
+    let lock_name: Vec<u16> = match config::app_dirs::data_dir_override() {
+        Some(dir) => format!(
+            "Local\\Kopuz.SingleInstance.{}",
+            dir.to_string_lossy().replace(['\\', '/'], "_")
+        ),
+        None => "Local\\Kopuz.SingleInstance".to_string(),
+    }
+    .encode_utf16()
+    .chain(Some(0))
+    .collect();
 
     let relaunched = std::env::args().any(|a| a == RELAUNCHED_ARG);
     let attempts = if relaunched { 20 } else { 1 };
@@ -1135,7 +1148,7 @@ fn acquire_single_instance() -> bool {
         // SAFETY: plain Win32 calls with valid arguments; the handle is kept
         // for the life of the process on purpose (it IS the lock).
         let (handle, already) = unsafe {
-            let handle = CreateMutexW(None, false, w!("Local\\Kopuz.SingleInstance"));
+            let handle = CreateMutexW(None, false, PCWSTR(lock_name.as_ptr()));
             let already = GetLastError() == ERROR_ALREADY_EXISTS;
             (handle, already)
         };
@@ -1503,44 +1516,51 @@ async fn run_rotation(mut config: Signal<config::AppConfig>) {
     }
 }
 
+/// Saves just the position in the queue (see [`queue_state::QueuePosition`]).
+async fn persist_queue_position(position: queue_state::QueuePosition, path: std::path::PathBuf) {
+    #[cfg(not(target_arch = "wasm32"))]
+    match tokio::task::spawn_blocking(move || position.save(&path)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => tracing::error!("Failed to save queue position: {}", e),
+        Err(e) => tracing::error!("Failed to join queue position save task: {}", e),
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = (position, path);
+}
+
 #[cfg(not(target_arch = "wasm32"))]
+/// `true` when it was written.
 async fn persist_queue_state_snapshot(
     queue_state: Option<PersistedQueueState>,
     path: std::path::PathBuf,
-) {
+) -> bool {
     let result = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
-        if let Some(queue_state) = queue_state {
-            queue_state.save(&path)
-        } else {
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            match std::fs::remove_file(&path) {
-                Ok(()) => Ok(()),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                Err(e) => Err(e),
-            }
+        match queue_state {
+            Some(queue_state) => queue_state.save(&path),
+            None => PersistedQueueState::remove(&path),
         }
     })
     .await;
 
     match result {
-        Ok(Ok(())) => {}
+        Ok(Ok(())) => return true,
         Ok(Err(e)) => tracing::error!("Failed to save queue state: {}", e),
         Err(e) => tracing::error!("Failed to join queue state save task: {}", e),
     }
+    false
 }
 
 #[cfg(target_arch = "wasm32")]
 async fn persist_queue_state_snapshot(
     queue_state: Option<PersistedQueueState>,
     _path: std::path::PathBuf,
-) {
+) -> bool {
     if let Some(queue_state) = queue_state {
         save_web_queue_state(&queue_state);
     } else {
         clear_web_queue_state();
     }
+    true
 }
 
 fn is_server_queue_track(track: &reader::Track) -> bool {
@@ -1728,7 +1748,7 @@ fn read_titlebar_mode_from_disk() -> config::TitlebarMode {
 
 /// The saved config, read before the UI (and its config signal) exists.
 fn read_config_from_disk() -> Option<config::AppConfig> {
-    directories::ProjectDirs::from("com", "temidaradev", "kopuz")
+    config::app_dirs()
         .map(|d| d.config_dir().join("config.json"))
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|s| serde_json::from_str::<config::AppConfig>(&s).ok())
@@ -1804,7 +1824,7 @@ fn hq_cache_path(file_path: &str) -> std::path::PathBuf {
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn make_thumbnail(raw: &[u8], cache_path: &std::path::Path) -> Option<Vec<u8>> {
     use image::codecs::jpeg::JpegEncoder;
-    let img = image::load_from_memory(raw).ok()?;
+    let img = utils::image_decode::decode_image(raw).ok()?;
     const MAX: u32 = 400;
     let img = if img.width() > MAX || img.height() > MAX {
         img.thumbnail(MAX, MAX)
@@ -1830,7 +1850,7 @@ fn make_hq_image(raw: &[u8], cache_path: &std::path::Path) -> Option<Vec<u8>> {
     if raw.len() <= SIZE_LIMIT {
         return None;
     }
-    let img = image::load_from_memory(raw).ok()?;
+    let img = utils::image_decode::decode_image(raw).ok()?;
     let img = if img.width() > MAX_DIM || img.height() > MAX_DIM {
         img.thumbnail(MAX_DIM, MAX_DIM)
     } else {
@@ -2032,6 +2052,26 @@ fn artwork_protocol(
     });
 }
 
+/// Async worker threads for a machine with `cores` cores. The app's async work is network
+/// IO and small jobs (file IO and decoding run on the blocking pool), so more workers only
+/// mean more idle threads.
+#[cfg(not(target_arch = "wasm32"))]
+fn worker_threads(cores: usize) -> usize {
+    cores.clamp(2, 4)
+}
+
+/// The app's tokio runtime. Dioxus uses the current one when there is one and otherwise
+/// starts its own with a worker thread per core (24 on a 24-core desktop).
+#[cfg(not(target_arch = "wasm32"))]
+fn app_runtime() -> tokio::runtime::Runtime {
+    let cores = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(worker_threads(cores))
+        .enable_all()
+        .build()
+        .expect("tokio runtime")
+}
+
 fn main() {
     #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
     if !acquire_single_instance() {
@@ -2077,7 +2117,7 @@ fn main() {
 
     #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     {
-        let log_dir = directories::ProjectDirs::from("com", "temidaradev", "kopuz")
+        let log_dir = config::app_dirs()
             .map(|dirs| dirs.cache_dir().join("logs"))
             .unwrap_or_else(|| std::path::PathBuf::from("logs"));
         let _ = std::fs::create_dir_all(&log_dir);
@@ -2185,9 +2225,11 @@ fn main() {
         #[cfg(target_os = "windows")]
         let config = config.with_windows_browser_args(webview2_browser_args());
 
-        dioxus::LaunchBuilder::desktop()
-            .with_cfg(config)
-            .launch(App);
+        app_runtime().block_on(tokio::task::unconstrained(async move {
+            dioxus::LaunchBuilder::desktop()
+                .with_cfg(config)
+                .launch(App);
+        }));
     }
 
     #[cfg(target_os = "android")]
@@ -2270,7 +2312,9 @@ fn main() {
                 }
             });
 
-        dioxus::LaunchBuilder::mobile().with_cfg(config).launch(App);
+        app_runtime().block_on(tokio::task::unconstrained(async move {
+            dioxus::LaunchBuilder::mobile().with_cfg(config).launch(App);
+        }));
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -2284,7 +2328,7 @@ fn main() {
 /// separate WebView2 instance with its own browser and GPU process (~200 MB).
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 pub(crate) fn webview_data_dir() -> std::path::PathBuf {
-    let dir = directories::ProjectDirs::from("com", "temidaradev", "kopuz")
+    let dir = config::app_dirs()
         .map(|dirs| dirs.cache_dir().join("webview"))
         .unwrap_or_else(|| std::path::PathBuf::from("./cache/webview"));
     let _ = std::fs::create_dir_all(&dir);
@@ -2391,7 +2435,7 @@ fn App() -> Element {
         }
         #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         {
-            let path = directories::ProjectDirs::from("com", "temidaradev", "kopuz")
+            let path = config::app_dirs()
                 .map(|dirs| dirs.cache_dir().to_path_buf())
                 .unwrap_or_else(|| std::path::Path::new("./cache").to_path_buf());
             let _ = std::fs::create_dir_all(&path);
@@ -2420,7 +2464,7 @@ fn App() -> Element {
         }
         #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         {
-            let path = directories::ProjectDirs::from("com", "temidaradev", "kopuz")
+            let path = config::app_dirs()
                 .map(|dirs| dirs.config_dir().to_path_buf())
                 .unwrap_or_else(|| std::path::Path::new("./config").to_path_buf());
             let _ = std::fs::create_dir_all(&path);
@@ -2674,6 +2718,8 @@ fn App() -> Element {
     let rightbar_width = use_signal(|| 320usize);
     let mut palette = use_signal(|| Option::<Vec<utils::color::Color>>::None);
     let mut pending_queue_state_snapshot = use_signal(|| None::<PersistedQueueState>);
+    // The pending change is an edit of the queue, not just a new position in it.
+    let mut pending_queue_is_edited = use_signal(|| false);
     let mut pending_queue_state_revision = use_signal(|| 0u64);
     let mut pending_config_snapshot = use_signal(|| None::<config::AppConfig>);
     let mut pending_config_revision = use_signal(|| 0u64);
@@ -2957,12 +3003,12 @@ fn App() -> Element {
     // happens once the dust settles, coalescing bursts into one write.
     use_future(move || async move {
         let mut flushed_revision = 0u64;
+        let watch = hooks::SignalWatch::new();
         loop {
+            watch
+                .until(|| *pending_config_revision.read() != flushed_revision)
+                .await;
             let pending_revision = *pending_config_revision.read();
-            if pending_revision == flushed_revision {
-                utils::sleep(std::time::Duration::from_millis(250)).await;
-                continue;
-            }
 
             utils::sleep(std::time::Duration::from_millis(CONFIG_SAVE_DEBOUNCE_MS)).await;
 
@@ -3380,53 +3426,76 @@ fn App() -> Element {
             return;
         }
 
+        // The queue itself: copied only when it was edited. The position is peeked, the
+        // effect below follows it.
         let queue_ref = queue.read();
         let shuffle_order_ref = ctrl.shuffle_order.read();
         let shuffle_enabled = *ctrl.shuffle.read();
-        let index = *current_queue_index.read();
-        let progress = *current_song_progress.read();
-        let playing = *is_playing.read();
-        let unchanged = match (
-            pending_queue_state_snapshot.peek().as_ref(),
-            queue_state_position(&queue_ref, index, progress, playing),
-        ) {
-            (Some(p), Some((idx, secs))) => {
-                p.current_queue_index == idx
-                    && p.progress_secs == secs
-                    && p.shuffle_enabled == shuffle_enabled
+        let unchanged = match pending_queue_state_snapshot.peek().as_ref() {
+            Some(p) => {
+                p.shuffle_enabled == shuffle_enabled
                     && p.shuffle_order[..] == shuffle_order_ref[..]
                     && p.queue[..] == queue_ref[..]
             }
-            (None, None) => true,
-            _ => false,
+            None => queue_ref.is_empty(),
         };
         if unchanged {
             return;
         }
         let queue_state = build_queue_state_snapshot(
             &queue_ref,
-            index,
-            progress,
-            playing,
+            *current_queue_index.peek(),
+            *current_song_progress.peek(),
+            *is_playing.peek(),
             &shuffle_order_ref,
             shuffle_enabled,
         );
         drop(queue_ref);
         drop(shuffle_order_ref);
         pending_queue_state_snapshot.set(queue_state);
+        pending_queue_is_edited.set(true);
+        pending_queue_state_revision.with_mut(|revision| *revision += 1);
+    });
+
+    // The position in it moves every second of playback: no look at the queue's contents,
+    // no copy, and (see the saver below) no rewrite of the queue file.
+    use_effect(move || {
+        if !*initial_load_done.read() {
+            return;
+        }
+        let index = *current_queue_index.read();
+        let progress = *current_song_progress.read();
+        let playing = *is_playing.read();
+        let Some((idx, secs)) = queue_state_position(&queue.peek(), index, progress, playing)
+        else {
+            return;
+        };
+        let moved = pending_queue_state_snapshot
+            .peek()
+            .as_ref()
+            .is_some_and(|p| (p.current_queue_index, p.progress_secs) != (idx, secs));
+        if !moved {
+            return;
+        }
+        pending_queue_state_snapshot.with_mut(|snapshot| {
+            if let Some(p) = snapshot {
+                p.current_queue_index = idx;
+                p.progress_secs = secs;
+            }
+        });
         pending_queue_state_revision.with_mut(|revision| *revision += 1);
     });
 
     use_future(move || {
         async move {
             let mut flushed_revision = 0u64;
+            let watch = hooks::SignalWatch::new();
 
             loop {
+                watch
+                    .until(|| *pending_queue_state_revision.read() != flushed_revision)
+                    .await;
                 let pending_revision = *pending_queue_state_revision.read();
-                if pending_revision == flushed_revision {
-                    utils::sleep(std::time::Duration::from_millis(250)).await;
-                    continue;
-                }
 
                 utils::sleep(std::time::Duration::from_millis(
                     QUEUE_STATE_SAVE_DEBOUNCE_MS,
@@ -3441,14 +3510,30 @@ fn App() -> Element {
                 // A profile switch is running: it writes the outgoing queue
                 // itself, and this snapshot would land in the wrong profile.
                 if !*initial_load_done.peek() {
+                    pending_queue_is_edited.set(false);
                     flushed_revision = latest_revision;
                     continue;
                 }
 
-                let snapshot = pending_queue_state_snapshot.read().clone();
                 // Read at flush time: the path follows the active profile.
                 let path = queue_state_path.peek().clone();
-                persist_queue_state_snapshot(snapshot, path).await;
+                // The web build has one storage slot for everything.
+                if *pending_queue_is_edited.peek() || cfg!(target_arch = "wasm32") {
+                    pending_queue_is_edited.set(false);
+                    let snapshot = pending_queue_state_snapshot.read().clone();
+                    if !persist_queue_state_snapshot(snapshot, path).await {
+                        // Try the whole queue again with the next change.
+                        pending_queue_is_edited.set(true);
+                    }
+                } else {
+                    let position = pending_queue_state_snapshot
+                        .peek()
+                        .as_ref()
+                        .and_then(PersistedQueueState::position);
+                    if let Some(position) = position {
+                        persist_queue_position(position, path).await;
+                    }
+                }
                 flushed_revision = latest_revision;
             }
         }
@@ -3588,7 +3673,7 @@ fn App() -> Element {
                 );
 
                 if let Ok(Ok(loaded)) = lib_res {
-                    library.set(loaded.clone());
+                    library.set(loaded);
                 }
                 if let Ok(loaded) = cfg_res {
                     config.set(loaded.clone());
@@ -4031,6 +4116,7 @@ fn App() -> Element {
         last_server_playlist_key,
         pending_config_snapshot,
         pending_queue_state_snapshot,
+        pending_queue_is_edited,
         toast: components::toast::ToastState(toast_message),
         ui: profile_switch::UiResetSignals {
             current_route,
@@ -5437,6 +5523,13 @@ mod queue_state_position_tests {
         assert_eq!(restored.queue.len(), 2);
         assert_eq!(restored.current_queue_index, 1);
         assert_eq!(restored.progress_secs, 40);
+    }
+
+    #[test]
+    fn worker_threads_are_capped() {
+        assert_eq!(worker_threads(1), 2);
+        assert_eq!(worker_threads(4), 4);
+        assert_eq!(worker_threads(24), 4);
     }
 
     #[test]

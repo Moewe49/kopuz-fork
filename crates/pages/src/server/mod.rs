@@ -24,7 +24,7 @@ use std::path::PathBuf;
 pub(super) fn offline_cache_dir() -> PathBuf {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let base = directories::ProjectDirs::from("com", "temidaradev", "kopuz")
+        let base = config::app_dirs()
             .map(|dirs| dirs.cache_dir().to_path_buf())
             .unwrap_or_else(|| PathBuf::from("./cache"));
         let dir = base.join("offline_tracks");

@@ -24,6 +24,7 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
+use crate::exo_idle;
 use crate::exo_radio::{self, QueueUpdate};
 use crate::sleep_timer::{ListenTracker, transition_is_natural};
 
@@ -177,6 +178,12 @@ fn stall_retry_due() -> bool {
     true
 }
 
+/// Time until the armed stall retry is due, if one is armed.
+fn stall_retry_in() -> Option<std::time::Duration> {
+    let s = stall_retry().lock().unwrap_or_else(|e| e.into_inner());
+    s.map(|(at, _)| at.saturating_duration_since(std::time::Instant::now()))
+}
+
 /// (media_id, consecutive-error count) for the currently-failing track, so a
 /// dead video is retried once then skipped instead of looping forever.
 fn err_tracker() -> &'static Mutex<(String, u32)> {
@@ -250,7 +257,10 @@ fn forget_radio_for_old_queue() {
 static AUTORADIO_ON: AtomicBool = AtomicBool::new(true);
 
 pub fn set_autoradio(on: bool) {
-    AUTORADIO_ON.store(on, Ordering::Release);
+    if AUTORADIO_ON.swap(on, Ordering::AcqRel) != on {
+        // Already on the last song: the engine fetches the continuation now.
+        ENGINE_WAKE.notify_one();
+    }
 }
 
 fn replay_gain_settings() -> &'static Mutex<config::ReplayGainSettings> {
@@ -303,7 +313,8 @@ static POSITION_MS: AtomicI64 = AtomicI64::new(0);
 /// [`clock_base`]; lets [`position_secs_f64`] extrapolate between reports.
 static POSITION_AT_MS: AtomicI64 = AtomicI64::new(0);
 /// Never extrapolate further than this past the last report: ExoPlayer reports
-/// every 500ms, but the engine thread can sit on a report while it resolves.
+/// every 500ms (1.5s while the app is hidden, `POSITION_TICK_HIDDEN_MS` in
+/// PlaybackService.kt), but the engine thread can sit on a report while it resolves.
 const MAX_POSITION_EXTRAPOLATE_MS: i64 = 1_500;
 
 fn clock_base() -> Instant {
@@ -372,7 +383,13 @@ pub fn take_ui_update() -> UiUpdate {
     UiUpdate {
         current_index,
         playing: PLAYING.load(Ordering::Acquire),
-        position_ms: POSITION_MS.load(Ordering::Acquire),
+        // Hidden, the reports are sparser; the driver still skips non-music parts
+        // by this position, so fill the gaps instead of acting late.
+        position_ms: if systemint::ui_visible() {
+            POSITION_MS.load(Ordering::Acquire)
+        } else {
+            (position_secs_f64() * 1000.0) as i64
+        },
         duration_ms: DURATION_MS.load(Ordering::Acquire),
         ended: ENDED_DIRTY.swap(false, Ordering::AcqRel),
         new_queue,
@@ -382,6 +399,15 @@ pub fn take_ui_update() -> UiUpdate {
 fn set_current_index(i: usize) {
     CUR_INDEX.store(i, Ordering::Release);
     INDEX_DIRTY.store(true, Ordering::Release);
+    crate::use_player_task::wake_player_task();
+}
+
+/// Record play/pause, and wake the UI driver (it ticks slowly while paused) when it
+/// changes, e.g. from the notification or a headset.
+fn set_playing(playing: bool) {
+    if PLAYING.swap(playing, Ordering::AcqRel) != playing {
+        crate::use_player_task::wake_player_task();
+    }
 }
 
 enum Cmd {
@@ -425,9 +451,10 @@ fn stale(generation: u64) -> bool {
 /// first changed slot.
 static REPLACE_PENDING: AtomicBool = AtomicBool::new(false);
 
-/// Wakes the engine loop the moment a command is queued. The loop used to
-/// notice commands only on its 120 ms poll, so every play / skip waited 0-120 ms
-/// (measured ~80 ms on a tap) before anything happened. `notify_one` stores a
+/// Wakes the engine loop the moment a command is queued or something else it looks
+/// at changes (autoradio switch, sleep timer, a finished radio fetch); ExoPlayer's
+/// events wake it through [`systemint::exo_event_ready`]. The loop does not poll, so
+/// anything new it should react to at once has to notify. `notify_one` stores a
 /// permit when nobody is waiting, so a command sent while the engine is busy is
 /// never missed.
 static ENGINE_WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
@@ -504,12 +531,11 @@ fn engine_tx() -> &'static Sender<Cmd> {
                             SLEEP_DEADLINE.store(0, Ordering::Release);
                             pause();
                         }
-                        // Idle tick for events / stall retry / sleep timer,
-                        // cut short by any new command.
-                        tokio::select! {
-                            _ = ENGINE_WAKE.notified() => {}
-                            _ = tokio::time::sleep(std::time::Duration::from_millis(120)) => {}
-                        }
+                        // Sleep until a command, a player event or the next
+                        // deadline. This used to be a 120 ms poll, i.e. 8 wake-ups
+                        // a second for the life of the process, paused or not.
+                        let timeout = exo_idle::timeout(stall_retry_in(), sleep_in());
+                        exo_idle::wait(&ENGINE_WAKE, systemint::exo_event_ready(), timeout).await;
                     }
                 });
             });
@@ -948,7 +974,7 @@ fn apply_live_ui() {
         }
     }
     if let Some((playing, position_ms, duration_ms)) = state {
-        PLAYING.store(playing, Ordering::Release);
+        set_playing(playing);
         if position_ms >= 0 {
             set_position_ms(position_ms);
         }
@@ -1050,7 +1076,7 @@ async fn handle_cmd(cmd: Cmd) {
         // over — that is what makes playback pick itself back up (previously it
         // stayed dead until the user opened the app and pressed play).
         let attempt = arm_stall_retry();
-        PLAYING.store(false, Ordering::Release);
+        set_playing(false);
         if attempt > MAX_STALL_RETRIES {
             eprintln!("[exo] nothing resolvable from {start} after {attempt} retries; ending");
             clear_stall_retry();
@@ -1075,7 +1101,7 @@ async fn handle_cmd(cmd: Cmd) {
         position_ms.max(0),
     );
     set_current_index(first);
-    PLAYING.store(true, Ordering::Release);
+    set_playing(true);
     // Now fill the look-ahead window behind the playing track. This is the deep
     // pre-resolve that carries a backgrounded session, so it runs to the full
     // WINDOW_AHEAD; it flushes in batches, so ExoPlayer gets its next tracks
@@ -1419,6 +1445,8 @@ fn spawn_radio_fetch(seed: RadioSeed) {
                 vid
             };
             RADIO_PREFETCH_INFLIGHT.store(false, Ordering::Release);
+            // The engine appends it (or, if the tail changed meanwhile, fetches anew).
+            ENGINE_WAKE.notify_one();
             // Warm the first track's stream so it doesn't then pay a cold
             // resolve (YouTube only).
             if let Some(vid) = warm_vid {
@@ -1624,7 +1652,7 @@ async fn handle_event(ev: ExoEvent) {
             position_ms,
             duration_ms,
         } => {
-            PLAYING.store(playing, Ordering::Release);
+            set_playing(playing);
             if position_ms >= 0 {
                 set_position_ms(position_ms);
                 LISTEN.lock().unwrap_or_else(|e| e.into_inner()).on_tick(
@@ -1711,8 +1739,8 @@ async fn handle_event(ev: ExoEvent) {
                 // new queue into the UI via take_ui_update().new_queue.
                 eprintln!("[exo] queue ended — autoradio continuation started");
             } else {
-                PLAYING.store(false, Ordering::Release);
                 ENDED_DIRTY.store(true, Ordering::Release);
+                set_playing(false);
                 eprintln!("[exo] queue truly ended");
             }
         }
@@ -1774,8 +1802,8 @@ async fn handle_event(ev: ExoEvent) {
                     send_cmd(Cmd::PlayFrom { position_ms: 0 });
                 } else {
                     eprintln!("[exo] error {code} on {media_id} — last track, ending");
-                    PLAYING.store(false, Ordering::Release);
                     ENDED_DIRTY.store(true, Ordering::Release);
+                    set_playing(false);
                 }
             }
         }
@@ -2002,12 +2030,21 @@ static SLEEP_EOT: AtomicBool = AtomicBool::new(false);
 
 pub fn set_sleep(deadline_secs: u64, end_of_track: bool) {
     SLEEP_DEADLINE.store(deadline_secs, Ordering::Release);
+    // The engine sleeps until the deadline it knew about.
+    ENGINE_WAKE.notify_one();
     let was = SLEEP_EOT.swap(end_of_track, Ordering::AcqRel);
     if was != end_of_track {
         // ExoPlayer itself pauses at the end of the item, so the next track is
         // never audible and a manual skip does not consume the timer.
         systemint::exo_set_pause_at_end(end_of_track);
     }
+}
+
+/// Time until the sleep timer's deadline, if one is set.
+fn sleep_in() -> Option<std::time::Duration> {
+    let deadline = SLEEP_DEADLINE.load(Ordering::Acquire);
+    (deadline != 0)
+        .then(|| std::time::Duration::from_secs(deadline.saturating_sub(sleep_now_secs())))
 }
 
 /// True while the engine still holds an unfired timer.
@@ -2023,13 +2060,13 @@ fn sleep_now_secs() -> u64 {
 }
 
 pub fn pause() {
-    PLAYING.store(false, Ordering::Release);
+    set_playing(false);
     // A paused user is not a stalled queue — stop retrying behind their back.
     clear_stall_retry();
     systemint::exo_pause();
 }
 pub fn resume() {
-    PLAYING.store(true, Ordering::Release);
+    set_playing(true);
     // If the queue ended / the engine gave up, ExoPlayer is IDLE or ENDED and a
     // bare `playWhenReady = true` does nothing (the UI would show "playing"
     // while silent; only tapping a queue song recovered). Restart the current
@@ -2067,7 +2104,7 @@ pub fn set_crossfade(seconds: u8) {
     }
 }
 pub fn stop() {
-    PLAYING.store(false, Ordering::Release);
+    set_playing(false);
     SESSION_ACTIVE.store(false, Ordering::Release);
     clear_stall_retry();
     systemint::exo_stop();

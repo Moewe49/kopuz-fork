@@ -1,4 +1,5 @@
 pub mod color;
+pub mod image_decode;
 pub mod jellyfin_image;
 pub mod lyrics;
 pub mod musicbrainz;

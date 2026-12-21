@@ -6,6 +6,8 @@ edition = "2024"
 [dependencies]
 fluent-bundle = "0.16"
 unic-langid = "0.9"
+# Already in every build through `png` and `zip`.
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 
 [build-dependencies]
-# build.rs uses only std
+miniz_oxide = "0.8"

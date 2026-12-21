@@ -30,7 +30,7 @@ static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 pub fn managed_bin_dir() -> PathBuf {
     let dir = DIR
         .get_or_init(|| {
-            let base = directories::ProjectDirs::from("com", "temidaradev", "kopuz")
+            let base = config::app_dirs()
                 .map(|d| d.data_dir().to_path_buf())
                 .unwrap_or_else(|| PathBuf::from("."));
             base.join("bin")

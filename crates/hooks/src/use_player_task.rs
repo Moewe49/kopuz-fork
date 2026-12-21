@@ -98,6 +98,34 @@ fn drain_bg_cmds() -> Vec<BgCmd> {
     cmds
 }
 
+/// Tick of the player task while a track plays or loads.
+const ACTIVE_TICK: std::time::Duration = std::time::Duration::from_millis(250);
+/// Tick while nothing plays. Whatever has to happen at once (play, pause, a new track, a
+/// queue edit, a media key) wakes the loop itself; this only paces the slow upkeep:
+/// Discord re-sends, Jellyfin pings and reports, a setting that was toggled. Half of
+/// [`PAUSED_REANCHOR`], so that re-send keeps its rhythm.
+#[cfg(not(target_os = "android"))]
+const IDLE_TICK: std::time::Duration = std::time::Duration::from_secs(4);
+/// Shorter on Android: a paused ExoPlayer can still be moved from the notification.
+#[cfg(target_os = "android")]
+const IDLE_TICK: std::time::Duration = std::time::Duration::from_secs(1);
+
+fn tick_interval(playing: bool, loading: bool, skipping: bool) -> std::time::Duration {
+    if playing || loading || skipping {
+        ACTIVE_TICK
+    } else {
+        IDLE_TICK
+    }
+}
+
+/// Run the player task's next tick now. Any thread.
+#[cfg(target_os = "android")]
+pub(crate) fn wake_player_task() {
+    if let Some(notify) = BG_NOTIFY.get() {
+        notify.notify_one();
+    }
+}
+
 #[inline]
 fn nudge_event_loop() {
     #[cfg(target_os = "macos")]
@@ -466,14 +494,30 @@ pub fn use_player_task(ctrl: PlayerController) {
             #[cfg(not(target_arch = "wasm32"))]
             let bg_notify = BG_NOTIFY.get_or_init(tokio::sync::Notify::new);
             let mut jellyfin_client_cache: Option<(JellyfinCacheKey, Arc<JellyfinClient>)> = None;
+            let watch = crate::SignalWatch::new();
             loop {
+                // Subscribes to what must be acted on right away, so an idle player can
+                // sleep for seconds: starting, stopping, another track, a queue edit.
+                let interval = watch.track(|| {
+                    let _ = ctrl.current_queue_index.read();
+                    let _ = ctrl.queue.read();
+                    tick_interval(
+                        *ctrl.is_playing.read(),
+                        *ctrl.is_loading.read(),
+                        *ctrl.skip_in_progress.read(),
+                    )
+                });
                 #[cfg(not(target_arch = "wasm32"))]
                 tokio::select! {
                     _ = bg_notify.notified() => {},
-                    _ = tokio::time::sleep(std::time::Duration::from_millis(250)) => {},
+                    _ = watch.changed() => {},
+                    _ = tokio::time::sleep(interval) => {},
                 }
                 #[cfg(target_arch = "wasm32")]
-                utils::sleep(std::time::Duration::from_millis(250)).await;
+                tokio::select! {
+                    _ = watch.changed() => {},
+                    _ = utils::sleep(interval) => {},
+                }
 
                 nudge_event_loop();
 
@@ -764,7 +808,10 @@ pub fn use_player_task(ctrl: PlayerController) {
                             .outgoing_progress_secs
                             .saturating_add(crossfade_elapsed_secs)
                             .min(pending.outgoing_duration_secs);
-                        ctrl.current_song_progress.set(display_progress);
+                        // A `set` notifies even with an equal value: only once a second.
+                        if *ctrl.current_song_progress.peek() != display_progress {
+                            ctrl.current_song_progress.set(display_progress);
+                        }
                         defer_player_progress = true;
                     }
                 }
@@ -1343,6 +1390,16 @@ pub fn use_player_task(ctrl: PlayerController) {
                     }
                 }
 
+                // Nothing to hear: let the audio device sleep (after a failed load or at
+                // the end of the queue it would keep running on silence).
+                #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+                if !*ctrl.is_playing.peek()
+                    && !*ctrl.is_loading.peek()
+                    && !*ctrl.skip_in_progress.peek()
+                {
+                    ctrl.player.peek().suspend_idle_output();
+                }
+
                 prev_playing = is_playing;
                 #[cfg(not(target_arch = "wasm32"))]
                 {
@@ -1352,6 +1409,21 @@ pub fn use_player_task(ctrl: PlayerController) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tick_tests {
+    use super::*;
+
+    #[test]
+    fn only_an_idle_player_ticks_slowly() {
+        assert_eq!(tick_interval(true, false, false), ACTIVE_TICK);
+        assert_eq!(tick_interval(false, true, false), ACTIVE_TICK);
+        assert_eq!(tick_interval(false, false, true), ACTIVE_TICK);
+        assert_eq!(tick_interval(false, false, false), IDLE_TICK);
+        // The paused Discord activity is re-sent on an idle tick.
+        assert_eq!(PAUSED_REANCHOR % IDLE_TICK.as_secs(), 0);
+    }
 }
 
 #[cfg(test)]

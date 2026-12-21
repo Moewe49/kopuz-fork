@@ -268,7 +268,16 @@ pub fn use_sleep_timer_driver(ctrl: PlayerController) {
         // have run yet.
         #[cfg(target_os = "android")]
         let mut engine_armed_for: Option<SleepAfter> = None;
+        let watch = crate::SignalWatch::new();
         loop {
+            // No timer set (nearly always): sleep until there is one.
+            if state.peek().is_none() {
+                #[cfg(target_os = "android")]
+                {
+                    engine_armed_for = None;
+                }
+                watch.until(|| state.read().is_some()).await;
+            }
             utils::sleep(std::time::Duration::from_millis(tick_ms)).await;
             let current = state.peek().clone();
             tick_ms = if matches!(current, Some(SleepAfter::EndOfChapter { armed: Some(_) })) {

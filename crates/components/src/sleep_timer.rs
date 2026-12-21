@@ -16,11 +16,11 @@ pub fn SleepTimerButton(#[props(default = false)] large: bool) -> Element {
     // Only a clock tick to refresh the countdown while the menu/badge shows.
     let mut tick = use_signal(|| 0u32);
     use_future(move || async move {
+        let watch = hooks::SignalWatch::new();
         loop {
+            watch.until(|| state.read().is_some()).await;
             utils::sleep(std::time::Duration::from_secs(5)).await;
-            if state.peek().is_some() {
-                tick += 1;
-            }
+            tick += 1;
         }
     });
     let _ = tick.read();

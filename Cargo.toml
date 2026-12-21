@@ -45,7 +45,7 @@ serde_json = "1.0"
 tokio = { version = "1.0", features = ["rt", "time", "sync", "macros", "io-util"] }
 discord-rich-presence = "1.1.0"
 lofty = "0.24.0"
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "tiff"] }
 rfd = "0.17.2"
 percent-encoding = "2.3.2"
 http = "1.4.0"
@@ -53,7 +53,6 @@ uuid = { version = "1.20.0", features = ["v4", "fast-rng", "macro-diagnostics", 
 cpal = "0.17"
 symphonia = { version = "0.6", features = ["all"] }
 rb = "0.4"
-jellyfin-sdk-rust = "0.1.2"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "charset", "query", "form"] }
 rand = "0.10"
 web-time = "1.1"
@@ -84,9 +83,101 @@ relay = { path = "./crates/relay", default-features = false }
 [profile.release]
 strip = "symbols"
 opt-level = 3
-lto = "thin"
+# Fat, not thin: 2.1 MB off the Windows exe. The final link takes several
+# minutes longer and about 2.5 GB of memory.
+lto = "fat"
 codegen-units = 1
 panic = "abort"
+
+# Code that waits for a person, a disk or a network: optimised for size. What
+# is not listed keeps opt-level 3, so a new dependency is fast by default and
+# decoding, DSP, FFT, crypto, JSON and image scaling stay as they were.
+[profile.release.package.pages]
+opt-level = "s"
+[profile.release.package.components]
+opt-level = "s"
+[profile.release.package.i18n]
+opt-level = "s"
+[profile.release.package.radio]
+opt-level = "s"
+[profile.release.package.scrobble]
+opt-level = "s"
+[profile.release.package.discord-presence]
+opt-level = "s"
+[profile.release.package.relay]
+opt-level = "s"
+[profile.release.package.dioxus-desktop]
+opt-level = "s"
+[profile.release.package.dioxus-html]
+opt-level = "s"
+[profile.release.package.dioxus-signals]
+opt-level = "s"
+[profile.release.package.dioxus-hooks]
+opt-level = "s"
+[profile.release.package.dioxus-stores]
+opt-level = "s"
+[profile.release.package.dioxus-document]
+opt-level = "s"
+[profile.release.package.dioxus-devtools]
+opt-level = "s"
+[profile.release.package.dioxus-asset-resolver]
+opt-level = "s"
+[profile.release.package.tao]
+opt-level = "s"
+[profile.release.package.wry]
+opt-level = "s"
+[profile.release.package.muda]
+opt-level = "s"
+[profile.release.package.tray-icon]
+opt-level = "s"
+[profile.release.package.rfd]
+opt-level = "s"
+[profile.release.package.global-hotkey]
+opt-level = "s"
+[profile.release.package.libsqlite3-sys]
+opt-level = "s"
+[profile.release.package.rusqlite]
+opt-level = "s"
+[profile.release.package.rookie]
+opt-level = "s"
+[profile.release.package.ntfs]
+opt-level = "s"
+[profile.release.package.regex]
+opt-level = "s"
+[profile.release.package.regex-automata]
+opt-level = "s"
+[profile.release.package.regex-syntax]
+opt-level = "s"
+[profile.release.package.regex-lite]
+opt-level = "s"
+[profile.release.package.aho-corasick]
+opt-level = "s"
+[profile.release.package.lofty]
+opt-level = "s"
+[profile.release.package.quick-xml]
+opt-level = "s"
+[profile.release.package.tiff]
+opt-level = "s"
+[profile.release.package.gif]
+opt-level = "s"
+[profile.release.package.tar]
+opt-level = "s"
+[profile.release.package.fluent-bundle]
+opt-level = "s"
+[profile.release.package.fluent-syntax]
+opt-level = "s"
+[profile.release.package.tracing-subscriber]
+opt-level = "s"
+[profile.release.package.time]
+opt-level = "s"
+[profile.release.package.tungstenite]
+opt-level = "s"
+[profile.release.package.tokio-tungstenite]
+opt-level = "s"
+[profile.release.package.url]
+opt-level = "s"
+[profile.release.package.idna]
+opt-level = "s"
 
 [profile.dev.package."*"]
 opt-level = 3
@@ -102,10 +193,10 @@ inherits = "dev"
 inherits = "dev"
 opt-level = 1
 
-# Release profile for shipping .aab / .apk. Thin LTO keeps link time sane on CI.
+# Release profile for shipping .aab / .apk. Same as release, spelled out.
 [profile.android-release]
 inherits = "release"
 strip = "symbols"
-lto = "thin"
+lto = "fat"
 codegen-units = 1
 panic = "abort"

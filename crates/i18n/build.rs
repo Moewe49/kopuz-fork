@@ -4,6 +4,8 @@ fn main() {
     let manifest_dir = env::var("CARGO_MANIFEST_DIR").unwrap();
     let locales_dir = PathBuf::from(&manifest_dir).join("../../locales");
 
+    let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
+
     let mut languages: Vec<(String, String)> = vec![];
 
     for entry in fs::read_dir(&locales_dir).expect("locales directory not found") {
@@ -14,6 +16,8 @@ fn main() {
             let code = path.file_stem().unwrap().to_str().unwrap().to_string();
             let content = fs::read_to_string(&path).unwrap();
             let name = extract_language_name(&content).unwrap_or_else(|| code.clone());
+            let packed = miniz_oxide::deflate::compress_to_vec_zlib(content.as_bytes(), 10);
+            fs::write(out_dir.join(format!("{code}.ftl.z")), packed).unwrap();
             languages.push((code, name));
         }
     }
@@ -37,20 +41,19 @@ fn main() {
     }
     code.push_str("];\n\n");
 
-    code.push_str("pub fn get_ftl_content(lang: &str) -> Option<&'static str> {\n");
+    // Compressed: 21 languages are almost 900 kB of text, and a session reads two.
+    code.push_str("fn packed_ftl(lang: &str) -> Option<&'static [u8]> {\n");
     code.push_str("    match lang {\n");
     for (lang_code, _) in &languages {
         code.push_str(&format!(
-            "        \"{lang_code}\" => Some(include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../locales/{lang_code}.ftl\"))),\n"
+            "        \"{lang_code}\" => Some(include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{lang_code}.ftl.z\"))),\n"
         ));
     }
     code.push_str("        _ => None,\n");
     code.push_str("    }\n");
     code.push_str("}\n");
 
-    let out_dir = env::var("OUT_DIR").unwrap();
-    let out_path = PathBuf::from(out_dir).join("locales.rs");
-    fs::write(out_path, code).unwrap();
+    fs::write(out_dir.join("locales.rs"), code).unwrap();
 }
 
 fn extract_language_name(content: &str) -> Option<String> {

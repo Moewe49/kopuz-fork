@@ -71,10 +71,10 @@ pub fn BottombarNormal(
         let fav = get_favorite(snapshot.as_ref(), &favorites_store);
         return rsx! {
             div {
-                class: "shrink-0 h-[68px] box-content pb-[env(safe-area-inset-bottom)] bg-[#121212]/95 backdrop-blur-3xl border-t border-white/10 rounded-t-[20px] flex items-center px-3 gap-3 relative overflow-hidden shadow-[0_-8px_30px_rgba(0,0,0,0.6)]",
+                class: "shrink-0 h-[68px] box-content pb-[env(safe-area-inset-bottom)] bg-[#121212]/95 border-t border-white/10 rounded-t-[20px] flex items-center px-3 gap-3 relative overflow-hidden shadow-[0_-8px_30px_rgba(0,0,0,0.6)]",
                 onclick: move |_| is_fullscreen.set(true),
                 div { class: "absolute top-0 left-0 h-[2px] bg-white/10 w-full",
-                    div { class: "h-full bg-white transition-all duration-300", style: "width: {progress_percent}%" }
+                    div { class: "h-full bg-white", style: "transform: scaleX({progress_percent / 100.0}); transform-origin: left;" }
                 }
                 div { class: "w-11 h-11 bg-white/5 rounded-xl shrink-0 overflow-hidden flex items-center justify-center",
                     if cover.is_empty() {

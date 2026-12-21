@@ -12,7 +12,9 @@ thiserror = "2.0"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 reqwest = { workspace = true, features = ["json"] }
-tokio-tungstenite = { version = "0.29.0", features = ["native-tls"] }
+# rustls, like every other connection in the app: `native-tls` would add a
+# second TLS stack (and ship libssl/libcrypto next to the Android library).
+tokio-tungstenite = { version = "0.29.0", features = ["rustls-tls-webpki-roots"] }
 futures-util = "0.3.30"
 
 [dev-dependencies]

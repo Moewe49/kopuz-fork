@@ -98,15 +98,17 @@ pub fn use_jam_sync(ctrl: PlayerController) -> JamState {
     });
 
     use_effect(move || {
-        // One long-lived loop for the app's life. It idles cheaply when no jam
-        // is joined, so there is no start/stop plumbing to get wrong. The flag
+        // One long-lived loop for the app's life. It sleeps until a jam is
+        // joined, so there is no start/stop plumbing to get wrong. The flag
         // is process-wide, so mounting this hook twice (or re-running the
         // effect) can never start a second loop.
         if LOOP_STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
             return;
         }
         dioxus::core::spawn_forever(async move {
+            let watch = hooks::SignalWatch::new();
             loop {
+                watch.until(|| state.access.read().is_some()).await;
                 utils::sleep(std::time::Duration::from_millis(TICK_MS)).await;
                 let Some(access) = state.access.peek().clone() else {
                     continue;

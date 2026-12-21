@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
 /// MusicBrainz requires an identifying User-Agent and will block generic ones.
 /// It names the project, not the person running it — a contact address here
 /// would send the listener's identity to a service that did not ask for it.
-const USER_AGENT: &str = concat!(
+pub(crate) const USER_AGENT: &str = concat!(
     "Kopuz/",
     env!("CARGO_PKG_VERSION"),
     " ( https://github.com/Moewe49/kopuz )"

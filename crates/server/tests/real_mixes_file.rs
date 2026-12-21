@@ -9,7 +9,7 @@
 //! Skipped when there is no such file, so it is inert in CI and on a fresh
 //! checkout. Point it somewhere explicitly with `KOPUZ_MIXES_FILE`.
 
-use server::mixes::{MixAction, MixSet, decide};
+use server::mixes::{MixAction, MixSet, RECIPE, decide};
 
 fn on_disk() -> Option<std::path::PathBuf> {
     if let Ok(explicit) = std::env::var("KOPUZ_MIXES_FILE") {
@@ -46,6 +46,20 @@ fn a_mix_set_written_before_this_change_still_loads() {
     // asserted to be either, because which one depends on whether this machine
     // has a relay configured and has run since; what matters is that the field
     // round-trips, which the parse above already proved.
+
+    // Composed by an older recipe: rebuilt right after the update, however
+    // fresh it is, instead of showing the old shelf for another day.
+    if set.recipe != RECIPE {
+        assert_eq!(
+            decide(&set, set.generated + 60, set.feature_version, true),
+            MixAction::Build,
+            "an update that changes the recipe must rebuild the shelf"
+        );
+    }
+    let set = MixSet {
+        recipe: RECIPE,
+        ..set
+    };
 
     // The device that wrote this has vectors, so it authors: it rebuilds
     // locally and never reads from the relay, whatever the relay holds.

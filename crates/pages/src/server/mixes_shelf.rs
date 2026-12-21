@@ -1,9 +1,36 @@
 //! Loading, empty and error states of the "Made for you" shelf, and its
 //! refresh button.
 
+use ::server::mixes::{Mix, MixKind};
 use dioxus::prelude::*;
 
 use crate::server::mix_pipeline::MixState;
+
+/// What a mix is called in the listener's language. Genre names and artists are
+/// the same everywhere; the words around them are not.
+pub fn title(mix: &Mix) -> String {
+    match mix.kind {
+        MixKind::Daily => i18n::t("mix_daily"),
+        MixKind::NewArtists => i18n::t("mix_new_artists"),
+        MixKind::Genre => i18n::t_with("mix_genre", &[("genre", mix.name.clone())]),
+        MixKind::Direction => mix.name.clone(),
+    }
+}
+
+/// Who is in it, which says more than how many tracks it has.
+pub fn subtitle(mix: &Mix) -> String {
+    let mut names: Vec<&str> = Vec::new();
+    for t in &mix.tracks {
+        let name = t.artist.trim_end_matches(" - Topic").trim();
+        if !name.is_empty() && !names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+            names.push(name);
+        }
+        if names.len() == 3 {
+            break;
+        }
+    }
+    names.join(", ")
+}
 
 /// Refresh control for the shelf header. 36 px square, so it is a fair touch
 /// target on a phone.

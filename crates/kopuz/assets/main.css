@@ -96,10 +96,10 @@ button:focus {
     contain-intrinsic-block-size: 400px;
 }
 
-/* Force GPU compositing on hover-animated image containers */
-.gpu-hover {
+/* GPU compositing for hover-animated image containers, only while hovered. As a
+   permanent rule it gave every cover on a page its own compositor layer. */
+.group:hover .gpu-hover {
     will-change: transform;
-    transform: translateZ(0);
 }
 
 body {

@@ -27,7 +27,7 @@ pub fn profile_dir(server_id: &str) -> PathBuf {
     } else {
         format!("yt-profile-{safe}")
     };
-    directories::ProjectDirs::from("com", "temidaradev", "kopuz")
+    config::app_dirs()
         .map(|d| {
             // Chromium profiles must live in Local AppData on Windows, not
             // Roaming (`config_dir()`): a Roaming profile that OneDrive syncs

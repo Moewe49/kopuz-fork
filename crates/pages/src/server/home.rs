@@ -170,8 +170,35 @@ pub fn JellyfinHome(
             }
         });
     });
-    // Generated mixes: several directions from this listener's own history,
-    // told apart by how much their radios overlap rather than by genre tags.
+    // YouTube puts the K-pop charts in front of everybody. Hidden from people who
+    // play none, along with a shelf that has nothing else in it.
+    let for_you = use_memo(move || {
+        let families = mix_pipeline::PLAYED_FAMILIES.read();
+        let mut shelves = for_you.read().clone();
+        if !families.is_empty() {
+            use server::ytmusic::discover::{DiscoverItem, is_library_home_shelf};
+            // The listener's own playlists stay, whatever they are called.
+            for shelf in shelves.iter_mut().filter(|s| !is_library_home_shelf(s)) {
+                shelf.items.retain(|item| match item {
+                    DiscoverItem::Playlist { title, .. } | DiscoverItem::Album { title, .. } => {
+                        !server::genres::announces_unplayed_region(title, &families)
+                    }
+                    DiscoverItem::Artist { name, .. } => {
+                        !server::genres::announces_unplayed_region(name, &families)
+                    }
+                    _ => true,
+                });
+            }
+            shelves.retain(|s| {
+                !s.items.is_empty()
+                    && (is_library_home_shelf(s)
+                        || !server::genres::announces_unplayed_region(&s.title, &families))
+            });
+        }
+        shelves
+    });
+    // Generated mixes: a daily mix, one per genre this listener plays, and a few
+    // directions from their own history. See `server::taste_mixes`.
     // Persisted, because building them costs eight paced radio requests and
     // the shelf should be a fixture the listener recognises, not a slot machine.
     let mixes = use_context::<GeneratedMixes>().0;
@@ -187,10 +214,10 @@ pub fn JellyfinHome(
             return;
         }
         mixes_loaded.set(true);
-        mix_pipeline::start(mixes, config, liked_ids(), false);
+        mix_pipeline::start(mixes, config, library, liked_ids(), false);
     });
     let on_refresh_mixes = EventHandler::new(move |_: ()| {
-        mix_pipeline::start(mixes, config, liked_ids(), true);
+        mix_pipeline::start(mixes, config, library, liked_ids(), true);
     });
 
     // Mixes as shelf cards. They reuse the album tile — same shape, same
@@ -205,8 +232,8 @@ pub fn JellyfinHome(
             .map(|m| {
                 (
                     m.id.clone(),
-                    m.name.clone(),
-                    i18n::t_with("track_count", &[("count", m.tracks.len().to_string())]),
+                    crate::server::mixes_shelf::title(m),
+                    crate::server::mixes_shelf::subtitle(m),
                     m.tracks.first().and_then(|t| track_cover_url(&conf, t)),
                 )
             })

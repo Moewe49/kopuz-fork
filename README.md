@@ -278,7 +278,7 @@ CI builds a sideloadable APK on every push (GitHub Actions → **mobile** workfl
 # Needs: Android SDK + NDK, JDK 17, rustup target aarch64-linux-android,
 # dioxus-cli 0.7.x, just
 just android-patch
-# APK lands in target/dx/kopuz/release/android/app/app/build/outputs/apk/debug/
+# APK lands in target/dx/kopuz/release/android/app/app/build/outputs/apk/release/
 ```
 
 Install by sideloading (`adb install kopuz.apk` or open the APK on the device).

@@ -141,6 +141,11 @@ pub fn Rightbar(
         i18n::t("lyrics")
     };
 
+    // Before the queue is copied below: closed, this also must not follow queue edits.
+    if !*is_rightbar_open.read() {
+        return rsx! { div {} };
+    }
+
     let items = {
         let q = queue.read();
         let is_shuffle = *ctrl.shuffle.read();
@@ -157,10 +162,6 @@ pub fn Rightbar(
                 .collect::<Vec<_>>()
         }
     };
-
-    if !*is_rightbar_open.read() {
-        return rsx! { div {} };
-    }
 
     rsx! {
         div {

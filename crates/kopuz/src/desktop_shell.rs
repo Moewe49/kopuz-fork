@@ -69,7 +69,7 @@ struct Tray {
 }
 
 fn tray_icon_image() -> Option<Icon> {
-    let image = image::load_from_memory(include_bytes!("../assets/logo-512.png")).ok()?;
+    let image = utils::image_decode::decode_image(include_bytes!("../assets/logo-512.png")).ok()?;
     let image = image
         .resize(
             TRAY_ICON_PX,

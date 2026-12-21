@@ -26,7 +26,7 @@ pub fn MixDetail(selected_mix_id: Signal<Option<String>>, on_back: EventHandler<
             .mixes
             .iter()
             .find(|m| m.id == id)
-            .map(|m| (m.name.clone(), m.tracks.clone()))
+            .map(|m| (crate::server::mixes_shelf::title(m), m.tracks.clone()))
     });
 
     // A mix can vanish under the listener: the daily refresh replaces the set,

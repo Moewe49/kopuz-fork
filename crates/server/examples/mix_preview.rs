@@ -39,9 +39,21 @@ async fn main() {
 
     // Anonymous: the mixes are meant to reflect this library, not the account's
     // wider YouTube taste.
-    let set = server::mixes::generate(&anchors, "", 0, &Default::default()).await;
-    println!("{} distinct direction(s)\n", set.mixes.len());
-    for m in &set.mixes {
+    // Anchors only, no heard songs: this looks at the artist directions.
+    let input = server::taste_mixes::Input {
+        heard: Vec::new(),
+        anchors,
+        measured: None,
+        exclude: Default::default(),
+        cookies: String::new(),
+        now: 0,
+        seed: 0,
+    };
+    let mixes = server::taste_mixes::build(input, &mut Default::default(), |_, _| true)
+        .await
+        .unwrap_or_default();
+    println!("{} distinct direction(s)\n", mixes.len());
+    for m in &mixes {
         println!("=== {} ({} tracks) [{}]", m.name, m.tracks.len(), m.id);
         for t in m.tracks.iter().take(6) {
             println!("    {} — {}", t.artist, t.title);
@@ -52,8 +64,7 @@ async fn main() {
     // The threshold that decides "same direction" was picked against synthetic
     // radios. This is what it actually admits.
     println!("pairwise overlap of the mixes that were KEPT:");
-    let keys: Vec<std::collections::HashSet<String>> = set
-        .mixes
+    let keys: Vec<std::collections::HashSet<String>> = mixes
         .iter()
         .map(|m| {
             m.tracks
@@ -68,8 +79,8 @@ async fn main() {
             let union = keys[i].union(&keys[j]).count();
             println!(
                 "  {:>28}  vs  {:<28}  {shared:>2}/{union:<3} = {:.3}",
-                set.mixes[i].name,
-                set.mixes[j].name,
+                mixes[i].name,
+                mixes[j].name,
                 shared as f32 / union as f32
             );
         }

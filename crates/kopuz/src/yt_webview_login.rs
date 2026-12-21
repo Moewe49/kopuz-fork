@@ -108,7 +108,7 @@ pub fn pump<T: 'static>(event: &Event<'_, T>, target: &EventLoopWindowTarget<T>)
 
 /// Where the persistent (Settings) sign-in profile and the one-off ones live.
 fn login_cache_base() -> PathBuf {
-    directories::ProjectDirs::from("com", "temidaradev", "kopuz")
+    config::app_dirs()
         .map(|dirs| dirs.cache_dir().to_path_buf())
         .unwrap_or_else(std::env::temp_dir)
 }

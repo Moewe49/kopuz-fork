@@ -604,6 +604,9 @@ playlist_tracks_skipped = ({ $count } already in the playlist)
 show_sidebar_playlists = Show playlists in sidebar
 sidebar_playlist_covers = Show playlist covers in sidebar
 # --- port/mixes ---
+mix_daily = Mix Harian
+mix_new_artists = Baru untukmu
+mix_genre = Mix { $genre }
 refresh_mixes = Refresh mixes
 mixes_loading = Building your mixes…
 mixes_empty_hint = Like or play a few songs to get mixes made for you.

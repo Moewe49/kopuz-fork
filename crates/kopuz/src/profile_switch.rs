@@ -139,6 +139,8 @@ pub struct ProfileSwitchCtx {
     pub last_server_playlist_key: Signal<Option<String>>,
     pub pending_config_snapshot: Signal<Option<AppConfig>>,
     pub pending_queue_state_snapshot: Signal<Option<PersistedQueueState>>,
+    /// Makes the queue saver write the whole queue next time, not just the position.
+    pub pending_queue_is_edited: Signal<bool>,
     pub toast: ToastState,
     pub ui: UiResetSignals,
     /// The "Add account" sign-in dialog ([`AddAccountHost`]) is open.
@@ -323,6 +325,10 @@ impl ProfileSwitchCtx {
         // profile's state, not the old one.
         let mut pending_queue = self.pending_queue_state_snapshot;
         pending_queue.set(restored);
+        // `sanitize_queue_state` may have dropped tracks, so the file can hold another
+        // queue than the one restored here.
+        let mut queue_is_edited = self.pending_queue_is_edited;
+        queue_is_edited.set(true);
         let mut pending_config = self.pending_config_snapshot;
         pending_config.set(Some(new_config.clone()));
 

@@ -428,9 +428,45 @@ pub fn genre(index: usize) -> &'static str {
         .unwrap_or("")
 }
 
+/// Styles that say where music is from rather than what it sounds like.
+///
+/// The model hears production, not passports: it scores glossy western pop as
+/// "K-pop". These may take part in comparing tracks, but must never be shown to
+/// the listener as the name of anything.
+pub fn is_origin(subgenre: &str) -> bool {
+    const ORIGIN: [&str; 14] = [
+        "K-pop",
+        "J-pop",
+        "City Pop",
+        "Kayōkyoku",
+        "Bollywood",
+        "Europop",
+        "Chanson",
+        "Schlager",
+        "Volksmusik",
+        "Brit Pop",
+        "Italodance",
+        "Italo-Disco",
+        "Italo House",
+        "Yé-Yé",
+    ];
+    ORIGIN.contains(&subgenre)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn styles_named_after_a_place_are_never_a_title() {
+        let origin: Vec<&str> = (0..STYLES.len())
+            .map(subgenre)
+            .filter(|s| is_origin(s))
+            .collect();
+        assert!(origin.contains(&"K-pop"));
+        assert!(origin.contains(&"J-pop"));
+        assert!(!is_origin("Shoegaze"));
+    }
 
     /// Index i must be dimension i of the activation vector, or every mix
     /// gets named after the wrong style.

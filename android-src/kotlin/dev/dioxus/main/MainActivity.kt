@@ -14,7 +14,9 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import com.temidaradev.kopuz.MediaReceiver
 import com.temidaradev.kopuz.MediaSessionHelper
+import com.temidaradev.kopuz.PlaybackService
 import com.temidaradev.kopuz.RendererRecovery
+import com.temidaradev.kopuz.YtRefresh
 
 typealias BuildConfig = com.temidaradev.kopuz.BuildConfig
 
@@ -71,6 +73,8 @@ class MainActivity : WryActivity() {
     override fun onStart() {
         super.onStart()
         MediaReceiver.nativeOnAction("ui_visible")
+        PlaybackService.onUiVisible(true)
+        YtRefresh.onUiVisible(true)
         // If the WebView renderer died while we were away, this decides between
         // restarting the process and (while music plays) keeping it alive.
         RendererRecovery.onActivityStarted(this)
@@ -78,6 +82,8 @@ class MainActivity : WryActivity() {
 
     override fun onStop() {
         MediaReceiver.nativeOnAction("ui_hidden")
+        PlaybackService.onUiVisible(false)
+        YtRefresh.onUiVisible(false)
         RendererRecovery.onActivityStopped(this)
         super.onStop()
     }

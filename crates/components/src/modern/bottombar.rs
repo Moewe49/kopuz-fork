@@ -70,10 +70,10 @@ pub fn BottombarModern(
         let fav = get_favorite(snapshot.as_ref(), &favorites_store);
         return rsx! {
             div {
-                class: "shrink-0 h-[68px] box-content pb-[env(safe-area-inset-bottom)] bg-black/85 backdrop-blur-2xl border-t border-white/10 flex items-center px-3 gap-3 relative overflow-hidden",
+                class: "shrink-0 h-[68px] box-content pb-[env(safe-area-inset-bottom)] bg-black/85 border-t border-white/10 flex items-center px-3 gap-3 relative overflow-hidden",
                 onclick: move |_| is_fullscreen.set(true),
                 div { class: "absolute top-0 left-0 h-[2px] bg-white/10 w-full",
-                    div { class: "h-full bg-white/80 transition-all duration-300", style: "width: {pct}%" }
+                    div { class: "h-full bg-white/80", style: "transform: scaleX({pct / 100.0}); transform-origin: left;" }
                 }
                 div { class: "w-11 h-11 bg-white/5 rounded shrink-0 overflow-hidden flex items-center justify-center",
                     if cover.is_empty() {
@@ -150,7 +150,7 @@ pub fn BottombarModern(
 
     rsx! {
         div {
-            class: "h-16 bg-black/70 backdrop-blur-xl {border_class} px-4 flex items-center gap-3 select-none shrink-0",
+            class: "h-16 bg-black/70 {border_class} px-4 flex items-center gap-3 select-none shrink-0",
 
             div {
                 class: "flex items-center gap-2 shrink-0",

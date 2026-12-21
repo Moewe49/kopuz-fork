@@ -106,6 +106,9 @@ class PlaybackService : MediaSessionService() {
             if (crossfadeBusy() && reason != Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
                 cancelCrossfade(p)
             }
+            // The next look was timed for the old position: a seek close to the end
+            // must not wait up to FADE_IDLE_TICK_MS for its fade.
+            armFadeTicker()
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -150,11 +153,10 @@ class PlaybackService : MediaSessionService() {
             safeNative { nativeOnState(isPlaying, p.currentPosition, knownDuration(p)) }
             // Tick only while playing; this final push above carries the paused position.
             positionTicker.removeCallbacks(positionTick)
-            if (isPlaying) positionTicker.postDelayed(positionTick, POSITION_TICK_MS)
+            if (isPlaying) positionTicker.postDelayed(positionTick, positionTickMs())
             // A running fade keeps ticking through the next item's short
             // buffering (not "playing"), or its volume would stay at 0.
-            fadeTicker.removeCallbacks(fadeTick)
-            if (isPlaying || crossfadeBusy()) fadeTicker.postDelayed(fadeTick, fadeTickMs())
+            armFadeTicker()
             refreshNotification()
         }
 
@@ -225,7 +227,7 @@ class PlaybackService : MediaSessionService() {
             nativeOnState(incoming.isPlaying, incoming.currentPosition, knownDuration(incoming))
         }
         positionTicker.removeCallbacks(positionTick)
-        positionTicker.postDelayed(positionTick, POSITION_TICK_MS)
+        positionTicker.postDelayed(positionTick, positionTickMs())
         refreshNotification()
         prefetchUpcoming(incoming)
     }
@@ -303,17 +305,45 @@ class PlaybackService : MediaSessionService() {
                 safeNative { nativeOnState(it.isPlaying, it.currentPosition, knownDuration(it)) }
             }
             // Reschedule only while playing so a paused player doesn't wake Rust over JNI.
-            if (mediaSession?.player?.isPlaying == true) positionTicker.postDelayed(this, POSITION_TICK_MS)
+            if (mediaSession?.player?.isPlaying == true) positionTicker.postDelayed(this, positionTickMs())
         }
     }
+
+    private fun positionTickMs(): Long = if (uiVisible) POSITION_TICK_MS else POSITION_TICK_HIDDEN_MS
 
     private val fadeTicker = Handler(Looper.getMainLooper())
     private val fadeTick = object : Runnable {
         override fun run() {
             val p = mediaSession?.player as? ExoPlayer ?: return
             crossfadeStep(this@PlaybackService, p)
-            if (p.isPlaying || crossfadeBusy()) fadeTicker.postDelayed(this, fadeTickMs())
+            armFadeTicker()
         }
+    }
+
+    /** (Re)start the crossfade ticker; with crossfade off nothing is scheduled at all. */
+    private fun armFadeTicker() {
+        fadeTicker.removeCallbacks(fadeTick)
+        (mediaSession?.player as? ExoPlayer)?.let { scheduleFadeTick(it) }
+    }
+
+    /**
+     * Fine steps are only needed from the moment the standby gets prepared until the
+     * ramp is over. For the rest of the song look once a second: this ticker used to
+     * wake the CPU 20 times a second for as long as music played, even with
+     * crossfade switched off.
+     */
+    private fun scheduleFadeTick(p: ExoPlayer) {
+        val delay = when {
+            // Finer steps while the volumes ramp, so the gain changes stay inaudible.
+            outgoing != null -> RAMP_TICK_MS
+            standbyStarting -> FADE_TICK_MS
+            // Paused, or nothing to fade: playback resuming or cmdSetCrossfade arms it again.
+            crossfadeMs == 0 || !p.isPlaying -> return
+            p.duration == C.TIME_UNSET -> FADE_IDLE_TICK_MS
+            else -> (p.duration - p.currentPosition - crossfadeMs - STANDBY_PREPARE_LEAD_MS)
+                .coerceIn(FADE_TICK_MS, FADE_IDLE_TICK_MS)
+        }
+        fadeTicker.postDelayed(fadeTick, delay)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
@@ -420,6 +450,24 @@ class PlaybackService : MediaSessionService() {
         private val pendingLock = Any()
         private val main = Handler(Looper.getMainLooper())
         private const val POSITION_TICK_MS = 500L
+        // Nobody watches the progress bar while the app is hidden. Rust extrapolates
+        // between reports for at most MAX_POSITION_EXTRAPOLATE_MS (android_exo.rs), so
+        // don't go above that.
+        private const val POSITION_TICK_HIDDEN_MS = 1_500L
+        @Volatile private var uiVisible = true
+
+        /** MainActivity.onStart / onStop (main thread). */
+        @JvmStatic
+        fun onUiVisible(visible: Boolean) {
+            uiVisible = visible
+            val svc = INSTANCE ?: return
+            if (visible && svc.mediaSession?.player?.isPlaying == true) {
+                // Refresh the bar at once instead of after the slow tick.
+                svc.positionTicker.removeCallbacks(svc.positionTick)
+                svc.positionTicker.post(svc.positionTick)
+            }
+        }
+
         private const val TAG = "KopuzPlayback"
         // Upper bound for one handover (autoradio fetch + stream resolve take a
         // few seconds; this leaves room for a slow mobile network). Far below
@@ -545,7 +593,8 @@ class PlaybackService : MediaSessionService() {
         private const val FADE_TICK_MS = 50L
         /** Finer steps while the volumes ramp, so the gain changes stay inaudible. */
         private const val RAMP_TICK_MS = 20L
-        private fun fadeTickMs(): Long = if (outgoing != null) RAMP_TICK_MS else FADE_TICK_MS
+        /** How often to look whether the fade is near. Well below STANDBY_PREPARE_LEAD_MS. */
+        private const val FADE_IDLE_TICK_MS = 1_000L
         /** Prepare the standby this long before the fade, so the next song is buffered. */
         private const val STANDBY_PREPARE_LEAD_MS = 5_000L
         /** Start the (silent) standby this long before the fade: covers its audio start-up.
@@ -561,13 +610,18 @@ class PlaybackService : MediaSessionService() {
             val next = ms.coerceIn(0, 12_000)
             if (next != crossfadeMs) Log.i(TAG, "crossfade ${next} ms")
             crossfadeMs = next
-            if (crossfadeMs == 0) onPlayer {
-                // No crossfades any more: drop the standby (idle or starting). A fade
-                // already running finishes its ramp; finishOutgoing then releases that
-                // player instead of keeping it warm.
-                resetStandby()
-                standby?.let { s -> try { s.release() } catch (_: Exception) {} }
-                standby = null
+            // Before the service exists there is nothing to do: playback starting arms it.
+            if (INSTANCE == null) return
+            onPlayer {
+                if (crossfadeMs == 0) {
+                    // No crossfades any more: drop the standby (idle or starting). A fade
+                    // already running finishes its ramp; finishOutgoing then releases that
+                    // player instead of keeping it warm.
+                    resetStandby()
+                    standby?.let { s -> try { s.release() } catch (_: Exception) {} }
+                    standby = null
+                }
+                INSTANCE?.armFadeTicker()
             }
         }
 
