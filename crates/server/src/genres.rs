@@ -360,6 +360,9 @@ struct Entry {
     g: Shares,
     /// Unix seconds of the lookup.
     t: u64,
+    /// Only ListenBrainz was asked, so the empty answer is worth one day.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    soon: bool,
 }
 
 /// An artist's genre does not change; the entry expires so that a wrong or
@@ -367,6 +370,9 @@ struct Entry {
 const FOUND_TTL: u64 = 180 * 86_400;
 /// New artists get tagged within weeks, so "nothing known" is worth less.
 const UNKNOWN_TTL: u64 = 21 * 86_400;
+/// An artist ListenBrainz has no tags for and iTunes was not asked about yet.
+/// Asked again tomorrow, not on every rebuild of the same evening.
+const RETRY_TTL: u64 = 86_400;
 /// Entries kept. About 60 bytes each, so this is a file of a few hundred KB at
 /// the very most.
 const MAX_ENTRIES: usize = 4000;
@@ -413,12 +419,25 @@ impl ArtistGenres {
             return false;
         }
         self.artists.get(&key).is_none_or(|e| {
-            let ttl = if e.g.is_empty() { UNKNOWN_TTL } else { FOUND_TTL };
+            let ttl = match (e.g.is_empty(), e.soon) {
+                (false, _) => FOUND_TTL,
+                (true, true) => RETRY_TTL,
+                (true, false) => UNKNOWN_TTL,
+            };
             now.saturating_sub(e.t) > ttl
         })
     }
 
     pub fn insert(&mut self, artist: &str, genres: Shares, now: u64) {
+        self.put(artist, genres, now, false);
+    }
+
+    /// Remembers that ListenBrainz knows no tags, for a day.
+    fn insert_retry(&mut self, artist: &str, now: u64) {
+        self.put(artist, Shares::new(), now, true);
+    }
+
+    fn put(&mut self, artist: &str, genres: Shares, now: u64, soon: bool) {
         let key = Self::key(artist);
         if key.is_empty() {
             return;
@@ -433,7 +452,14 @@ impl ArtistGenres {
         {
             self.artists.remove(&oldest);
         }
-        self.artists.insert(key, Entry { g: genres, t: now });
+        self.artists.insert(
+            key,
+            Entry {
+                g: genres,
+                t: now,
+                soon,
+            },
+        );
     }
 
     pub fn len(&self) -> usize {
@@ -471,24 +497,91 @@ pub async fn resolve(
     let tags = artist_tags::from_listenbrainz(&http, &unknown).await;
     let mut fallbacks = fallbacks;
     for (artist, tags) in unknown.iter().zip(tags) {
-        let tags = tags.unwrap_or_default();
-        let shares = shares_from_tags(tags.iter().map(|(t, n)| (t.as_str(), *n)));
-        if !shares.is_empty() {
+        if !record_listenbrainz(cache, &artist.artist, tags, fallbacks > 0, now) {
+            continue;
+        }
+        fallbacks -= 1;
+        // An error is a service that did not answer, not an answer.
+        if let Ok(genre) = artist_tags::from_itunes(&http, artist).await {
+            let shares = shares_from_tags(genre.as_deref().map(|g| (g, 1.0)));
             cache.insert(&artist.artist, shares, now);
-        } else if fallbacks > 0 {
-            fallbacks -= 1;
-            // An error is a service that did not answer, not an answer.
-            if let Ok(genre) = artist_tags::from_itunes(&http, artist).await {
-                let shares = shares_from_tags(genre.as_deref().map(|g| (g, 1.0)));
-                cache.insert(&artist.artist, shares, now);
-            }
         }
     }
+}
+
+/// Records one ListenBrainz answer. Returns whether iTunes should be asked.
+///
+/// No answer leaves the artist as it was, so neither an empty genre nor a
+/// coarse iTunes one gets remembered for weeks because of an outage.
+fn record_listenbrainz(
+    cache: &mut ArtistGenres,
+    artist: &str,
+    answer: Result<Option<artist_tags::Tags>, ()>,
+    may_fall_back: bool,
+    now: u64,
+) -> bool {
+    let Ok(tags) = answer else {
+        return false;
+    };
+    let tags = tags.unwrap_or_default();
+    let shares = shares_from_tags(tags.iter().map(|(t, n)| (t.as_str(), *n)));
+    if !shares.is_empty() {
+        cache.insert(artist, shares, now);
+        return false;
+    }
+    if !may_fall_back {
+        cache.insert_retry(artist, now);
+    }
+    may_fall_back
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const NOW: u64 = 1_000_000_000;
+
+    #[test]
+    fn an_outage_is_not_remembered_and_does_not_ask_itunes() {
+        let mut c = ArtistGenres::default();
+        assert!(!record_listenbrainz(&mut c, "Band", Err(()), true, NOW));
+        assert!(c.is_empty());
+        assert!(c.needs_lookup("Band", NOW));
+    }
+
+    #[test]
+    fn usable_tags_are_kept_for_months() {
+        let mut c = ArtistGenres::default();
+        let tags = Some(vec![("shoegaze".to_string(), 4.0)]);
+        assert!(!record_listenbrainz(&mut c, "Band", Ok(tags), true, NOW));
+        assert!(c.get("Band").is_some());
+        assert!(!c.needs_lookup("Band", NOW + 30 * 86_400));
+    }
+
+    #[test]
+    fn no_tags_asks_itunes_while_the_budget_lasts() {
+        let mut c = ArtistGenres::default();
+        // Tags that map to no genre count as none.
+        let useless = Some(vec![("seen live".to_string(), 9.0)]);
+        assert!(record_listenbrainz(&mut c, "Band", Ok(useless), true, NOW));
+        assert!(c.is_empty(), "iTunes decides what is remembered");
+    }
+
+    #[test]
+    fn no_tags_and_no_budget_waits_a_day_not_three_weeks() {
+        let mut c = ArtistGenres::default();
+        assert!(!record_listenbrainz(&mut c, "Band", Ok(None), false, NOW));
+        assert!(!c.needs_lookup("Band", NOW + 3600), "asked again the same day");
+        assert!(c.needs_lookup("Band", NOW + RETRY_TTL + 1));
+    }
+
+    #[test]
+    fn an_old_file_without_the_retry_flag_still_loads() {
+        let c: ArtistGenres =
+            serde_json::from_str(r#"{"artists":{"band":{"g":[],"t":1000000000}}}"#).unwrap();
+        assert!(!c.needs_lookup("Band", NOW + 2 * 86_400));
+        assert!(c.needs_lookup("Band", NOW + UNKNOWN_TTL + 1));
+    }
 
     #[test]
     fn every_alias_is_normalised_and_belongs_to_one_genre() {

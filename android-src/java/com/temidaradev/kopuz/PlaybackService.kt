@@ -339,7 +339,9 @@ class PlaybackService : MediaSessionService() {
             standbyStarting -> FADE_TICK_MS
             // Paused, or nothing to fade: playback resuming or cmdSetCrossfade arms it again.
             crossfadeMs == 0 || !p.isPlaying -> return
-            p.duration == C.TIME_UNSET -> FADE_IDLE_TICK_MS
+            // Last item, repeat-one, sleep timer at the end or a short song: no fade
+            // will start, so a slow look suffices until the queue or mode changes.
+            !fadeEligible(p) -> FADE_IDLE_TICK_MS
             else -> (p.duration - p.currentPosition - crossfadeMs - STANDBY_PREPARE_LEAD_MS)
                 .coerceIn(FADE_TICK_MS, FADE_IDLE_TICK_MS)
         }
@@ -693,6 +695,15 @@ class PlaybackService : MediaSessionService() {
             standbyForIndex = idx
         }
 
+        /** Whether the current item can fade into the next one at all. */
+        private fun fadeEligible(p: ExoPlayer): Boolean {
+            val cf = crossfadeMs.toLong()
+            val dur = p.duration
+            return cf > 0L && !pauseAtEnd && p.isPlaying && p.hasNextMediaItem() &&
+                p.repeatMode != Player.REPEAT_MODE_ONE && dur != C.TIME_UNSET &&
+                dur >= cf * 2 + STANDBY_PREPARE_LEAD_MS
+        }
+
         /** One 50 ms step: prepare or start the standby, hand over, or ramp the volumes. */
         private fun crossfadeStep(context: Context, p: ExoPlayer) {
             val out = outgoing
@@ -763,15 +774,9 @@ class PlaybackService : MediaSessionService() {
                 }
                 return
             }
+            if (!fadeEligible(p)) return
             val cf = crossfadeMs.toLong()
-            val dur = p.duration
-            if (cf <= 0L || pauseAtEnd || !p.isPlaying || !p.hasNextMediaItem() ||
-                p.repeatMode == Player.REPEAT_MODE_ONE || dur == C.TIME_UNSET ||
-                dur < cf * 2 + STANDBY_PREPARE_LEAD_MS
-            ) {
-                return
-            }
-            val remaining = dur - p.currentPosition
+            val remaining = p.duration - p.currentPosition
             val idx = p.currentMediaItemIndex
             if (remaining <= cf + STANDBY_PREPARE_LEAD_MS && standbyForIndex != idx) {
                 prepareStandby(context, p)

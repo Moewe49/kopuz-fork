@@ -92,13 +92,13 @@ async fn body_of(request: reqwest::RequestBuilder) -> Option<Value> {
     serde_json::from_str(&response.text().await.ok()?).ok()
 }
 
-/// Tags for each of `artists`, in order. `None` when nothing was found or the
-/// service did not answer; the two are not told apart because both mean "ask
-/// again another time".
+/// Tags for each of `artists`, in order. `Ok(None)` when ListenBrainz answered
+/// and has no tags for them, `Err` when a request it needed did not get an
+/// answer: an outage is not an answer and must not be remembered as one.
 pub async fn from_listenbrainz(
     client: &reqwest::Client,
     artists: &[ArtistSongs],
-) -> Vec<Option<Tags>> {
+) -> Vec<Result<Option<Tags>, ()>> {
     let pairs: Vec<(usize, Value)> = artists
         .iter()
         .enumerate()
@@ -118,6 +118,7 @@ pub async fn from_listenbrainz(
         .collect();
 
     let mut ids: Vec<Option<String>> = vec![None; artists.len()];
+    let mut unanswered = vec![false; artists.len()];
     for chunk in pairs.chunks(PAIRS_PER_REQUEST) {
         let body = Value::Array(chunk.iter().map(|(_, p)| p.clone()).collect());
         let answer = body_of(
@@ -127,6 +128,11 @@ pub async fn from_listenbrainz(
                 .body(body.to_string()),
         )
         .await;
+        if answer.is_none() {
+            for (artist, _) in chunk {
+                unanswered[*artist] = true;
+            }
+        }
         for (row, id) in answer.as_ref().map(read_mapping).unwrap_or_default() {
             if let Some((artist, _)) = chunk.get(row) {
                 ids[*artist].get_or_insert(id);
@@ -139,6 +145,7 @@ pub async fn from_listenbrainz(
     wanted.sort();
     wanted.dedup();
     let mut tags: HashMap<String, Tags> = HashMap::new();
+    let mut lost: Vec<String> = Vec::new();
     for chunk in wanted.chunks(ARTISTS_PER_REQUEST) {
         let list: Vec<&str> = chunk.iter().map(|s| s.as_str()).collect();
         let answer = body_of(
@@ -147,11 +154,32 @@ pub async fn from_listenbrainz(
                 .query(&[("artist_mbids", list.join(",").as_str()), ("inc", "tag")]),
         )
         .await;
-        tags.extend(answer.as_ref().map(read_tags).unwrap_or_default());
+        match answer {
+            Some(body) => tags.extend(read_tags(&body)),
+            None => lost.extend(chunk.iter().map(|s| s.to_string())),
+        }
         tokio::time::sleep(GAP).await;
     }
+    assemble(ids, &unanswered, &tags, &lost)
+}
+
+/// Joins the two steps. An artist without an id counts as unknown only when
+/// every mapping request that carried one of their songs was answered; an
+/// artist with an id, only when the tag request for it was answered.
+fn assemble(
+    ids: Vec<Option<String>>,
+    unanswered: &[bool],
+    tags: &HashMap<String, Tags>,
+    lost: &[String],
+) -> Vec<Result<Option<Tags>, ()>> {
     ids.into_iter()
-        .map(|id| tags.get(&id?).filter(|t| !t.is_empty()).cloned())
+        .zip(unanswered)
+        .map(|(id, &unanswered)| match id {
+            None if unanswered => Err(()),
+            None => Ok(None),
+            Some(id) if lost.contains(&id) => Err(()),
+            Some(id) => Ok(tags.get(&id).filter(|t| !t.is_empty()).cloned()),
+        })
         .collect()
 }
 
@@ -287,6 +315,37 @@ mod tests {
             [("k-pop".to_string(), 11.0), ("pop".to_string(), 5.0)]
         );
         assert!(tags[1].1.is_empty());
+    }
+
+    #[test]
+    fn an_unanswered_request_is_not_taken_for_an_untagged_artist() {
+        let tagged = vec![("rock".to_string(), 3.0)];
+        let tags = HashMap::from([
+            ("a".to_string(), tagged.clone()),
+            ("b".to_string(), Vec::new()),
+        ]);
+        let ids = vec![
+            Some("a".to_string()), // tagged
+            Some("b".to_string()), // answered, nobody tagged them
+            None,                  // mapping answered, no match
+            None,                  // mapping request failed
+            Some("c".to_string()), // tag request failed
+            Some("d".to_string()), // tag request answered, not in it
+        ];
+        let unanswered = [false, false, false, true, false, false];
+        let got = assemble(ids, &unanswered, &tags, &["c".to_string()]);
+        assert_eq!(
+            got,
+            vec![Ok(Some(tagged)), Ok(None), Ok(None), Err(()), Err(()), Ok(None)]
+        );
+    }
+
+    /// A song in a failed request does not matter once another song found them.
+    #[test]
+    fn an_artist_found_through_another_song_is_answered() {
+        let tags = HashMap::from([("a".to_string(), vec![("pop".to_string(), 1.0)])]);
+        let got = assemble(vec![Some("a".to_string())], &[true], &tags, &[]);
+        assert!(matches!(got[0], Ok(Some(_))));
     }
 
     /// iTunes really does list BoA first when asked for bôa.
