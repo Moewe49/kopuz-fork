@@ -3,6 +3,7 @@ use ::server::jellyfin::JellyfinClient;
 use ::server::subsonic::SubsonicClient;
 use config::{AppConfig, MusicService};
 use dioxus::prelude::*;
+use futures_util::{StreamExt, TryStreamExt, stream};
 use reader::Library;
 use reader::models::{Album, Track};
 use std::collections::HashSet;
@@ -563,7 +564,22 @@ pub async fn fetch_subsonic_library(
             offset + count
         );
 
+        let mut songs_per_album = fetch_all_ordered(&albums, ALBUM_FETCH_CONCURRENCY, |album| {
+            let remote = &remote;
+            async move {
+                remote.get_album_songs(&album.id).await.map_err(|e| {
+                    i18n::t_with(
+                        "error_fetch_songs",
+                        &[("album_id", album.id.clone()), ("error", e)],
+                    )
+                })
+            }
+        })
+        .await?
+        .into_iter();
+
         for album in albums {
+            let songs = songs_per_album.next().unwrap_or_default();
             let album_cover_tag = album
                 .cover_art
                 .as_ref()
@@ -592,13 +608,6 @@ pub async fn fetch_subsonic_library(
                 cover_path: Some(PathBuf::from(album_id_prefixed.clone())),
                 manual_cover: false,
             });
-
-            let songs = remote.get_album_songs(&album.id).await.map_err(|e| {
-                i18n::t_with(
-                    "error_fetch_songs",
-                    &[("album_id", album.id.clone()), ("error", e)],
-                )
-            })?;
 
             for song in songs {
                 if !seen_track_ids.insert(song.id.clone()) {
@@ -684,10 +693,60 @@ pub async fn fetch_subsonic_library(
     })
 }
 
+/// Maximum number of `getAlbum` requests in flight at once during a sync.
+const ALBUM_FETCH_CONCURRENCY: usize = 6;
+
+/// Runs `fetch` over `items` with at most `limit` futures in flight. Results
+/// keep the input order; the first error aborts and is returned.
+async fn fetch_all_ordered<'a, A, T, F, Fut>(
+    items: &'a [A],
+    limit: usize,
+    fetch: F,
+) -> Result<Vec<T>, String>
+where
+    F: FnMut(&'a A) -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    stream::iter(items)
+        .map(fetch)
+        .buffered(limit)
+        .try_collect()
+        .await
+}
+
 fn encode_cover_url_tag(url: &str) -> String {
     let mut hex = String::with_capacity(url.len() * 2);
     for b in url.as_bytes() {
         hex.push_str(&format!("{:02x}", b));
     }
     format!("urlhex_{}", hex)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fetch_all_ordered;
+
+    #[tokio::test]
+    async fn keeps_input_order_despite_completion_order() {
+        let items: Vec<u64> = (0..10).collect();
+        let out = fetch_all_ordered(&items, 6, |n| async move {
+            // earlier items finish later
+            tokio::time::sleep(std::time::Duration::from_millis(30 - n * 3)).await;
+            Ok(*n * 10)
+        })
+        .await
+        .unwrap();
+        assert_eq!(out, (0..10).map(|n| n * 10).collect::<Vec<_>>());
+    }
+
+    #[tokio::test]
+    async fn propagates_first_error() {
+        let items: Vec<u64> = (0..10).collect();
+        let err = fetch_all_ordered(&items, 6, |n| async move {
+            if *n >= 3 { Err(format!("boom {n}")) } else { Ok(*n) }
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(err, "boom 3");
+    }
 }

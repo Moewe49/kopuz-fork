@@ -54,11 +54,16 @@ fn format_message(
     )
 }
 
+pub fn get_ftl_content(lang: &str) -> Option<String> {
+    let text = miniz_oxide::inflate::decompress_to_vec_zlib(packed_ftl(lang)?).ok()?;
+    String::from_utf8(text).ok()
+}
+
 fn make_bundle(lang: &str) -> Option<FluentBundle<FluentResource>> {
     let content = get_ftl_content(lang)?;
     let lang_id: LanguageIdentifier = lang.parse().ok()?;
     let mut bundle = FluentBundle::new_concurrent(vec![lang_id]);
-    let resource = match FluentResource::try_new(content.to_string()) {
+    let resource = match FluentResource::try_new(content) {
         Ok(r) => r,
         Err((r, _)) => r,
     };
@@ -103,4 +108,20 @@ pub fn available_languages() -> &'static [(&'static str, &'static str)] {
 
 pub fn is_rtl() -> bool {
     t("is_rtl") == "true"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_embedded_language_unpacks_to_its_source_file() {
+        assert!(!AVAILABLE_LANGUAGES.is_empty());
+        for (lang, _) in AVAILABLE_LANGUAGES {
+            let path = format!("{}/../../locales/{lang}.ftl", env!("CARGO_MANIFEST_DIR"));
+            let source = std::fs::read_to_string(path).expect("locale file");
+            assert_eq!(get_ftl_content(lang).as_deref(), Some(source.as_str()), "{lang}");
+        }
+        assert!(get_ftl_content("xx").is_none());
+    }
 }

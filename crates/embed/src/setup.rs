@@ -58,7 +58,7 @@ impl SetupProgress {
 
 /// Beside ffmpeg and yt-dlp, which the app already manages.
 pub fn install_dir() -> PathBuf {
-    let base = directories::ProjectDirs::from("com", "temidaradev", "kopuz")
+    let base = config::app_dirs()
         .map(|d| d.data_dir().to_path_buf())
         .unwrap_or_else(|| PathBuf::from("."));
     let dir = base.join("bin");

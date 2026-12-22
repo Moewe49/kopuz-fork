@@ -1,4 +1,5 @@
 pub mod color;
+pub mod image_decode;
 pub mod jellyfin_image;
 pub mod lyrics;
 pub mod musicbrainz;
@@ -11,6 +12,7 @@ pub mod subsonic_image;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod temp_cover;
 pub mod themes;
+pub mod ui_visibility;
 use std::path::Path;
 use std::sync::Arc;
 

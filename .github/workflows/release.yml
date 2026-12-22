@@ -231,7 +231,8 @@ jobs:
       - name: Stage APK
         run: |
           mkdir -p dist
-          find target/dx/kopuz/release/android -name "*.apk" -exec cp {} dist/Kopuz-android.apk \;
+          # The one APK `just android-patch` verified; fails if there is none or several.
+          cp target/dx/kopuz/release/android/app/app/build/outputs/apk/release/*.apk dist/Kopuz-android.apk
       # Draft until every platform has uploaded — see the `publish` job.
       - name: Upload to release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2

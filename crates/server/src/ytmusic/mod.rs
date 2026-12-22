@@ -40,6 +40,7 @@ pub mod cookies;
 pub mod decipher;
 pub mod discover;
 pub mod explicit;
+mod gvs_pot;
 pub mod innertube;
 pub mod isolated_profile;
 pub mod lyrics;
@@ -93,6 +94,55 @@ fn stream_cache() -> &'static std::sync::Mutex<
 }
 const STREAM_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(2 * 3600);
 
+/// Safety margin before a URL's own `expire=` at which we stop serving it.
+const STREAM_EXPIRE_MARGIN_SECS: u64 = 60;
+/// Soft cap on cached streams.
+const STREAM_CACHE_CAP: usize = 256;
+
+/// Extract the `expire=<unix secs>` query parameter from a googlevideo-style URL.
+fn parse_expire_secs(url: &str) -> Option<u64> {
+    let query = url.split_once('?')?.1;
+    let query = query.split('#').next().unwrap_or(query);
+    query
+        .split('&')
+        .find_map(|kv| kv.strip_prefix("expire="))
+        .and_then(|v| v.parse::<u64>().ok())
+}
+
+/// Whether a cache entry must no longer be served: older than the TTL, or
+/// within the safety margin of the URL's own expiry.
+fn entry_expired(age: std::time::Duration, expire: Option<u64>, now_unix: u64) -> bool {
+    if age >= STREAM_CACHE_TTL {
+        return true;
+    }
+    expire.is_some_and(|e| now_unix.saturating_add(STREAM_EXPIRE_MARGIN_SECS) >= e)
+}
+
+/// Indices (into `entries`: `(age, expired)`) to evict so that at most
+/// `cap - 1` remain: expired entries first, then the oldest-inserted.
+fn eviction_victims(entries: &[(std::time::Duration, bool)], cap: usize) -> Vec<usize> {
+    if entries.len() < cap {
+        return Vec::new();
+    }
+    let keep = cap.saturating_sub(1);
+    let mut victims: Vec<usize> = (0..entries.len()).filter(|&i| entries[i].1).collect();
+    let remaining = entries.len() - victims.len();
+    if remaining > keep {
+        let mut fresh: Vec<usize> = (0..entries.len()).filter(|&i| !entries[i].1).collect();
+        // Oldest (largest age) first.
+        fresh.sort_by(|&a, &b| entries[b].0.cmp(&entries[a].0));
+        victims.extend(fresh.into_iter().take(remaining - keep));
+    }
+    victims
+}
+
+fn now_unix_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 /// Cache-key identity for a cookie jar: the SAPISID-derived account id, or
 /// `"anon"` when signed out.
 fn cache_account(cookies: Option<&str>) -> String {
@@ -105,20 +155,33 @@ fn cache_account(cookies: Option<&str>) -> String {
 fn stream_cache_get(account: &str, video_id: &str) -> Option<YtStreamInfo> {
     let cache = stream_cache().lock().ok()?;
     let (at, info) = cache.get(&(account.to_string(), video_id.to_string()))?;
-    (at.elapsed() < STREAM_CACHE_TTL).then(|| info.clone())
+    (!entry_expired(at.elapsed(), parse_expire_secs(&info.url), now_unix_secs()))
+        .then(|| info.clone())
 }
 
 fn stream_cache_put(account: &str, video_id: &str, info: &YtStreamInfo) {
     if let Ok(mut cache) = stream_cache().lock() {
-        // Simple memory bound — a music session won't realistically exceed this,
-        // and a full clear just costs a few re-resolves.
-        if cache.len() > 256 {
-            cache.clear();
+        let key = (account.to_string(), video_id.to_string());
+        // Overwriting an entry does not grow the cache: nothing to evict.
+        if cache.contains_key(&key) {
+            cache.insert(key, (std::time::Instant::now(), info.clone()));
+            return;
         }
-        cache.insert(
-            (account.to_string(), video_id.to_string()),
-            (std::time::Instant::now(), info.clone()),
-        );
+        // Memory bound: drop expired entries first, then the oldest-inserted.
+        let now = now_unix_secs();
+        let keys: Vec<StreamCacheKey> = cache.keys().cloned().collect();
+        let meta: Vec<(std::time::Duration, bool)> = keys
+            .iter()
+            .map(|k| {
+                let (at, info) = &cache[k];
+                let age = at.elapsed();
+                (age, entry_expired(age, parse_expire_secs(&info.url), now))
+            })
+            .collect();
+        for i in eviction_victims(&meta, STREAM_CACHE_CAP) {
+            cache.remove(&keys[i]);
+        }
+        cache.insert(key, (std::time::Instant::now(), info.clone()));
     }
 }
 
@@ -807,5 +870,76 @@ mod display_artist_tests {
     fn a_name_is_never_emptied() {
         assert_eq!(display_artist("VEVO"), "VEVO");
         assert_eq!(display_artist(""), "");
+    }
+}
+
+#[cfg(test)]
+mod stream_cache_tests {
+    use super::{entry_expired, eviction_victims, parse_expire_secs};
+    use std::time::Duration;
+
+    const S: fn(u64) -> Duration = Duration::from_secs;
+
+    #[test]
+    fn parses_expire_param() {
+        let u = "https://rr1.googlevideo.com/videoplayback?id=abc&expire=1700000000&itag=251";
+        assert_eq!(parse_expire_secs(u), Some(1_700_000_000));
+        let last = "https://x.googlevideo.com/videoplayback?itag=251&expire=42";
+        assert_eq!(parse_expire_secs(last), Some(42));
+    }
+
+    #[test]
+    fn missing_or_garbage_expire_is_none() {
+        assert_eq!(parse_expire_secs("https://x/videoplayback?itag=251"), None);
+        assert_eq!(parse_expire_secs("https://x/v?expire=abc"), None);
+        assert_eq!(parse_expire_secs("https://x/v?expire="), None);
+        assert_eq!(parse_expire_secs("https://x/v?notexpire=5"), None);
+        assert_eq!(parse_expire_secs("not a url"), None);
+    }
+
+    #[test]
+    fn entry_expiry_rules() {
+        // fresh, no expire
+        assert!(!entry_expired(S(10), None, 1000));
+        // TTL passed
+        assert!(entry_expired(S(2 * 3600), None, 1000));
+        // far-future expire
+        assert!(!entry_expired(S(10), Some(1000 + 3600), 1000));
+        // within 60 s margin: not served
+        assert!(entry_expired(S(10), Some(1000 + 59), 1000));
+        assert!(entry_expired(S(10), Some(1000 + 60), 1000));
+        assert!(!entry_expired(S(10), Some(1000 + 61), 1000));
+        // already past
+        assert!(entry_expired(S(10), Some(500), 1000));
+    }
+
+    #[test]
+    fn eviction_noop_under_cap() {
+        let e = vec![(S(1), false), (S(2), false)];
+        assert!(eviction_victims(&e, 4).is_empty());
+    }
+
+    #[test]
+    fn eviction_drops_expired_first_and_keeps_fresh() {
+        let e = vec![(S(1), false), (S(100), true), (S(50), false), (S(200), true)];
+        let mut v = eviction_victims(&e, 3);
+        v.sort();
+        assert_eq!(v, vec![1, 3]); // 2 remain < 3
+    }
+
+    #[test]
+    fn eviction_then_oldest_until_under_cap() {
+        let e = vec![(S(5), false), (S(90), false), (S(30), false), (S(60), true)];
+        let mut v = eviction_victims(&e, 2);
+        v.sort();
+        // expired(3) + oldest fresh (1, then 2) -> 1 remains (< cap 2)
+        assert_eq!(v, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn eviction_never_clears_everything_needlessly() {
+        let e: Vec<_> = (0..10).map(|i| (S(i), false)).collect();
+        let v = eviction_victims(&e, 10);
+        assert_eq!(v, vec![9]); // largest age = oldest
     }
 }

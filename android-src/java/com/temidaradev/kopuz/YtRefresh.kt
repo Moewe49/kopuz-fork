@@ -80,6 +80,9 @@ object YtRefresh {
             javaScriptEnabled = true
             domStorageEnabled = true
             userAgentString = DESKTOP_UA
+            // The page is never seen, only its cookies matter: don't download and
+            // decode a home page full of covers every INTERVAL_MS.
+            loadsImagesAutomatically = false
         }
         val cm = CookieManager.getInstance()
         cm.setAcceptCookie(true)
@@ -136,6 +139,7 @@ object YtRefresh {
     private fun reloadNow() {
         val web = webView ?: return
         if (YtLogin.active) return
+        reloadSkipped = false
         try {
             web.onResume()
             web.resumeTimers()
@@ -149,6 +153,28 @@ object YtRefresh {
     // the timer instead of stacking a second reload chain.
     private val tick = object : Runnable {
         override fun run() {
+            // App hidden and nothing playing: nobody needs the session right now, so
+            // don't load a full YouTube Music page every 12 minutes for as long as
+            // the process happens to live. onUiVisible catches up, exactly like a
+            // fresh app start does.
+            if (!uiVisible && !PlaybackService.isActive()) {
+                reloadSkipped = true
+            } else {
+                reloadNow()
+            }
+            scheduleNext()
+        }
+    }
+
+    // Main thread only.
+    private var uiVisible = true
+    private var reloadSkipped = false
+
+    /** MainActivity.onStart / onStop. */
+    @JvmStatic
+    fun onUiVisible(visible: Boolean) {
+        uiVisible = visible
+        if (visible && reloadSkipped) {
             reloadNow()
             scheduleNext()
         }

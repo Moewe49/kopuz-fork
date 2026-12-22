@@ -1,7 +1,5 @@
 use color_thief::{ColorFormat, get_palette};
-use image::ImageReader;
 use reqwest;
-use std::io::Cursor;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Color {
@@ -56,11 +54,7 @@ pub async fn get_palette_from_url(url: &str) -> Option<Vec<Color>> {
         std::fs::read(url).ok()?
     };
 
-    let img = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .ok()?
-        .decode()
-        .ok()?;
+    let img = crate::image_decode::decode_image(&bytes).ok()?;
 
     let rgb = img.to_rgb8();
     let pixels = rgb.as_raw();

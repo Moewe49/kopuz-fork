@@ -27,6 +27,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.CacheDataSource
@@ -36,6 +37,7 @@ import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -66,127 +68,168 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        val player = ExoPlayer.Builder(this)
-            // USAGE_MEDIA + focus handling → Samsung stops "AudioHardening"-muting us,
-            // and calls/other media duck/pause us correctly.
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                    .build(),
-                /* handleAudioFocus = */ true
-            )
-            .setHandleAudioBecomingNoisy(true)
-            // Start playing again quickly after a seek.
-            //
-            // Media3's defaults are written for video: 2500ms of buffer before
-            // playback starts, and 5000ms before it RESUMES after a rebuffer.
-            // A seek empties the buffer, so it counts as a rebuffer — which is
-            // why skipping forward sat silent for five to six seconds. Measured
-            // on device, the decoder was back in RUNNING four milliseconds after
-            // the seek; the rest was ExoPlayer deliberately waiting.
-            //
-            // Opus at ~150 kbps needs a fraction of what a video stream does, so
-            // these come down to something a listener won't sit through
-            // (500 ms of Opus is ~10 KB; the head cache + prefetch below take
-            // the connect cost out of upcoming items, so the wait is only
-            // this buffer). The min/max stay large: a deep buffer is what carries playback through
-            // Doze and a screen that has been off for a while.
-            .setLoadControl(
-                DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(
-                        DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
-                        DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
-                        /* bufferForPlaybackMs = */ 500,
-                        /* bufferForPlaybackAfterRebufferMs = */ 1_500,
-                    )
-                    .build()
-            )
-            // Hold a partial CPU wake lock + WiFi lock WHILE PLAYING so Doze
-            // (screen off for a while) can't throttle the network/CPU — without
-            // this, streaming + the look-ahead refills stalled after the screen
-            // slept and playback stopped after a few songs. Needs WAKE_LOCK
-            // (declared in the manifest).
-            .setWakeMode(C.WAKE_MODE_NETWORK)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(cachingDataSourceFactory(this)))
-            .build()
-
-        player.addListener(object : Player.Listener {
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                applyVolume(player)
-                // Our own crossfade jumps with seekToNextMediaItem (a SEEK), but for
-                // Rust it is the song ending naturally (no skip, play counted).
-                val reported = if (crossfadeSwitching) {
-                    crossfadeSwitching = false
-                    Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
-                } else {
-                    reason
-                }
-                safeNative { nativeOnTransition(mediaItem?.mediaId ?: "", player.currentMediaItemIndex, reported) }
-                refreshNotification()
-            }
-
-            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                // Any pause (notification, lock screen, headset, focus loss, sleep
-                // timer) ends the intent to play → nothing to bridge any more.
-                if (!playWhenReady) {
-                    cancelCrossfade(player)
-                    releaseBridge()
-                    RendererRecovery.onPlaybackMaybeIdle()
-                }
-                // The end-of-track sleep timer paused us at the end of an item:
-                // one-shot, so the next track plays normally once resumed.
-                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
-                    player.setPauseAtEndOfMediaItems(false)
-                }
-            }
-
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                // Audio is flowing again → ExoPlayer's own wake lock is back; drop the bridge.
-                if (isPlaying) releaseBridge()
-                safeNative { nativeOnState(isPlaying, player.currentPosition, knownDuration(player)) }
-                // Tick only while playing; this final push above carries the paused position.
-                positionTicker.removeCallbacks(positionTick)
-                if (isPlaying) positionTicker.postDelayed(positionTick, POSITION_TICK_MS)
-                // A running fade keeps ticking through the next item's short
-                // buffering (not "playing"), or its volume would stay at 0.
-                fadeTicker.removeCallbacks(fadeTick)
-                if (isPlaying || fader != null) fadeTicker.postDelayed(fadeTick, FADE_TICK_MS)
-                refreshNotification()
-            }
-
-            override fun onPlaybackStateChanged(state: Int) {
-                // An EMPTY playlist "ending" is our own cmdClear (Rust stops the old
-                // track before it resolves the new one), never a song finishing.
-                // That ENDED reached the engine after the new track was already
-                // playing, and the engine read it as the end of the new one-track
-                // queue → autoradio replaced the song the user had just picked.
-                if (state == Player.STATE_ENDED && player.mediaItemCount > 0) {
-                    // Hold the CPU BEFORE handing over to Rust: the engine now
-                    // seeds autoradio / recovers the window over the network.
-                    holdBridge("ended")
-                    safeNative { nativeOnEnded() }
-                }
-                if (state == Player.STATE_ENDED || state == Player.STATE_IDLE) {
-                    RendererRecovery.onPlaybackMaybeIdle()
-                }
-                refreshNotification()
-            }
-
-            override fun onPlayerError(error: PlaybackException) {
-                // The player is IDLE now (no wake lock) while Rust re-resolves or skips.
-                holdBridge("error ${error.errorCode}")
-                safeNative { nativeOnError(player.currentMediaItem?.mediaId ?: "", error.errorCode) }
-            }
-        })
+        val player = buildPlayer(this, primary = true)
+        player.addListener(mainListener)
 
         mediaSession = MediaSession.Builder(this, player).build()
-        INSTANCE = this
+        // Publish the instance and take the queued commands in one step: a command
+        // racing in from the engine thread either lands in `pending` before this, or
+        // sees INSTANCE and posts itself after it. None is lost or reordered.
+        val queued = synchronized(pendingLock) {
+            INSTANCE = this
+            pending.also { pending = null }
+        }
         // Apply anything queued before the service finished starting.
-        pending?.let { it(player) }
-        pending = null
+        queued?.let { it(player) }
 
         // The position ticker (see positionTick) is started from onIsPlayingChanged(true).
+    }
+
+    /**
+     * Forwards the session player's events to Rust. Attached to exactly one player:
+     * the one the MediaSession holds. A crossfade hands it from the outgoing player
+     * to the incoming one (see [handOver]), so the outgoing tail never talks to Rust.
+     */
+    private val mainListener = object : Player.Listener {
+        private val player: ExoPlayer?
+            get() = mediaSession?.player as? ExoPlayer
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            val p = player ?: return
+            // A seek or skip from a controller (notification, lock screen, car,
+            // headset) does not pass through cmdSeek/cmdNext: stop the fade here too,
+            // or the old tail would play on under the newly chosen position.
+            if (crossfadeBusy() && reason != Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
+                cancelCrossfade(p)
+            }
+            // The next look was timed for the old position: a seek close to the end
+            // must not wait up to FADE_IDLE_TICK_MS for its fade.
+            armFadeTicker()
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val p = player ?: return
+            if (crossfadeBusy() && reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+                reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED
+            ) {
+                cancelCrossfade(p)
+            }
+            applyVolume(p)
+            safeNative { nativeOnTransition(mediaItem?.mediaId ?: "", p.currentMediaItemIndex, reason) }
+            refreshNotification()
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            val p = player ?: return
+            // Any pause (notification, lock screen, headset, focus loss, sleep
+            // timer) ends the intent to play → nothing to bridge any more.
+            if (!playWhenReady) {
+                cancelCrossfade(p)
+                releaseBridge()
+                RendererRecovery.onPlaybackMaybeIdle()
+            }
+            // The end-of-track sleep timer paused us at the end of an item:
+            // one-shot, so the next track plays normally once resumed.
+            if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
+                p.setPauseAtEndOfMediaItems(false)
+            }
+        }
+
+        override fun onPlaybackSuppressionReasonChanged(reason: Int) {
+            val p = player ?: return
+            // A call (transient focus loss) silences the session player but keeps
+            // playWhenReady: the other player holds no focus and would play on.
+            if (reason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) cancelCrossfade(p)
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            val p = player ?: return
+            // Audio is flowing again → ExoPlayer's own wake lock is back; drop the bridge.
+            if (isPlaying) releaseBridge()
+            safeNative { nativeOnState(isPlaying, p.currentPosition, knownDuration(p)) }
+            // Tick only while playing; this final push above carries the paused position.
+            positionTicker.removeCallbacks(positionTick)
+            if (isPlaying) positionTicker.postDelayed(positionTick, positionTickMs())
+            // A running fade keeps ticking through the next item's short
+            // buffering (not "playing"), or its volume would stay at 0.
+            armFadeTicker()
+            refreshNotification()
+        }
+
+        override fun onPlaybackStateChanged(state: Int) {
+            val p = player ?: return
+            // An EMPTY playlist "ending" is our own cmdClear (Rust stops the old
+            // track before it resolves the new one), never a song finishing.
+            // That ENDED reached the engine after the new track was already
+            // playing, and the engine read it as the end of the new one-track
+            // queue → autoradio replaced the song the user had just picked.
+            if (state == Player.STATE_ENDED && p.mediaItemCount > 0) {
+                // Hold the CPU BEFORE handing over to Rust: the engine now
+                // seeds autoradio / recovers the window over the network.
+                holdBridge("ended")
+                safeNative { nativeOnEnded() }
+            }
+            if (state == Player.STATE_ENDED || state == Player.STATE_IDLE) {
+                RendererRecovery.onPlaybackMaybeIdle()
+            }
+            refreshNotification()
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            val p = player ?: return
+            logHttpFailure(error)
+            // The player is IDLE now (no wake lock) while Rust re-resolves or skips.
+            holdBridge("error ${error.errorCode}")
+            safeNative { nativeOnError(p.currentMediaItem?.mediaId ?: "", error.errorCode) }
+        }
+    }
+
+    /**
+     * Crossfade hand-over: [incoming] (already playing the next item, silent) becomes
+     * the session player; [outgoing] keeps playing its song untouched and only fades.
+     */
+    private fun handOver(outgoing: ExoPlayer, incoming: ExoPlayer) {
+        val session = mediaSession ?: return
+        outgoing.removeListener(mainListener)
+        // The outgoing player must never advance on its own: it only plays out its tail.
+        val after = outgoing.currentMediaItemIndex + 1
+        if (after < outgoing.mediaItemCount) outgoing.removeMediaItems(after, outgoing.mediaItemCount)
+        // Focus moves with the session. Release it on the outgoing player FIRST: a request
+        // from the incoming one while the outgoing still holds it would pause the outgoing.
+        // Same attributes as before, so neither audio sink is reconfigured (no glitch).
+        outgoing.setAudioAttributes(MUSIC_ATTRIBUTES, /* handleAudioFocus = */ false)
+        outgoing.setHandleAudioBecomingNoisy(false)
+        incoming.setAudioAttributes(MUSIC_ATTRIBUTES, /* handleAudioFocus = */ true)
+        incoming.setHandleAudioBecomingNoisy(true)
+        incoming.setPauseAtEndOfMediaItems(pauseAtEnd)
+        incoming.repeatMode = outgoing.repeatMode
+        incoming.addListener(mainListener)
+        session.player = incoming
+        if (!incoming.playWhenReady ||
+            incoming.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
+        ) {
+            // Focus was refused in the instant between release and request (a call):
+            // the outgoing player holds none and must not play on alone.
+            Log.w(TAG, "crossfade: incoming player lost focus (${incoming.playbackSuppressionReason})")
+            cancelCrossfade(incoming)
+        }
+        // To Rust this is the song ending naturally (no skip, play counted).
+        safeNative {
+            nativeOnTransition(
+                incoming.currentMediaItem?.mediaId ?: "",
+                incoming.currentMediaItemIndex,
+                Player.MEDIA_ITEM_TRANSITION_REASON_AUTO,
+            )
+            nativeOnState(incoming.isPlaying, incoming.currentPosition, knownDuration(incoming))
+        }
+        positionTicker.removeCallbacks(positionTick)
+        positionTicker.postDelayed(positionTick, positionTickMs())
+        refreshNotification()
+        prefetchUpcoming(incoming)
     }
 
     // The Rust JNI callbacks (nativeOn*) only exist when the app process loaded
@@ -262,17 +305,47 @@ class PlaybackService : MediaSessionService() {
                 safeNative { nativeOnState(it.isPlaying, it.currentPosition, knownDuration(it)) }
             }
             // Reschedule only while playing so a paused player doesn't wake Rust over JNI.
-            if (mediaSession?.player?.isPlaying == true) positionTicker.postDelayed(this, POSITION_TICK_MS)
+            if (mediaSession?.player?.isPlaying == true) positionTicker.postDelayed(this, positionTickMs())
         }
     }
+
+    private fun positionTickMs(): Long = if (uiVisible) POSITION_TICK_MS else POSITION_TICK_HIDDEN_MS
 
     private val fadeTicker = Handler(Looper.getMainLooper())
     private val fadeTick = object : Runnable {
         override fun run() {
             val p = mediaSession?.player as? ExoPlayer ?: return
             crossfadeStep(this@PlaybackService, p)
-            if (p.isPlaying || fader != null) fadeTicker.postDelayed(this, FADE_TICK_MS)
+            armFadeTicker()
         }
+    }
+
+    /** (Re)start the crossfade ticker; with crossfade off nothing is scheduled at all. */
+    private fun armFadeTicker() {
+        fadeTicker.removeCallbacks(fadeTick)
+        (mediaSession?.player as? ExoPlayer)?.let { scheduleFadeTick(it) }
+    }
+
+    /**
+     * Fine steps are only needed from the moment the standby gets prepared until the
+     * ramp is over. For the rest of the song look once a second: this ticker used to
+     * wake the CPU 20 times a second for as long as music played, even with
+     * crossfade switched off.
+     */
+    private fun scheduleFadeTick(p: ExoPlayer) {
+        val delay = when {
+            // Finer steps while the volumes ramp, so the gain changes stay inaudible.
+            outgoing != null -> RAMP_TICK_MS
+            standbyStarting -> FADE_TICK_MS
+            // Paused, or nothing to fade: playback resuming or cmdSetCrossfade arms it again.
+            crossfadeMs == 0 || !p.isPlaying -> return
+            // Last item, repeat-one, sleep timer at the end or a short song: no fade
+            // will start, so a slow look suffices until the queue or mode changes.
+            !fadeEligible(p) -> FADE_IDLE_TICK_MS
+            else -> (p.duration - p.currentPosition - crossfadeMs - STANDBY_PREPARE_LEAD_MS)
+                .coerceIn(FADE_TICK_MS, FADE_IDLE_TICK_MS)
+        }
+        fadeTicker.postDelayed(fadeTick, delay)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
@@ -358,7 +431,7 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         positionTicker.removeCallbacks(positionTick)
         fadeTicker.removeCallbacks(fadeTick)
-        releaseFader()
+        releaseCrossfadePlayers()
         releaseBridge()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         mediaSession?.run {
@@ -367,7 +440,7 @@ class PlaybackService : MediaSessionService() {
         }
         mediaSession = null
         cancelPrefetch()
-        if (INSTANCE === this) INSTANCE = null
+        synchronized(pendingLock) { if (INSTANCE === this) INSTANCE = null }
         RendererRecovery.onPlaybackMaybeIdle()
         super.onDestroy()
     }
@@ -375,9 +448,28 @@ class PlaybackService : MediaSessionService() {
     companion object {
         @Volatile private var INSTANCE: PlaybackService? = null
         // A command that arrived before onCreate finished; replayed once the player exists.
-        @Volatile private var pending: ((Player) -> Unit)? = null
+        private var pending: ((Player) -> Unit)? = null
+        private val pendingLock = Any()
         private val main = Handler(Looper.getMainLooper())
         private const val POSITION_TICK_MS = 500L
+        // Nobody watches the progress bar while the app is hidden. Rust extrapolates
+        // between reports for at most MAX_POSITION_EXTRAPOLATE_MS (android_exo.rs), so
+        // don't go above that.
+        private const val POSITION_TICK_HIDDEN_MS = 1_500L
+        @Volatile private var uiVisible = true
+
+        /** MainActivity.onStart / onStop (main thread). */
+        @JvmStatic
+        fun onUiVisible(visible: Boolean) {
+            uiVisible = visible
+            val svc = INSTANCE ?: return
+            if (visible && svc.mediaSession?.player?.isPlaying == true) {
+                // Refresh the bar at once instead of after the slow tick.
+                svc.positionTicker.removeCallbacks(svc.positionTick)
+                svc.positionTicker.post(svc.positionTick)
+            }
+        }
+
         private const val TAG = "KopuzPlayback"
         // Upper bound for one handover (autoradio fetch + stream resolve take a
         // few seconds; this leaves room for a slow mobile network). Far below
@@ -400,142 +492,345 @@ class PlaybackService : MediaSessionService() {
             return (userVolume * gain).coerceIn(0f, 1f)
         }
 
+        // --- Players ---------------------------------------------------------
+
+        private val MUSIC_ATTRIBUTES: AudioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
+
+        /**
+         * One ExoPlayer, configured the same for the session player and the crossfade
+         * standby: they swap roles on every crossfade. Only the session player holds
+         * audio focus (USAGE_MEDIA + focus handling → Samsung stops "AudioHardening"-
+         * muting us, and calls/other media duck/pause us correctly).
+         */
+        @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
+        private fun buildPlayer(context: Context, primary: Boolean): ExoPlayer {
+            val p = ExoPlayer.Builder(context)
+                .setAudioAttributes(MUSIC_ATTRIBUTES, /* handleAudioFocus = */ primary)
+                .setHandleAudioBecomingNoisy(primary)
+                // Start playing again quickly after a seek.
+                //
+                // Media3's defaults are written for video: 2500ms of buffer before
+                // playback starts, and 5000ms before it RESUMES after a rebuffer.
+                // A seek empties the buffer, so it counts as a rebuffer — which is
+                // why skipping forward sat silent for five to six seconds. Measured
+                // on device, the decoder was back in RUNNING four milliseconds after
+                // the seek; the rest was ExoPlayer deliberately waiting.
+                //
+                // Opus at ~150 kbps needs a fraction of what a video stream does, so
+                // these come down to something a listener won't sit through
+                // (500 ms of Opus is ~10 KB; the head cache + prefetch below take
+                // the connect cost out of upcoming items, so the wait is only
+                // this buffer). The min/max stay large: a deep buffer is what carries playback through
+                // Doze and a screen that has been off for a while.
+                .setLoadControl(
+                    DefaultLoadControl.Builder()
+                        .setBufferDurationsMs(
+                            DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
+                            DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
+                            /* bufferForPlaybackMs = */ 500,
+                            /* bufferForPlaybackAfterRebufferMs = */ 1_500,
+                        )
+                        .build()
+                )
+                // Hold a partial CPU wake lock + WiFi lock WHILE PLAYING so Doze
+                // (screen off for a while) can't throttle the network/CPU — without
+                // this, streaming + the look-ahead refills stalled after the screen
+                // slept and playback stopped after a few songs. Needs WAKE_LOCK
+                // (declared in the manifest).
+                .setWakeMode(C.WAKE_MODE_NETWORK)
+                .setMediaSourceFactory(DefaultMediaSourceFactory(cachingDataSourceFactory(context)))
+                .build()
+            // isPlaying turns true the moment playWhenReady is set on a READY player,
+            // long before its AudioTrack plays anything. This event fires once the
+            // audio position really advances: only then is the incoming song audible.
+            p.addAnalyticsListener(object : AnalyticsListener {
+                override fun onAudioPositionAdvancing(
+                    eventTime: AnalyticsListener.EventTime,
+                    playoutStartSystemTimeMs: Long,
+                ) {
+                    if (standby === p) standbyAudible = true
+                }
+            })
+            return p
+        }
+
         // --- Crossfade ------------------------------------------------------
         //
-        // ExoPlayer can't overlap two items, so the outgoing song's tail plays on
-        // a second, invisible ExoPlayer (`fader`, no audio focus, not part of the
-        // session) while the main player has already moved on to the next item
-        // and fades it in. Queue, notification, car display and Rust all follow
-        // the main player only; to Rust the switch looks like a natural end.
+        // Two ExoPlayers take turns ("ping-pong"). The outgoing song is never
+        // moved, seeked or interrupted: it simply plays on to its end on the
+        // player it started on. Shortly before that, the standby player (same
+        // queue, starting at the next item, silent, no audio focus) starts the
+        // next song. Once its audio really flows, the session, the Rust listener
+        // and audio focus move to it ([handOver]) and an equal-power ramp fades
+        // the old player out and the new one in. The old player then becomes the
+        // warm standby for the next crossfade. Queue, notification, car display
+        // and Rust only ever see the session player; to Rust the switch is a
+        // natural end of the song.
 
         @Volatile private var crossfadeMs = 0
         @Volatile private var pauseAtEnd = false
-        @Volatile private var crossfadeSwitching = false
-        private var fader: ExoPlayer? = null
-        /** Main-player item index the fader was prepared for (its tail). */
-        private var faderForIndex = -1
+        /** Idle or preparing/starting the next song; never the session player. */
+        private var standby: ExoPlayer? = null
+        /** Session-player item index the standby was prepared for (-1: none). */
+        private var standbyForIndex = -1
+        /** mediaId of the item the standby starts with, to detect queue changes. */
+        private var standbyItemId: String? = null
+        /** The standby was started silently and is not audible yet. */
+        private var standbyStarting = false
+        /** The standby's audio position really advances (its AudioTrack plays out). */
+        @Volatile private var standbyAudible = false
+        /** When the standby was started (elapsedRealtime), for the audible timeout. */
+        private var standbyStartedAt = 0L
+        /** The previous session player, playing out and fading its song's tail. */
+        private var outgoing: ExoPlayer? = null
         private var fadeStartedAt = 0L
-        /** Length of the running ramp: what the fader's tail really has left. */
+        /** Length of the running ramp: what the outgoing tail really has left. */
         private var fadeLenMs = 1L
-        /** The fader was started silently and is not audible yet; the main player still plays. */
-        private var faderStarting = false
         private var fadeOutFrom = 1f
+        /** Fade-in gain of the session player (1 outside a fade). */
         private var fadeIn = 1f
         private const val FADE_TICK_MS = 50L
-        /** Prepare the fader this long before the fade, so its tail is buffered. */
-        private const val FADER_PREPARE_LEAD_MS = 5_000L
-        /** Start the (silent) fader this long before its tail begins: covers its audio start-up. */
-        private const val FADER_START_LEAD_MS = 250L
+        /** Finer steps while the volumes ramp, so the gain changes stay inaudible. */
+        private const val RAMP_TICK_MS = 20L
+        /** How often to look whether the fade is near. Well below STANDBY_PREPARE_LEAD_MS. */
+        private const val FADE_IDLE_TICK_MS = 1_000L
+        /** Prepare the standby this long before the fade, so the next song is buffered. */
+        private const val STANDBY_PREPARE_LEAD_MS = 5_000L
+        /** Start the (silent) standby this long before the fade: covers its audio start-up.
+         *  Learned from the last hand-over; starts at 750 ms (a cold player needed ~710 ms). */
+        private var standbyLeadMs = 750L
+        private const val STANDBY_MAX_LEAD_MS = 1_500L
+        /** Hand over anyway once the standby plays but never reports advancing audio. */
+        private const val STANDBY_AUDIBLE_TIMEOUT_MS = 1_500L
+        /** Tolerance on the remaining time while the standby starts (ticks, position jitter). */
+        private const val SEEK_SLACK_MS = 500L
 
         @JvmStatic fun cmdSetCrossfade(ms: Int) {
-            crossfadeMs = ms.coerceIn(0, 12_000)
-            if (crossfadeMs == 0) onPlayer { cancelCrossfade(it) }
+            val next = ms.coerceIn(0, 12_000)
+            if (next != crossfadeMs) Log.i(TAG, "crossfade ${next} ms")
+            crossfadeMs = next
+            // Before the service exists there is nothing to do: playback starting arms it.
+            if (INSTANCE == null) return
+            onPlayer {
+                if (crossfadeMs == 0) {
+                    // No crossfades any more: drop the standby (idle or starting). A fade
+                    // already running finishes its ramp; finishOutgoing then releases that
+                    // player instead of keeping it warm.
+                    resetStandby()
+                    standby?.let { s -> try { s.release() } catch (_: Exception) {} }
+                    standby = null
+                }
+                INSTANCE?.armFadeTicker()
+            }
         }
 
-        private fun releaseFader() {
-            fader?.let { try { it.release() } catch (_: Exception) {} }
-            fader = null
-            faderForIndex = -1
+        private fun crossfadeBusy(): Boolean = standbyStarting || outgoing != null
+
+        /** Put the standby back to idle (keeps the warm instance for reuse). */
+        private fun resetStandby() {
+            standby?.let { s ->
+                try {
+                    s.playWhenReady = false
+                    s.stop()
+                    s.clearMediaItems()
+                    s.volume = 0f
+                } catch (_: Exception) {}
+            }
+            standbyForIndex = -1
+            standbyItemId = null
+            standbyStarting = false
+            standbyAudible = false
+            standbyStartedAt = 0L
+        }
+
+        /** Silence and park the outgoing player; it becomes the standby (or is released). */
+        private fun finishOutgoing() {
+            val out = outgoing ?: return
+            outgoing = null
             fadeStartedAt = 0L
-            faderStarting = false
+            try {
+                out.playWhenReady = false
+                out.stop()
+                out.clearMediaItems()
+                out.volume = 0f
+            } catch (_: Exception) {}
+            if (standby == null && crossfadeMs > 0) {
+                standby = out
+            } else {
+                try { out.release() } catch (_: Exception) {}
+            }
         }
 
-        /** Stop a fade (pause, seek, skip, new queue): the main player gets full volume. */
+        private fun releaseCrossfadePlayers() {
+            outgoing?.let { try { it.release() } catch (_: Exception) {} }
+            outgoing = null
+            standby?.let { try { it.release() } catch (_: Exception) {} }
+            standby = null
+            standbyForIndex = -1
+            standbyItemId = null
+            standbyStarting = false
+            standbyAudible = false
+            fadeStartedAt = 0L
+            fadeIn = 1f
+        }
+
+        /** Stop a fade (pause, seek, skip, new queue): the session player gets full volume. */
         private fun cancelCrossfade(p: Player) {
-            crossfadeSwitching = false
-            releaseFader()
+            resetStandby()
+            finishOutgoing()
             if (fadeIn != 1f) {
                 fadeIn = 1f
                 applyVolume(p)
             }
         }
 
-        private fun newFader(context: Context): ExoPlayer =
-            ExoPlayer.Builder(context)
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(C.USAGE_MEDIA)
-                        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                        .build(),
-                    // Never take focus: that would pause the main player.
-                    /* handleAudioFocus = */ false
-                )
-                .setWakeMode(C.WAKE_MODE_NETWORK)
-                .setMediaSourceFactory(DefaultMediaSourceFactory(cachingDataSourceFactory(context)))
-                .build()
+        /** Abort a prepared/starting standby but remember the index: no second attempt for it. */
+        private fun skipCrossfade(why: String) {
+            Log.i(TAG, "crossfade skipped ($why)")
+            val idx = standbyForIndex
+            resetStandby()
+            standbyForIndex = idx
+        }
 
-        /** One 50 ms step: prepare the fader, start the fade, or ramp the volumes. */
+        /** Whether the current item can fade into the next one at all. */
+        private fun fadeEligible(p: ExoPlayer): Boolean {
+            val cf = crossfadeMs.toLong()
+            val dur = p.duration
+            return cf > 0L && !pauseAtEnd && p.isPlaying && p.hasNextMediaItem() &&
+                p.repeatMode != Player.REPEAT_MODE_ONE && dur != C.TIME_UNSET &&
+                dur >= cf * 2 + STANDBY_PREPARE_LEAD_MS
+        }
+
+        /** One 50 ms step: prepare or start the standby, hand over, or ramp the volumes. */
         private fun crossfadeStep(context: Context, p: ExoPlayer) {
-            val f = fader
-            if (f != null && fadeStartedAt > 0L) {
+            val out = outgoing
+            if (out != null) {
                 val t = ((android.os.SystemClock.elapsedRealtime() - fadeStartedAt).toFloat() /
                     fadeLenMs.coerceAtLeast(1)).coerceIn(0f, 1f)
-                fadeIn = t
+                // Equal power: the summed loudness stays level through the fade (a
+                // linear ramp dips ~3 dB in the middle, heard as a short "hole").
+                val angle = t * (Math.PI.toFloat() / 2f)
+                fadeIn = kotlin.math.sin(angle)
                 applyVolume(p)
-                f.volume = (fadeOutFrom * (1f - t)).coerceIn(0f, 1f)
-                if (t >= 1f || f.playbackState == Player.STATE_ENDED) {
-                    fadeStartedAt = 0L
-                    releaseFader()
+                out.volume = (fadeOutFrom * kotlin.math.cos(angle)).coerceIn(0f, 1f)
+                val state = out.playbackState
+                if (t >= 1f || state == Player.STATE_ENDED || state == Player.STATE_IDLE) {
+                    finishOutgoing()
                     fadeIn = 1f
                     applyVolume(p)
                 }
                 return
             }
-            // Skipped / seeked elsewhere via the notification or the car: the
-            // prepared tail belongs to another item.
-            if (f != null && faderForIndex != p.currentMediaItemIndex) releaseFader()
-            val ready0 = fader
-            if (faderStarting && ready0 != null) {
-                // The fader was started silently; the main player kept playing the song at
-                // full volume. Only once the fader's audio is really flowing do we swap:
-                // otherwise the outgoing song would drop out for the fader's start-up time
-                // (a short "pause", then both songs).
-                if (ready0.isPlaying) {
-                    faderStarting = false
-                    val tail = (p.duration - ready0.currentPosition).coerceAtLeast(1L)
-                    fadeLenMs = minOf(crossfadeMs.toLong(), tail)
-                    fadeOutFrom = targetVolume(p)
-                    ready0.volume = fadeOutFrom
-                    fadeStartedAt = android.os.SystemClock.elapsedRealtime()
+            val s = standby
+            if (standbyStarting && s != null) {
+                val waited = android.os.SystemClock.elapsedRealtime() - standbyStartedAt
+                val timedOut = waited >= STANDBY_AUDIBLE_TIMEOUT_MS
+                // The session player moved on by itself (song ended first, skip from the
+                // notification/car), the queue changed under the standby, or the standby
+                // stalled: give up; the session player just plays on without a fade.
+                if (p.currentMediaItemIndex != standbyForIndex) {
+                    Log.i(TAG, "crossfade skipped (session moved on)")
+                    resetStandby()
+                    return
+                }
+                if (!nextStillMatches(p)) {
+                    // Shuffle / trim: prepare again for the new next item while time remains.
+                    Log.i(TAG, "crossfade restart (queue changed)")
+                    resetStandby()
+                    return
+                }
+                if (!p.isPlaying) return skipCrossfade("session not playing")
+                if (pauseAtEnd) return skipCrossfade("pause at end")
+                // A controller seek moved the session player away from its end.
+                val left = p.duration - p.currentPosition
+                if (left > crossfadeMs + standbyLeadMs + SEEK_SLACK_MS) return skipCrossfade("seeked")
+                if (s.playerError != null || (timedOut && !s.isPlaying)) {
+                    return skipCrossfade("standby state ${s.playbackState}")
+                }
+                if (standbyAudible || timedOut) {
+                    val remaining = (p.duration - p.currentPosition).coerceAtLeast(1L)
+                    Log.i(TAG, "crossfade hand-over after ${waited} ms (audible=$standbyAudible), " +
+                        "outgoing ${p.currentPosition}/${p.duration}, incoming ${s.currentPosition}")
+                    // Next time start the standby just as early as its audio really needs.
+                    if (standbyAudible) {
+                        standbyLeadMs = (waited + FADE_TICK_MS).coerceIn(FADE_TICK_MS, STANDBY_MAX_LEAD_MS)
+                    }
+                    val svc = INSTANCE ?: return skipCrossfade("no service")
+                    syncStandbyQueue(p, s)
+                    standbyStarting = false
+                    standbyForIndex = -1
+                    standbyItemId = null
+                    standby = null
+                    fadeOutFrom = p.volume
+                    fadeLenMs = minOf(crossfadeMs.toLong(), remaining)
                     fadeIn = 0f
-                    crossfadeSwitching = true
-                    p.volume = 0f
-                    p.seekToNextMediaItem()
+                    applyVolume(s)
+                    outgoing = p
+                    fadeStartedAt = android.os.SystemClock.elapsedRealtime()
+                    svc.handOver(p, s)
                 }
                 return
             }
+            if (!fadeEligible(p)) return
             val cf = crossfadeMs.toLong()
-            val dur = p.duration
-            if (cf <= 0L || pauseAtEnd || !p.isPlaying || !p.hasNextMediaItem() ||
-                p.repeatMode == Player.REPEAT_MODE_ONE || dur == C.TIME_UNSET ||
-                dur < cf * 2 + FADER_PREPARE_LEAD_MS
-            ) {
-                return
-            }
-            val remaining = dur - p.currentPosition
+            val remaining = p.duration - p.currentPosition
             val idx = p.currentMediaItemIndex
-            if (remaining <= cf + FADER_PREPARE_LEAD_MS && faderForIndex != idx) {
-                releaseFader()
-                val item = p.currentMediaItem ?: return
-                fader = newFader(context).apply {
-                    setMediaItem(item, (dur - cf).coerceAtLeast(0L))
-                    volume = 0f
-                    playWhenReady = false
-                    prepare()
-                }
-                faderForIndex = idx
+            if (remaining <= cf + STANDBY_PREPARE_LEAD_MS && standbyForIndex != idx) {
+                prepareStandby(context, p)
                 return
             }
-            val ready = fader
-            if (remaining <= cf + FADER_START_LEAD_MS && ready != null && faderForIndex == idx &&
-                ready.playbackState == Player.STATE_READY
+            if (s != null && standbyForIndex == idx && remaining <= cf + standbyLeadMs &&
+                s.playbackState == Player.STATE_READY
             ) {
-                // Already positioned at (duration - crossfade) and buffered: start it
-                // as is (a seek here would drop that buffer and stutter), but silent and
-                // slightly early; the swap happens in the next ticks, once it is audible.
-                ready.volume = 0f
-                ready.playWhenReady = true
-                faderStarting = true
+                if (!nextStillMatches(p)) {
+                    Log.i(TAG, "crossfade restart (queue changed)")
+                    resetStandby()
+                    return
+                }
+                s.volume = 0f
+                standbyAudible = false
+                standbyStartedAt = android.os.SystemClock.elapsedRealtime()
+                s.playWhenReady = true
+                standbyStarting = true
+            }
+        }
+
+        /** Load the session player's queue into the standby, positioned at the next item. */
+        private fun prepareStandby(context: Context, p: ExoPlayer) {
+            resetStandby()
+            val next = p.nextMediaItemIndex
+            if (next == C.INDEX_UNSET) return
+            val items = (0 until p.mediaItemCount).map { p.getMediaItemAt(it) }
+            val s = standby ?: buildPlayer(context, primary = false).also { standby = it }
+            s.volume = 0f
+            s.playWhenReady = false
+            s.setMediaItems(items, next, 0L)
+            s.prepare()
+            standbyForIndex = p.currentMediaItemIndex
+            standbyItemId = items[next].mediaId
+        }
+
+        /** The item after the current one is still the one the standby starts with. */
+        private fun nextStillMatches(p: ExoPlayer): Boolean {
+            val next = p.nextMediaItemIndex
+            if (next == C.INDEX_UNSET) return false
+            val item = p.getMediaItemAt(next)
+            val cur = standby?.currentMediaItem ?: return false
+            return item.mediaId == standbyItemId &&
+                item.localConfiguration?.uri == cur.localConfiguration?.uri
+        }
+
+        /** Rust may have appended or trimmed upcoming items since the standby was prepared:
+         *  give the standby the session player's current tail (its own current item stays). */
+        private fun syncStandbyQueue(p: ExoPlayer, s: ExoPlayer) {
+            val from = s.currentMediaItemIndex + 1
+            if (from < s.mediaItemCount) s.removeMediaItems(from, s.mediaItemCount)
+            val srcFrom = p.nextMediaItemIndex + 1
+            if (srcFrom in 1 until p.mediaItemCount) {
+                s.addMediaItems((srcFrom until p.mediaItemCount).map { p.getMediaItemAt(it) })
             }
         }
 
@@ -698,6 +993,22 @@ class PlaybackService : MediaSessionService() {
             p.duration.let { if (it == C.TIME_UNSET || it < 0) 0L else it }
 
         // --- helpers -------------------------------------------------------
+
+        /** Logs what googlevideo refused (range, headers, body) — never the URL's query. */
+        @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
+        private fun logHttpFailure(error: PlaybackException) {
+            var c: Throwable? = error
+            while (c != null && c !is HttpDataSource.InvalidResponseCodeException) c = c.cause
+            val e = c as? HttpDataSource.InvalidResponseCodeException ?: return
+            val spec = e.dataSpec
+            val headers = spec.httpRequestHeaders.entries.joinToString { (k, v) ->
+                if (k.equals("User-Agent", true)) "$k=${v.take(40)}" else "$k=$v"
+            }
+            val body = e.responseBody.decodeToString().take(160).replace('\n', ' ')
+            Log.w(TAG, "http ${e.responseCode} host=${spec.uri.host} pos=${spec.position} " +
+                "len=${spec.length} key=${spec.key != null} " +
+                "headers=[$headers] body=\"$body\"")
+        }
 
         /**
          * Data sources for ExoPlayer that always send a Range header to googlevideo.
@@ -871,13 +1182,14 @@ class PlaybackService : MediaSessionService() {
 
         /** Run `block` on the ExoPlayer on the main thread; queue it if the service isn't up yet. */
         private fun onPlayer(block: (Player) -> Unit) {
-            val inst = INSTANCE
-            if (inst == null) {
-                // Chain onto any existing pending command so none are lost.
-                val prev = pending
-                pending = { p -> prev?.invoke(p); block(p) }
-                return
-            }
+            val inst = synchronized(pendingLock) {
+                INSTANCE ?: run {
+                    // Chain onto any existing pending command so none are lost.
+                    val prev = pending
+                    pending = { p -> prev?.invoke(p); block(p) }
+                    null
+                }
+            } ?: return
             main.post {
                 inst.mediaSession?.player?.let(block)
             }

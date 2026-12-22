@@ -299,6 +299,8 @@ pub struct Player {
     speed: f32,
     finish_callback: Option<Arc<dyn Fn() + Send + Sync + 'static>>,
     advanced_callback: Option<Arc<dyn Fn() + Send + Sync + 'static>>,
+    /// The output stream was started and not paused since.
+    output_running: AtomicBool,
     /// Gapless state of the active session (`None` while idle).
     gapless: Option<Arc<GaplessShared>>,
 
@@ -346,12 +348,14 @@ impl Player {
     fn play_output_stream(&self) {
         if let Some(stream) = &self._stream {
             let _ = stream.play();
+            self.output_running.store(true, Ordering::Relaxed);
         }
     }
 
     fn pause_output_stream(&self) {
         if let Some(stream) = &self._stream {
             let _ = stream.pause();
+            self.output_running.store(false, Ordering::Relaxed);
         }
     }
 
@@ -554,9 +558,9 @@ impl Player {
             )
             .map_err(|e| format!("failed to build output stream: {e}"))?;
 
-        stream
-            .play()
-            .map_err(|e| format!("failed to start output stream: {e}"))?;
+        // Not started here: callers start it once there is something to play. Some
+        // backends run a stream from its creation on, so stop it explicitly.
+        let _ = stream.pause();
         Ok(stream)
     }
 
@@ -590,14 +594,11 @@ impl Player {
         #[cfg(target_os = "android")]
         systemint::init();
 
-        // No output device must not be fatal: start without a stream and retry on play().
-        let (device, stream_config) = match Self::open_default_output() {
-            Ok((device, config)) => (Some(device), config),
-            Err(e) => {
-                eprintln!("audio output unavailable at startup: {e}");
-                (None, Self::fallback_stream_config())
-            }
-        };
+        // The output device is opened by the first `play()` (see `ensure_output_stream`),
+        // not here: a stream running from app start kept the audio engine awake with
+        // silence for as long as the app was open (~100 callbacks/s, and Windows does not
+        // go to sleep), and on Android, where ExoPlayer plays, it was never used at all.
+        let stream_config = Self::fallback_stream_config();
         let state = Arc::new(Mutex::new(PlaybackState {
             paused: false,
             stopped: false,
@@ -629,22 +630,12 @@ impl Player {
             fading_session_state: fading_session_state.clone(),
         };
         let stream_broken = Arc::new(AtomicBool::new(false));
-        let stream = device.and_then(|device| {
-            Self::build_stream(
-                &device,
-                &stream_config,
-                &stream_shared,
-                stream_broken.clone(),
-            )
-            .map_err(|e| eprintln!("{e}"))
-            .ok()
-        });
 
         Self {
             state,
             active_state_handle,
             stream_config,
-            _stream: stream,
+            _stream: None,
             stream_shared,
             stream_broken,
             active_consumer,
@@ -661,6 +652,7 @@ impl Player {
             speed: 1.0,
             finish_callback: None,
             advanced_callback: None,
+            output_running: AtomicBool::new(false),
             gapless: None,
             position_thread_handle: None,
             position_thread_stop: Arc::default(),
@@ -961,6 +953,7 @@ impl Player {
             *fading_consumer = None;
         }
         let fading_decoder_handle = self.fading_decoder_handle.take();
+        wake_decoder(fading_decoder_handle.as_ref());
         let fading_ring_buf = self.fading_ring_buf.take();
         if let Ok(mut fading_state) = self.fading_session_state.lock() {
             *fading_state = None;
@@ -1256,8 +1249,21 @@ impl Player {
                 eprintln!("cannot recover audio output: {e}");
             }
             self.play_output_stream();
+            wake_decoder(self.decoder_handle.as_ref());
 
             self.update_now_playing_system();
+        }
+    }
+
+    /// Silences the output device while nothing plays (track failed to load, end of the
+    /// queue). Cheap to call repeatedly; the next `play()` / resume starts it again.
+    pub fn suspend_idle_output(&self) {
+        let idle = {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.paused || st.stopped
+        };
+        if idle && self.output_running.load(Ordering::Relaxed) {
+            self.pause_output_stream();
         }
     }
 
@@ -1331,6 +1337,7 @@ impl Player {
         if !accepted {
             return false;
         }
+        wake_decoder(self.decoder_handle.as_ref());
         // Seeking flushes the ring; a queued next track is re-queued by the controller
         // once the new position is close to the end again.
         let _ = self.clear_queued_next();
@@ -1404,6 +1411,7 @@ impl Player {
         }
         let ring_buf = self.ring_buf.take();
         let decoder_handle = self.decoder_handle.take();
+        wake_decoder(decoder_handle.as_ref());
         let position_handle = self.position_thread_handle.take();
 
         self.stop_fading_session();
@@ -1651,6 +1659,35 @@ fn open_track(
     })
 }
 
+/// Upper bound for the decoder thread's sleep while playback is paused. Resume, seek and
+/// stop unpark it right away ([`wake_decoder`]); this only covers a missed wake-up.
+#[cfg(not(target_arch = "wasm32"))]
+const PAUSED_WAIT: Duration = Duration::from_secs(1);
+
+/// How long the decoder thread waits before it looks at the full ring buffer again.
+///
+/// The ring holds 1-2 s of audio, so topping it up ten times a second is plenty (it used
+/// to be polled every 5 ms, also while paused). Only a pending gapless track change needs
+/// the fine step: that is what switches the title at the boundary.
+#[cfg(not(target_arch = "wasm32"))]
+fn full_ring_wait(paused: bool, boundary_pending: bool) -> Duration {
+    if paused {
+        PAUSED_WAIT
+    } else if boundary_pending {
+        Duration::from_millis(5)
+    } else {
+        Duration::from_millis(100)
+    }
+}
+
+/// Ends the decoder thread's current wait so it reacts to a changed `PlaybackState`.
+#[cfg(not(target_arch = "wasm32"))]
+fn wake_decoder(handle: Option<&std::thread::JoinHandle<()>>) {
+    if let Some(handle) = handle {
+        handle.thread().unpark();
+    }
+}
+
 /// The decoder thread's loop: decodes the first track and any chained gaplessly behind it
 /// into one ring buffer.
 #[cfg(not(target_arch = "wasm32"))]
@@ -1879,7 +1916,14 @@ impl DecoderRun {
                 }
                 Err(_) => {
                     self.poll_advance();
-                    std::thread::sleep(Duration::from_millis(5));
+                    let paused = self
+                        .ctx
+                        .state
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .paused;
+                    let pending = self.ctx.gapless.boundaries_pending() > 0;
+                    std::thread::park_timeout(full_ring_wait(paused, pending));
                 }
             }
         }
@@ -1999,7 +2043,7 @@ impl DecoderRun {
 
                 while st.paused && !st.stopped {
                     drop(st);
-                    std::thread::sleep(Duration::from_millis(10));
+                    std::thread::park_timeout(PAUSED_WAIT);
                     st = state.lock().unwrap_or_else(|e| e.into_inner());
                 }
                 if st.stopped {
@@ -2524,6 +2568,54 @@ mod gapless_tests {
         assert_eq!(advanced.load(Ordering::SeqCst), 1);
         assert!(state.lock().unwrap().finished);
         assert!(h.consumer.read(&mut [0.0f32; 8]).is_err(), "ring not empty");
+    }
+
+    #[test]
+    fn decoder_waits_long_unless_a_track_change_is_pending() {
+        let ring = Duration::from_secs(1); // the smallest ring (Android)
+        assert!(full_ring_wait(false, false) >= Duration::from_millis(50));
+        assert!(full_ring_wait(false, false) * 4 < ring, "underrun margin");
+        assert!(full_ring_wait(false, true) <= Duration::from_millis(5));
+        assert_eq!(full_ring_wait(true, false), PAUSED_WAIT);
+        assert_eq!(full_ring_wait(true, true), PAUSED_WAIT);
+    }
+
+    #[test]
+    fn resume_and_stop_wake_a_paused_decoder_at_once() {
+        let h = harness();
+        let ring = h.ctx.ring.clone();
+        let state = h.ctx.state.clone();
+        state.lock().unwrap().paused = true;
+        // 20 s of audio for a 10 s ring: the decoder ends up waiting for room.
+        let audio = wav(RATE as usize * 20, |_| 1000);
+        let handle = std::thread::spawn({
+            let (ctx, producer) = (h.ctx, h.producer);
+            move || {
+                DecoderRun {
+                    ctx,
+                    producer,
+                    written: 0,
+                }
+                .run(source(audio), hint());
+            }
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(ring.count(), 0, "decoded while paused");
+
+        let resumed = Instant::now();
+        state.lock().unwrap().paused = false;
+        wake_decoder(Some(&handle));
+        wait_for("audio after resume", || ring.count() > 0);
+        assert!(resumed.elapsed() < PAUSED_WAIT / 2, "{:?}", resumed.elapsed());
+
+        wait_for("a full ring", || ring.is_full());
+        state.lock().unwrap().paused = true;
+        std::thread::sleep(Duration::from_millis(250)); // now in the long wait
+        let stopped = Instant::now();
+        state.lock().unwrap().stopped = true;
+        wake_decoder(Some(&handle));
+        handle.join().unwrap();
+        assert!(stopped.elapsed() < PAUSED_WAIT / 2, "{:?}", stopped.elapsed());
     }
 
     #[test]

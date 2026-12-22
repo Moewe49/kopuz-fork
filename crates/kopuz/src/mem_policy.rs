@@ -9,6 +9,10 @@ use std::time::{Duration, Instant};
 /// Main window hidden (tray) or minimized this long → ask WebView2 for the low
 /// memory target. The delay keeps a quick minimize/restore from thrashing.
 pub const MAIN_HIDDEN_LOW_AFTER: Duration = Duration::from_secs(10);
+/// ... and this long → tell WebView2 the page is not visible, so it stops
+/// drawing. Must come after the low memory target: a page that is already
+/// invisible keeps its GPU memory (measured: 195 instead of 95 MB committed).
+pub const MAIN_HIDDEN_PAGE_OFF_AFTER: Duration = Duration::from_secs(15);
 /// PoToken minter without a mint request this long → low memory target.
 pub const MINTER_IDLE_LOW_AFTER: Duration = Duration::from_secs(60);
 /// PoToken minter without a mint request this long → drop its WebView entirely.
@@ -45,6 +49,14 @@ impl HiddenTracker {
         None
     }
 
+    /// Whether the page should count as visible. Call after [`Self::step`].
+    pub fn page_shown(&self, now: Instant) -> bool {
+        !(self.low
+            && self.hidden_since.is_some_and(|since| {
+                now.saturating_duration_since(since) >= MAIN_HIDDEN_PAGE_OFF_AFTER
+            }))
+    }
+
     #[cfg(test)]
     pub fn is_low(&self) -> bool {
         self.low
@@ -78,6 +90,30 @@ mod tests {
 
     fn secs(s: u64) -> Duration {
         Duration::from_secs(s)
+    }
+
+    #[test]
+    fn page_goes_off_after_the_low_target_and_comes_back_at_once() {
+        let t0 = Instant::now();
+        let mut t = HiddenTracker::default();
+        t.step(true, t0);
+        assert!(t.page_shown(t0));
+        t.step(false, t0);
+        assert_eq!(t.step(false, t0 + secs(10)), Some(true));
+        assert!(t.page_shown(t0 + secs(10)));
+        t.step(false, t0 + secs(15));
+        assert!(!t.page_shown(t0 + secs(15)));
+        t.step(true, t0 + secs(16));
+        assert!(t.page_shown(t0 + secs(16)));
+    }
+
+    #[test]
+    fn page_never_goes_off_before_the_low_target_was_set() {
+        // The event loop slept through both deadlines.
+        let t0 = Instant::now();
+        let mut t = HiddenTracker::default();
+        t.step(false, t0);
+        assert!(t.page_shown(t0 + secs(60)));
     }
 
     #[test]

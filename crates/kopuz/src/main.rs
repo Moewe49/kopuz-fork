@@ -73,7 +73,7 @@ mod windows_titlebar;
 
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn migrate_legacy_locations() {
-    let Some(dirs) = directories::ProjectDirs::from("com", "temidaradev", "kopuz") else {
+    let Some(dirs) = config::app_dirs() else {
         return;
     };
     let new_config = dirs.config_dir().to_path_buf();
@@ -141,7 +141,7 @@ static PRESENCE: std::sync::OnceLock<Option<Arc<Presence>>> = std::sync::OnceLoc
 
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn build_window_icon() -> Option<Icon> {
-    let image = image::load_from_memory(include_bytes!("../assets/logo-512.png")).ok()?;
+    let image = utils::image_decode::decode_image(include_bytes!("../assets/logo-512.png")).ok()?;
     let image = image.into_rgba8();
     let (width, height) = image.dimensions();
     Icon::from_rgba(image.into_raw(), width, height).ok()
@@ -941,6 +941,97 @@ fn sweep_update_leftovers() {
     }
 }
 
+/// JS helper `kzPatchEditAck(ip)`: every edit batch is acknowledged, always.
+///
+/// dioxus-desktop stops running the VirtualDom, and with it every task started
+/// with `spawn` (stream resolves and their timeouts, end-of-track detection,
+/// auto-skip, the loading watchdog), until the WebView confirms the last edit
+/// batch over the edits websocket. Stock Dioxus confirms only from a
+/// `requestAnimationFrame` callback *after* applying the batch, so:
+/// - one edit that throws froze the whole UI for good: taps still reached Rust
+///   in ~5 ms, but nothing ever rendered again (seen on a Pixel, 0.7.139);
+/// - a window that draws no frames (minimized, hidden in the tray, covered by
+///   another window) froze playback logic until it was shown again: the song
+///   ended, the next one never started, and a 2.5 s mint timeout reported after
+///   4 minutes (seen on Windows, 0.7.139).
+///
+/// The batch is now applied on the next frame or after 250 ms, whichever comes
+/// first, and confirmed in a `finally`; a throwing edit is logged
+/// (`[kopuz] edit batch failed`) instead of killing the UI. Timers in a hidden
+/// page are clamped to about once per second, which is still fine for playback.
+/// The 250 ms timer is not chained (it starts from a websocket message), so
+/// Chromium's intensive throttling of long-hidden pages does not apply to it.
+#[cfg(not(target_arch = "wasm32"))]
+macro_rules! edit_ack_js {
+    () => {
+        r#"
+  function kzPatchEditAck(ip) {
+    if (!ip || ip.__kzEditAck || ip.headless ||
+        typeof ip.rafEdits !== "function" || typeof ip.enqueueBytes !== "function" ||
+        typeof ip.flushQueuedBytes !== "function" || typeof ip.markEditsFinished !== "function") return;
+    ip.__kzEditAck = true;
+    ip.rafEdits = function (bytes) {
+      var self = this, done = false;
+      self.enqueueBytes(bytes);
+      function finish() {
+        if (done) return;
+        done = true;
+        try {
+          self.flushQueuedBytes();
+        } catch (err) {
+          console.error("[kopuz] edit batch failed: " + (err && err.stack || err));
+        } finally {
+          try { self.markEditsFinished(); } catch (err2) {
+            console.error("[kopuz] edit ack failed: " + err2);
+          }
+        }
+      }
+      // A hidden page (minimized, tray) draws no frames and clamps timers to
+      // once a second, which would hold back the next song: apply right away.
+      if (document.visibilityState === "hidden") {
+        finish();
+        return;
+      }
+      requestAnimationFrame(finish);
+      setTimeout(finish, 250);
+    };
+  }
+"#
+    };
+}
+
+/// JS tail that calls the script's own `patch(interpreter)` as soon as Dioxus
+/// assigns `window.interpreter`. The script runs from `<head>`, before the
+/// interpreter module, and again on any WebView reload. If a future Dioxus no
+/// longer assigns `window.interpreter`, `patch` simply never runs.
+#[cfg(not(target_arch = "wasm32"))]
+macro_rules! interpreter_hook_js {
+    () => {
+        r#"
+  var current;
+  try {
+    Object.defineProperty(window, "interpreter", {
+      configurable: true,
+      enumerable: true,
+      get: function () { return current; },
+      set: function (v) { current = v; patch(v); }
+    });
+  } catch (err) {}
+})();
+</script>"#
+    };
+}
+
+/// Desktop `<head>` script: only the edit-ack fix (see [`edit_ack_js`]).
+/// Used by the main window and the mini player.
+#[cfg(any(test, all(not(target_arch = "wasm32"), not(target_os = "android"))))]
+pub(crate) const EDIT_ACK_FILTER: &str = concat!(
+    "<script>\n(function () {\n",
+    edit_ack_js!(),
+    "  function patch(ip) { kzPatchEditAck(ip); }\n",
+    interpreter_hook_js!()
+);
+
 /// Keeps input events that no Android handler needs away from Dioxus.
 ///
 /// Dioxus delivers every DOM event of a type that has a listener anywhere in
@@ -963,13 +1054,10 @@ fn sweep_update_leftovers() {
 ///   `preventDefault` (the click handlers already swallow the click after a
 ///   long-press). That takes the blocking round-trip off `touchstart` and
 ///   `touchend` of every tap. Clicks and everything else stay synchronous.
-///   If a future Dioxus no longer exposes `window.interpreter` the hook simply
-///   never fires and events go the normal way.
-///
-/// Runs from `<head>`, before the interpreter registers its listeners, and
-/// again on any WebView reload.
-#[cfg(target_os = "android")]
-const ANDROID_INPUT_FILTER: &str = r#"<script>
+/// - Every edit batch is acknowledged, always (see [`edit_ack_js`]).
+#[cfg(any(target_os = "android", test))]
+const ANDROID_INPUT_FILTER: &str = concat!(
+    r#"<script>
 (function () {
   function synthetic(e) {
     return e.sourceCapabilities ? e.sourceCapabilities.firesTouchEvents : true;
@@ -1005,6 +1093,9 @@ const ANDROID_INPUT_FILTER: &str = r#"<script>
     xhr.setRequestHeader("dioxus-data", btoa(bin));
     xhr.send();
   }
+"#,
+    edit_ack_js!(),
+    r#"
   function patch(ip) {
     if (!ip || typeof ip.sendSerializedEvent !== "function" || ip.__kzAsyncTouch) return;
     var orig = ip.sendSerializedEvent;
@@ -1016,18 +1107,11 @@ const ANDROID_INPUT_FILTER: &str = r#"<script>
       return orig.apply(this, arguments);
     };
     ip.__kzAsyncTouch = true;
+    kzPatchEditAck(ip);
   }
-  var current;
-  try {
-    Object.defineProperty(window, "interpreter", {
-      configurable: true,
-      enumerable: true,
-      get: function () { return current; },
-      set: function (v) { current = v; patch(v); }
-    });
-  } catch (err) {}
-})();
-</script>"#;
+"#,
+    interpreter_hook_js!()
+);
 
 /// Passed by the updater to the new process it starts.
 #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
@@ -1049,7 +1133,20 @@ fn acquire_single_instance() -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{
         FindWindowW, IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
     };
-    use windows::core::{PCWSTR, w};
+    use windows::core::PCWSTR;
+
+    // A copy running on its own data directory is a separate installation: it
+    // must neither block nor focus the regular one.
+    let lock_name: Vec<u16> = match config::app_dirs::data_dir_override() {
+        Some(dir) => format!(
+            "Local\\Kopuz.SingleInstance.{}",
+            dir.to_string_lossy().replace(['\\', '/'], "_")
+        ),
+        None => "Local\\Kopuz.SingleInstance".to_string(),
+    }
+    .encode_utf16()
+    .chain(Some(0))
+    .collect();
 
     let relaunched = std::env::args().any(|a| a == RELAUNCHED_ARG);
     let attempts = if relaunched { 20 } else { 1 };
@@ -1057,7 +1154,7 @@ fn acquire_single_instance() -> bool {
         // SAFETY: plain Win32 calls with valid arguments; the handle is kept
         // for the life of the process on purpose (it IS the lock).
         let (handle, already) = unsafe {
-            let handle = CreateMutexW(None, false, w!("Local\\Kopuz.SingleInstance"));
+            let handle = CreateMutexW(None, false, PCWSTR(lock_name.as_ptr()));
             let already = GetLastError() == ERROR_ALREADY_EXISTS;
             (handle, already)
         };
@@ -1425,44 +1522,51 @@ async fn run_rotation(mut config: Signal<config::AppConfig>) {
     }
 }
 
+/// Saves just the position in the queue (see [`queue_state::QueuePosition`]).
+async fn persist_queue_position(position: queue_state::QueuePosition, path: std::path::PathBuf) {
+    #[cfg(not(target_arch = "wasm32"))]
+    match tokio::task::spawn_blocking(move || position.save(&path)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => tracing::error!("Failed to save queue position: {}", e),
+        Err(e) => tracing::error!("Failed to join queue position save task: {}", e),
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = (position, path);
+}
+
 #[cfg(not(target_arch = "wasm32"))]
+/// `true` when it was written.
 async fn persist_queue_state_snapshot(
     queue_state: Option<PersistedQueueState>,
     path: std::path::PathBuf,
-) {
+) -> bool {
     let result = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
-        if let Some(queue_state) = queue_state {
-            queue_state.save(&path)
-        } else {
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            match std::fs::remove_file(&path) {
-                Ok(()) => Ok(()),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                Err(e) => Err(e),
-            }
+        match queue_state {
+            Some(queue_state) => queue_state.save(&path),
+            None => PersistedQueueState::remove(&path),
         }
     })
     .await;
 
     match result {
-        Ok(Ok(())) => {}
+        Ok(Ok(())) => return true,
         Ok(Err(e)) => tracing::error!("Failed to save queue state: {}", e),
         Err(e) => tracing::error!("Failed to join queue state save task: {}", e),
     }
+    false
 }
 
 #[cfg(target_arch = "wasm32")]
 async fn persist_queue_state_snapshot(
     queue_state: Option<PersistedQueueState>,
     _path: std::path::PathBuf,
-) {
+) -> bool {
     if let Some(queue_state) = queue_state {
         save_web_queue_state(&queue_state);
     } else {
         clear_web_queue_state();
     }
+    true
 }
 
 fn is_server_queue_track(track: &reader::Track) -> bool {
@@ -1650,7 +1754,7 @@ fn read_titlebar_mode_from_disk() -> config::TitlebarMode {
 
 /// The saved config, read before the UI (and its config signal) exists.
 fn read_config_from_disk() -> Option<config::AppConfig> {
-    directories::ProjectDirs::from("com", "temidaradev", "kopuz")
+    config::app_dirs()
         .map(|d| d.config_dir().join("config.json"))
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|s| serde_json::from_str::<config::AppConfig>(&s).ok())
@@ -1726,7 +1830,7 @@ fn hq_cache_path(file_path: &str) -> std::path::PathBuf {
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn make_thumbnail(raw: &[u8], cache_path: &std::path::Path) -> Option<Vec<u8>> {
     use image::codecs::jpeg::JpegEncoder;
-    let img = image::load_from_memory(raw).ok()?;
+    let img = utils::image_decode::decode_image(raw).ok()?;
     const MAX: u32 = 400;
     let img = if img.width() > MAX || img.height() > MAX {
         img.thumbnail(MAX, MAX)
@@ -1752,7 +1856,7 @@ fn make_hq_image(raw: &[u8], cache_path: &std::path::Path) -> Option<Vec<u8>> {
     if raw.len() <= SIZE_LIMIT {
         return None;
     }
-    let img = image::load_from_memory(raw).ok()?;
+    let img = utils::image_decode::decode_image(raw).ok()?;
     let img = if img.width() > MAX_DIM || img.height() > MAX_DIM {
         img.thumbnail(MAX_DIM, MAX_DIM)
     } else {
@@ -1954,6 +2058,26 @@ fn artwork_protocol(
     });
 }
 
+/// Async worker threads for a machine with `cores` cores. The app's async work is network
+/// IO and small jobs (file IO and decoding run on the blocking pool), so more workers only
+/// mean more idle threads.
+#[cfg(not(target_arch = "wasm32"))]
+fn worker_threads(cores: usize) -> usize {
+    cores.clamp(2, 4)
+}
+
+/// The app's tokio runtime. Dioxus uses the current one when there is one and otherwise
+/// starts its own with a worker thread per core (24 on a 24-core desktop).
+#[cfg(not(target_arch = "wasm32"))]
+fn app_runtime() -> tokio::runtime::Runtime {
+    let cores = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(worker_threads(cores))
+        .enable_all()
+        .build()
+        .expect("tokio runtime")
+}
+
 fn main() {
     #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
     if !acquire_single_instance() {
@@ -1999,7 +2123,7 @@ fn main() {
 
     #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     {
-        let log_dir = directories::ProjectDirs::from("com", "temidaradev", "kopuz")
+        let log_dir = config::app_dirs()
             .map(|dirs| dirs.cache_dir().join("logs"))
             .unwrap_or_else(|| std::path::PathBuf::from("logs"));
         let _ = std::fs::create_dir_all(&log_dir);
@@ -2083,10 +2207,9 @@ fn main() {
         let webview_data_dir = webview_data_dir();
 
         let config = dioxus::desktop::Config::new()
-            .with_custom_head(
-                "<style>html,body{background:#000;margin:0;padding:0}body{opacity:0}</style>"
-                    .to_string(),
-            )
+            .with_custom_head(format!(
+                "<style>html,body{{background:#000;margin:0;padding:0}}body{{opacity:0}}</style>{EDIT_ACK_FILTER}"
+            ))
             .with_background_color((0, 0, 0, 255))
             .with_data_directory(webview_data_dir)
             .with_window(window)
@@ -2108,9 +2231,11 @@ fn main() {
         #[cfg(target_os = "windows")]
         let config = config.with_windows_browser_args(webview2_browser_args());
 
-        dioxus::LaunchBuilder::desktop()
-            .with_cfg(config)
-            .launch(App);
+        app_runtime().block_on(tokio::task::unconstrained(async move {
+            dioxus::LaunchBuilder::desktop()
+                .with_cfg(config)
+                .launch(App);
+        }));
     }
 
     #[cfg(target_os = "android")]
@@ -2193,7 +2318,9 @@ fn main() {
                 }
             });
 
-        dioxus::LaunchBuilder::mobile().with_cfg(config).launch(App);
+        app_runtime().block_on(tokio::task::unconstrained(async move {
+            dioxus::LaunchBuilder::mobile().with_cfg(config).launch(App);
+        }));
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -2207,7 +2334,7 @@ fn main() {
 /// separate WebView2 instance with its own browser and GPU process (~200 MB).
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 pub(crate) fn webview_data_dir() -> std::path::PathBuf {
-    let dir = directories::ProjectDirs::from("com", "temidaradev", "kopuz")
+    let dir = config::app_dirs()
         .map(|dirs| dirs.cache_dir().join("webview"))
         .unwrap_or_else(|| std::path::PathBuf::from("./cache/webview"));
     let _ = std::fs::create_dir_all(&dir);
@@ -2314,7 +2441,7 @@ fn App() -> Element {
         }
         #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         {
-            let path = directories::ProjectDirs::from("com", "temidaradev", "kopuz")
+            let path = config::app_dirs()
                 .map(|dirs| dirs.cache_dir().to_path_buf())
                 .unwrap_or_else(|| std::path::Path::new("./cache").to_path_buf());
             let _ = std::fs::create_dir_all(&path);
@@ -2343,7 +2470,7 @@ fn App() -> Element {
         }
         #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         {
-            let path = directories::ProjectDirs::from("com", "temidaradev", "kopuz")
+            let path = config::app_dirs()
                 .map(|dirs| dirs.config_dir().to_path_buf())
                 .unwrap_or_else(|| std::path::Path::new("./config").to_path_buf());
             let _ = std::fs::create_dir_all(&path);
@@ -2597,6 +2724,8 @@ fn App() -> Element {
     let rightbar_width = use_signal(|| 320usize);
     let mut palette = use_signal(|| Option::<Vec<utils::color::Color>>::None);
     let mut pending_queue_state_snapshot = use_signal(|| None::<PersistedQueueState>);
+    // The pending change is an edit of the queue, not just a new position in it.
+    let mut pending_queue_is_edited = use_signal(|| false);
     let mut pending_queue_state_revision = use_signal(|| 0u64);
     let mut pending_config_snapshot = use_signal(|| None::<config::AppConfig>);
     let mut pending_config_revision = use_signal(|| 0u64);
@@ -2880,12 +3009,12 @@ fn App() -> Element {
     // happens once the dust settles, coalescing bursts into one write.
     use_future(move || async move {
         let mut flushed_revision = 0u64;
+        let watch = hooks::SignalWatch::new();
         loop {
+            watch
+                .until(|| *pending_config_revision.read() != flushed_revision)
+                .await;
             let pending_revision = *pending_config_revision.read();
-            if pending_revision == flushed_revision {
-                utils::sleep(std::time::Duration::from_millis(250)).await;
-                continue;
-            }
 
             utils::sleep(std::time::Duration::from_millis(CONFIG_SAVE_DEBOUNCE_MS)).await;
 
@@ -3303,53 +3432,76 @@ fn App() -> Element {
             return;
         }
 
+        // The queue itself: copied only when it was edited. The position is peeked, the
+        // effect below follows it.
         let queue_ref = queue.read();
         let shuffle_order_ref = ctrl.shuffle_order.read();
         let shuffle_enabled = *ctrl.shuffle.read();
-        let index = *current_queue_index.read();
-        let progress = *current_song_progress.read();
-        let playing = *is_playing.read();
-        let unchanged = match (
-            pending_queue_state_snapshot.peek().as_ref(),
-            queue_state_position(&queue_ref, index, progress, playing),
-        ) {
-            (Some(p), Some((idx, secs))) => {
-                p.current_queue_index == idx
-                    && p.progress_secs == secs
-                    && p.shuffle_enabled == shuffle_enabled
+        let unchanged = match pending_queue_state_snapshot.peek().as_ref() {
+            Some(p) => {
+                p.shuffle_enabled == shuffle_enabled
                     && p.shuffle_order[..] == shuffle_order_ref[..]
                     && p.queue[..] == queue_ref[..]
             }
-            (None, None) => true,
-            _ => false,
+            None => queue_ref.is_empty(),
         };
         if unchanged {
             return;
         }
         let queue_state = build_queue_state_snapshot(
             &queue_ref,
-            index,
-            progress,
-            playing,
+            *current_queue_index.peek(),
+            *current_song_progress.peek(),
+            *is_playing.peek(),
             &shuffle_order_ref,
             shuffle_enabled,
         );
         drop(queue_ref);
         drop(shuffle_order_ref);
         pending_queue_state_snapshot.set(queue_state);
+        pending_queue_is_edited.set(true);
+        pending_queue_state_revision.with_mut(|revision| *revision += 1);
+    });
+
+    // The position in it moves every second of playback: no look at the queue's contents,
+    // no copy, and (see the saver below) no rewrite of the queue file.
+    use_effect(move || {
+        if !*initial_load_done.read() {
+            return;
+        }
+        let index = *current_queue_index.read();
+        let progress = *current_song_progress.read();
+        let playing = *is_playing.read();
+        let Some((idx, secs)) = queue_state_position(&queue.peek(), index, progress, playing)
+        else {
+            return;
+        };
+        let moved = pending_queue_state_snapshot
+            .peek()
+            .as_ref()
+            .is_some_and(|p| (p.current_queue_index, p.progress_secs) != (idx, secs));
+        if !moved {
+            return;
+        }
+        pending_queue_state_snapshot.with_mut(|snapshot| {
+            if let Some(p) = snapshot {
+                p.current_queue_index = idx;
+                p.progress_secs = secs;
+            }
+        });
         pending_queue_state_revision.with_mut(|revision| *revision += 1);
     });
 
     use_future(move || {
         async move {
             let mut flushed_revision = 0u64;
+            let watch = hooks::SignalWatch::new();
 
             loop {
+                watch
+                    .until(|| *pending_queue_state_revision.read() != flushed_revision)
+                    .await;
                 let pending_revision = *pending_queue_state_revision.read();
-                if pending_revision == flushed_revision {
-                    utils::sleep(std::time::Duration::from_millis(250)).await;
-                    continue;
-                }
 
                 utils::sleep(std::time::Duration::from_millis(
                     QUEUE_STATE_SAVE_DEBOUNCE_MS,
@@ -3364,14 +3516,30 @@ fn App() -> Element {
                 // A profile switch is running: it writes the outgoing queue
                 // itself, and this snapshot would land in the wrong profile.
                 if !*initial_load_done.peek() {
+                    pending_queue_is_edited.set(false);
                     flushed_revision = latest_revision;
                     continue;
                 }
 
-                let snapshot = pending_queue_state_snapshot.read().clone();
                 // Read at flush time: the path follows the active profile.
                 let path = queue_state_path.peek().clone();
-                persist_queue_state_snapshot(snapshot, path).await;
+                // The web build has one storage slot for everything.
+                if *pending_queue_is_edited.peek() || cfg!(target_arch = "wasm32") {
+                    pending_queue_is_edited.set(false);
+                    let snapshot = pending_queue_state_snapshot.read().clone();
+                    if !persist_queue_state_snapshot(snapshot, path).await {
+                        // Try the whole queue again with the next change.
+                        pending_queue_is_edited.set(true);
+                    }
+                } else {
+                    let position = pending_queue_state_snapshot
+                        .peek()
+                        .as_ref()
+                        .and_then(PersistedQueueState::position);
+                    if let Some(position) = position {
+                        persist_queue_position(position, path).await;
+                    }
+                }
                 flushed_revision = latest_revision;
             }
         }
@@ -3511,7 +3679,7 @@ fn App() -> Element {
                 );
 
                 if let Ok(Ok(loaded)) = lib_res {
-                    library.set(loaded.clone());
+                    library.set(loaded);
                 }
                 if let Ok(loaded) = cfg_res {
                     config.set(loaded.clone());
@@ -3954,6 +4122,7 @@ fn App() -> Element {
         last_server_playlist_key,
         pending_config_snapshot,
         pending_queue_state_snapshot,
+        pending_queue_is_edited,
         toast: components::toast::ToastState(toast_message),
         ui: profile_switch::UiResetSignals {
             current_route,
@@ -4586,12 +4755,24 @@ fn App() -> Element {
                                 on_play_album: move |id: String| {
                                     selected_album_id.set(id.clone());
 
-                                    let lib = library.peek();
-                                    let is_jelly = id.starts_with("jellyfin:");
-                                    let mut tracks: Vec<reader::Track> = if is_jelly {
-                                        lib.jellyfin_tracks.iter().filter(|t| t.album_id == id).cloned().collect()
-                                    } else {
-                                        lib.tracks.iter().filter(|t| t.album_id == id).cloned().collect()
+                                    // Server albums (Jellyfin, Subsonic, YouTube Music) all
+                                    // live in `jellyfin_tracks`, but only Jellyfin ids carry
+                                    // a "jellyfin:" prefix. Picking the store by that prefix
+                                    // sent a YouTube Music hero album to the local library:
+                                    // "Start listening" queued nothing. Look in both.
+                                    let mut tracks: Vec<reader::Track> = {
+                                        let lib = library.peek();
+                                        let server: Vec<reader::Track> = lib
+                                            .jellyfin_tracks
+                                            .iter()
+                                            .filter(|t| t.album_id == id)
+                                            .cloned()
+                                            .collect();
+                                        if server.is_empty() {
+                                            lib.tracks.iter().filter(|t| t.album_id == id).cloned().collect()
+                                        } else {
+                                            server
+                                        }
                                     };
 
                                     if !tracks.is_empty() {
@@ -5010,6 +5191,49 @@ async fn device_has_internet(
 }
 
 #[cfg(test)]
+mod edit_ack_filter_tests {
+    use super::{ANDROID_INPUT_FILTER, EDIT_ACK_FILTER};
+
+    fn assert_installs_edit_ack(script: &str) {
+        assert!(script.starts_with("<script>"), "must be a <script> block");
+        assert!(script.trim_end().ends_with("</script>"));
+        assert!(script.contains("function kzPatchEditAck(ip)"));
+        // The ack must not depend on requestAnimationFrame alone: a window that
+        // draws no frames would otherwise stall the VirtualDom (and playback).
+        assert!(script.contains("requestAnimationFrame(finish);"));
+        assert!(script.contains("setTimeout(finish, 250);"));
+        assert!(script.contains("finally"));
+        assert!(script.contains("self.markEditsFinished();"));
+        assert!(script.contains("set: function (v) { current = v; patch(v); }"));
+    }
+
+    #[test]
+    fn desktop_head_acks_edits_without_a_frame() {
+        assert_installs_edit_ack(EDIT_ACK_FILTER);
+        assert!(EDIT_ACK_FILTER.contains("function patch(ip) { kzPatchEditAck(ip); }"));
+    }
+
+    #[test]
+    fn hidden_page_applies_edits_without_waiting_for_frame_or_timer() {
+        for script in [EDIT_ACK_FILTER, ANDROID_INPUT_FILTER] {
+            let hidden = script
+                .find("if (document.visibilityState === \"hidden\") {")
+                .expect("hidden branch");
+            assert!(hidden < script.find("requestAnimationFrame(finish);").unwrap());
+        }
+    }
+
+    #[test]
+    fn android_head_keeps_touch_filter_and_acks_edits() {
+        assert_installs_edit_ack(ANDROID_INPUT_FILTER);
+        assert!(
+            ANDROID_INPUT_FILTER.contains("ip.__kzAsyncTouch = true;\n    kzPatchEditAck(ip);")
+        );
+        assert!(ANDROID_INPUT_FILTER.contains("stopImmediatePropagation"));
+    }
+}
+
+#[cfg(test)]
 mod webview2_args_tests {
     use super::webview2_args_for;
 
@@ -5315,6 +5539,13 @@ mod queue_state_position_tests {
         assert_eq!(restored.queue.len(), 2);
         assert_eq!(restored.current_queue_index, 1);
         assert_eq!(restored.progress_secs, 40);
+    }
+
+    #[test]
+    fn worker_threads_are_capped() {
+        assert_eq!(worker_threads(1), 2);
+        assert_eq!(worker_threads(4), 4);
+        assert_eq!(worker_threads(24), 4);
     }
 
     #[test]

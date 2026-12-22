@@ -1,9 +1,11 @@
+pub mod app_dirs;
 pub mod atomic;
 pub mod audiobook;
 pub mod podcast;
 pub mod spoken;
 pub mod replay_gain;
 
+pub use app_dirs::app_dirs;
 pub use replay_gain::{ReplayGainInfo, ReplayGainMode, ReplayGainSettings, album_context};
 pub mod plays;
 pub mod profiles;

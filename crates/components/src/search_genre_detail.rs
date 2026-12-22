@@ -249,7 +249,7 @@ pub fn SearchGenreDetail(
                                          active_menu_index.set(None);
                                          if std::fs::remove_file(&track_delete.path).is_ok() {
                                              library.write().remove_track(&track_delete.path);
-                                             let lib_path = directories::ProjectDirs::from("com", "temidaradev", "kopuz")
+                                             let lib_path = config::app_dirs()
                                                  .map(|d| d.config_dir().join("library.json"))
                                                  .unwrap_or_else(|| std::path::PathBuf::from("./config/library.json"));
                                              let _ = library.read().save(&lib_path);

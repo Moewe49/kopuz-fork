@@ -53,14 +53,31 @@ const MIN_MIX_LEN: usize = 8;
 /// Tracks kept per mix.
 pub const MIX_LEN: usize = 30;
 
+/// Which recipe a mix was made by, and with it what its name means.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MixKind {
+    /// One corner of the listener's taste, named after artists or a style.
+    #[default]
+    Direction,
+    /// Today's blend of known songs and new ones.
+    Daily,
+    /// One genre; `name` is its label from [`crate::genres`].
+    Genre,
+    /// Only artists the listener has never played.
+    NewArtists,
+}
+
 /// One generated mix, as persisted between launches.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Mix {
     /// Stable across regenerations with the same anchor, so the UI can keep a
     /// tile in place instead of reshuffling the shelf under the cursor.
     pub id: String,
-    /// What the listener sees. Built from the artists inside, not from a genre.
+    /// What the listener sees, before translation. See [`MixKind`].
     pub name: String,
+    /// Missing in sets from before there was more than one kind.
+    #[serde(default)]
+    pub kind: MixKind,
     // No cover field: the thumbnail is already encoded in the first track's
     // path, and every surface in the app decodes it the same way through
     // `utils::jellyfin_image`. Storing a second copy here would duplicate that
@@ -100,7 +117,14 @@ pub struct MixSet {
     /// instead of showing them until the daily refresh.
     #[serde(default)]
     pub source: String,
+    /// The [`RECIPE`] this set was built by, 0 for sets from before the field
+    /// existed. An update that adds mixes should not take a day to show them.
+    #[serde(default)]
+    pub recipe: u8,
 }
+
+/// Bumped when the shelf is composed differently.
+pub const RECIPE: u8 = 1;
 
 /// What a device should do about its mixes when it starts.
 ///
@@ -226,7 +250,7 @@ impl MixSet {
     /// [`reader::vectors::FEATURE_VERSION`] when there are vectors, 0 when
     /// there are none. A mismatch means these mixes describe different data.
     pub fn is_stale(&self, now_secs: u64, vectors_version: u8) -> bool {
-        if self.feature_version != vectors_version {
+        if self.feature_version != vectors_version || self.recipe != RECIPE {
             return true;
         }
         // 0 means never generated, and must not be read as "just now" — which
@@ -339,6 +363,11 @@ fn name_for(tracks: &[Track], taken: &HashSet<String>) -> String {
     }
 }
 
+/// A hash of `id` that differs from day to day.
+pub(crate) fn day_hash(id: &str, day: u64) -> u64 {
+    mix64(hash_str(id) ^ day)
+}
+
 /// Pick the radios that represent genuinely different directions and turn them
 /// into mixes.
 ///
@@ -399,6 +428,7 @@ pub fn distinct_mixes_excluding(
             Mix {
                 id: format!("mix:{anchor}"),
                 name,
+                kind: MixKind::Direction,
                 tracks,
             },
         ));
@@ -439,7 +469,7 @@ pub fn pick_anchors(plays: &[(String, u64)], likes: &[String], day_seed: u64) ->
     }
     let mut drawn: Vec<(u64, &String)> = likes
         .iter()
-        .map(|id| (mix64(hash_str(id) ^ day_seed), id))
+        .map(|id| (day_hash(id, day_seed), id))
         .collect();
     drawn.sort();
     for (_, id) in drawn.into_iter().take(LIKED_ANCHORS) {
@@ -491,23 +521,20 @@ async fn fetch_radio(anchor: String, cookies: String) -> Option<(String, Vec<Tra
     }
 }
 
-/// Build the mix shelf from the listener's anchors.
+/// Fetch the radios of `anchor_ids` that `into` does not hold yet.
 ///
-/// `anchor_ids` are YouTube video ids in priority order — the caller owns the
-/// history, this owns the fetching. `exclude` holds track keys not to offer
-/// (likes, recent plays). Radios are fetched [`FETCH_BATCH`] at a time, each
-/// started [`REQUEST_SPACING`] after the last, and a failed radio is just
-/// skipped. `now_secs` is passed in rather than read from the clock so the
-/// result is reproducible in a test.
-pub async fn generate(
+/// Radios are fetched [`FETCH_BATCH`] at a time, each started
+/// [`REQUEST_SPACING`] after the last, and a failed radio is just skipped.
+pub(crate) async fn fetch_radios(
     anchor_ids: &[String],
     cookies: &str,
-    now_secs: u64,
-    exclude: &HashSet<String>,
-) -> MixSet {
-    let mut candidates: Vec<(String, Vec<Track>)> = Vec::new();
-    let anchors: Vec<&String> = anchor_ids.iter().take(ANCHORS_TRIED).collect();
-    for batch in anchors.chunks(FETCH_BATCH) {
+    into: &mut HashMap<String, Vec<Track>>,
+) {
+    let missing: Vec<&String> = anchor_ids
+        .iter()
+        .filter(|id| !into.contains_key(*id))
+        .collect();
+    for batch in missing.chunks(FETCH_BATCH) {
         let mut handles = Vec::new();
         for anchor in batch {
             handles.push(tokio::spawn(fetch_radio(
@@ -516,23 +543,11 @@ pub async fn generate(
             )));
             tokio::time::sleep(REQUEST_SPACING).await;
         }
-        // Joined in spawn order, so candidates keep the caller's priority.
         for handle in handles {
-            if let Ok(Some(radio)) = handle.await {
-                candidates.push(radio);
+            if let Ok(Some((anchor, tracks))) = handle.await {
+                into.insert(anchor, tracks);
             }
         }
-    }
-    MixSet {
-        mixes: distinct_mixes_excluding(&candidates, exclude),
-        generated: now_secs,
-        // Built from radios, not from audio: anything analysed later should
-        // supersede this rather than wait out the refresh interval.
-        feature_version: 0,
-        // Built here, so no relay version. A device that receives a set
-        // stamps this itself from what the relay reported.
-        relay_version: 0,
-        source: String::new(),
     }
 }
 
@@ -586,7 +601,13 @@ fn style_name(centroid: &[f32], taken: &HashSet<String>) -> String {
     });
     for (index, _) in ranked.iter().take(12) {
         let sub = reader::styles::subgenre(*index);
-        if sub.is_empty() || taken.contains(&sub.to_lowercase()) {
+        // A style that names a country is a claim about where the music is
+        // from, which cannot be heard. Glossy western pop scores high on
+        // "K-pop", and mixes without one Korean artist were titled that.
+        if sub.is_empty()
+            || reader::styles::is_origin(sub)
+            || taken.contains(&sub.to_lowercase())
+        {
             continue;
         }
         return sub.to_string();
@@ -626,6 +647,7 @@ pub fn from_vectors(
             feature_version: reader::vectors::FEATURE_VERSION,
             relay_version: 0,
             source: String::new(),
+            recipe: RECIPE,
         };
     }
 
@@ -684,6 +706,7 @@ pub fn from_vectors(
             // identity across a regeneration that finds the same direction.
             id: format!("mix:{}", ids[lead]),
             name,
+            kind: MixKind::Direction,
             tracks,
         });
     }
@@ -694,12 +717,13 @@ pub fn from_vectors(
         feature_version: reader::vectors::FEATURE_VERSION,
         relay_version: 0,
         source: String::new(),
+        recipe: RECIPE,
     }
 }
 
 /// Identity of a song across uploads: artist and title, stripped of the
 /// decoration that differs between a topic channel and a music video.
-fn song_key(artist: &str, title: &str) -> String {
+pub(crate) fn song_key(artist: &str, title: &str) -> String {
     let clean = |s: &str| -> String {
         let lower = s.to_lowercase();
         // Cut the bracketed suffixes an upload adds — "(Official Music
@@ -729,7 +753,7 @@ fn song_key(artist: &str, title: &str) -> String {
 /// expects it. Building the path without it — which is what this did — leaves
 /// every tile and every row as a grey placeholder, since that is where the
 /// artwork is decoded from.
-fn track_from(id: &str, artist: &str, title: &str, cover: &str) -> Track {
+pub fn track_from(id: &str, artist: &str, title: &str, cover: &str) -> Track {
     let path = if cover.is_empty() {
         format!("{}:{id}", crate::ytmusic::SOURCE_PREFIX)
     } else {
@@ -1053,6 +1077,7 @@ mod tests {
         MixSet {
             mixes: vec![Mix {
                 id: "m".into(),
+                kind: MixKind::Direction,
                 name: "Shoegaze".into(),
                 tracks: Vec::new(),
             }],
@@ -1060,6 +1085,7 @@ mod tests {
             feature_version,
             relay_version,
             source: String::new(),
+            recipe: RECIPE,
         }
     }
 
@@ -1207,6 +1233,7 @@ mod tests {
             feature_version: 2,
             relay_version: 0,
             source: String::new(),
+            recipe: RECIPE,
         };
         assert!(!should_publish(&empty_measured, 2, true));
     }
@@ -1285,6 +1312,7 @@ mod tests {
         let just_made = MixSet {
             mixes: vec![Mix {
                 id: "mix:a".into(),
+                kind: MixKind::Direction,
                 name: "A".into(),
                 tracks: radio(0, 10, "A"),
             }],
@@ -1292,6 +1320,7 @@ mod tests {
             feature_version: 1,
             relay_version: 0,
             source: String::new(),
+            recipe: RECIPE,
         };
         assert!(
             just_made.is_stale(1_000_001, 2),
@@ -1311,6 +1340,7 @@ mod tests {
         let from_radio = MixSet {
             mixes: vec![Mix {
                 id: "mix:a".into(),
+                kind: MixKind::Direction,
                 name: "A".into(),
                 tracks: radio(0, 10, "A"),
             }],
@@ -1318,6 +1348,7 @@ mod tests {
             feature_version: 0,
             relay_version: 0,
             source: String::new(),
+            recipe: RECIPE,
         };
         assert!(
             !from_radio.is_stale(1_000_001, 0),
@@ -1340,6 +1371,7 @@ mod tests {
             feature_version: reader::vectors::FEATURE_VERSION,
             relay_version: 0,
             source: String::new(),
+            recipe: RECIPE,
         };
         assert_eq!(original.mixes.len(), 2);
 
@@ -1369,6 +1401,7 @@ mod tests {
             feature_version: 0,
             relay_version: 0,
             source: String::new(),
+            recipe: RECIPE,
         };
         assert!(
             !empty.is_stale(1_000_000 + RETRY_SECS - 1, 0),
@@ -1387,6 +1420,7 @@ mod tests {
         let fresh = MixSet {
             mixes: vec![Mix {
                 id: "mix:a".into(),
+                kind: MixKind::Direction,
                 name: "A".into(),
                 tracks: radio(0, 10, "A"),
             }],
@@ -1394,6 +1428,7 @@ mod tests {
             feature_version: reader::vectors::FEATURE_VERSION,
             relay_version: 0,
             source: String::new(),
+            recipe: RECIPE,
         };
         let v = reader::vectors::FEATURE_VERSION;
         assert!(!fresh.is_stale(1_000_000 + REFRESH_SECS - 1, v));

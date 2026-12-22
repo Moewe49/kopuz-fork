@@ -131,7 +131,7 @@ pub async fn resolve(video_id: &str, cookies: Option<&str>) -> Result<YtStreamIn
     let decipher_first = cookies.is_some() && tier_memo::decipher_first(tier);
     if decipher_first && decipher::solver_ready() {
         match decipher_attempt(video_id, cookies, uid.as_deref()).await {
-            DecipherOutcome::Premium(info) => return Ok(info),
+            DecipherOutcome::Full(info) => return Ok(info),
             DecipherOutcome::NonPremium(info) => decipher_fallback = Some(info),
             DecipherOutcome::Failed => {}
         }
@@ -139,9 +139,10 @@ pub async fn resolve(video_id: &str, cookies: Option<&str>) -> Result<YtStreamIn
 
     if let Some(info) = try_visionos(video_id).await {
         if let (Some(u), Some(c)) = (uid.as_deref(), cookies)
-            && tier_memo::needs_probe(tier) {
-                spawn_tier_probe(u, video_id, c);
-            }
+            && tier_memo::needs_probe(tier)
+        {
+            spawn_tier_probe(u, video_id, c);
+        }
         return Ok(info);
     }
 
@@ -150,7 +151,7 @@ pub async fn resolve(video_id: &str, cookies: Option<&str>) -> Result<YtStreamIn
     // stream (or the linear-read non-Premium fallback) may be all that is left.
     if !decipher_first && cookies.is_some() && decipher::solver_ready() {
         match decipher_attempt(video_id, cookies, uid.as_deref()).await {
-            DecipherOutcome::Premium(info) => return Ok(info),
+            DecipherOutcome::Full(info) => return Ok(info),
             DecipherOutcome::NonPremium(info) => decipher_fallback = Some(info),
             DecipherOutcome::Failed => {}
         }
@@ -296,7 +297,9 @@ pub async fn resolve(video_id: &str, cookies: Option<&str>) -> Result<YtStreamIn
 }
 
 enum DecipherOutcome {
-    Premium(YtStreamInfo),
+    /// A stream that serves the whole file: Premium, or non-Premium with an
+    /// accepted GVS PO token.
+    Full(YtStreamInfo),
     NonPremium(YtStreamInfo),
     Failed,
 }
@@ -313,11 +316,16 @@ async fn decipher_attempt(
             if let Some(u) = uid {
                 tier_memo::remember_tier(u, true);
             }
-            DecipherOutcome::Premium(info)
+            DecipherOutcome::Full(info)
         }
         Ok(info) => {
             if let Some(u) = uid {
                 tier_memo::remember_tier(u, false);
+            }
+            // With an accepted GVS PO token the stream serves the whole file
+            // (seekable, cacheable) — see `gvs_pot`.
+            if let Some(full) = super::gvs_pot::upgrade(video_id, &info).await {
+                return DecipherOutcome::Full(full);
             }
             tracing::warn!(
                 "[yt-player] {video_id} signed-in but non-Premium (itag={:?}) — needs a content pot, trying ANDROID_VR",
@@ -393,6 +401,23 @@ pub async fn prewarm_resolver(cookies: Option<String>) {
     }
 }
 
+/// True when googlevideo refuses a byte range at the very end of the stream.
+///
+/// Measured 2026-12-12: for minutes at a time, VISIONOS URLs served only the
+/// first ~1 MB and 403'd everything deeper — hour-long sets and 3-minute songs
+/// alike, and re-resolving yielded another such URL. Minutes later the same
+/// videos served every range again. The range reader reads the Matroska Cues
+/// at the end before the first note, so every track in the queue was skipped.
+/// One 1-byte request per resolve catches that; a probe that fails for any
+/// other reason (network, timeout) does not reject the URL.
+async fn tail_unreachable(info: &YtStreamInfo) -> bool {
+    let Some(len) = info.content_length.filter(|&l| l > 0) else {
+        return false;
+    };
+    super::gvs_pot::probe_tail(&info.url, &info.user_agent, len).await
+        == super::gvs_pot::TailProbe::Refused
+}
+
 /// VISIONOS: the cheapest thing that works. `None` on any failure.
 async fn try_visionos(video_id: &str) -> Option<YtStreamInfo> {
     // Cheapest thing that works, and the only one measured to
@@ -432,6 +457,12 @@ async fn try_visionos(video_id: &str) -> Option<YtStreamInfo> {
     {
         Ok(json) if PlayabilityStatus::from_response(&json) == PlayabilityStatus::Ok => {
             if let Some(info) = pick_plain_format(&json, VISIONOS) {
+                if tail_unreachable(&info).await {
+                    tracing::warn!(
+                        "[yt-player] {video_id} VISIONOS URL refuses the end of the file — trying the next client"
+                    );
+                    return None;
+                }
                 return Some(info);
             }
             tracing::warn!("[yt-player] {video_id} VISIONOS: no plain audio format");

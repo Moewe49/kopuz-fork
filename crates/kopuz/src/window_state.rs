@@ -42,7 +42,7 @@ pub fn initial_size(cfg: &config::AppConfig) -> (f64, f64) {
 }
 
 fn config_file() -> Option<std::path::PathBuf> {
-    directories::ProjectDirs::from("com", "temidaradev", "kopuz")
+    config::app_dirs()
         .map(|d| d.config_dir().join("config.json"))
 }
 

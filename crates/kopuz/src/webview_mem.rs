@@ -3,6 +3,9 @@
 //! * The main window's WebView asks for the low memory target while the window
 //!   is hidden in the tray or minimized (Microsoft's recommended pattern; scripts
 //!   and playback keep running, the engine drops caches / pages out).
+//! * A little later it is told that it is out of sight (`IsVisible = false`):
+//!   WebView2 does not notice by itself and would keep composing frames. The
+//!   page turns `hidden`, scripts keep running.
 //! * The main WebView2 environment is handed to the PoToken minter so it joins
 //!   the app's browser + GPU processes instead of starting a second full
 //!   WebView2 instance (~230 MB measured).
@@ -20,15 +23,18 @@ mod imp {
     use std::time::Instant;
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
-        ICoreWebView2, ICoreWebView2_19, ICoreWebView2Environment,
+        COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC, ICoreWebView2, ICoreWebView2_19, ICoreWebView2Controller, ICoreWebView2Environment,
     };
     use windows_core::Interface;
 
     struct Main {
         core: ICoreWebView2,
+        controller: ICoreWebView2Controller,
         env: ICoreWebView2Environment,
         window: Arc<Window>,
         tracker: HiddenTracker,
+        /// What the controller was last told.
+        shown: bool,
     }
 
     thread_local! {
@@ -39,9 +45,11 @@ mod imp {
         MAIN.with(|m| {
             *m.borrow_mut() = Some(Main {
                 core: webview.webview(),
+                controller: webview.controller(),
                 env: webview.environment(),
                 window,
                 tracker: HiddenTracker::default(),
+                shown: true,
             });
         });
     }
@@ -89,12 +97,39 @@ mod imp {
                 return;
             };
             let visible = main.window.is_visible() && !main.window.is_minimized();
-            if let Some(low) = main.tracker.step(visible, Instant::now()) {
+            utils::ui_visibility::set(visible);
+            let now = Instant::now();
+            if let Some(low) = main.tracker.step(visible, now) {
                 tracing::info!(
                     "[webview-mem] main window memory target: {}",
                     if low { "low" } else { "normal" }
                 );
                 set_low_core(&main.core, low);
+                // Give the engine until the next tick to free its GPU memory
+                // before the page may go off.
+                if low {
+                    return;
+                }
+            }
+            // Runs for every event, so a restore shows the page in the same
+            // loop iteration.
+            let shown = main.tracker.page_shown(now);
+            if shown != main.shown {
+                main.shown = shown;
+                // SAFETY: the controller is a live COM interface of the main
+                // window's WebView, used on the thread that created it.
+                if let Err(e) = unsafe { main.controller.SetIsVisible(shown) } {
+                    tracing::debug!("[webview-mem] SetIsVisible failed: {e}");
+                } else if shown && main.window.is_focused() {
+                    // The window took focus before this ran, while the page was
+                    // still invisible, so WebView2 may not have taken it over:
+                    // keyboard shortcuts would wait for a click.
+                    // SAFETY: as above.
+                    let _ = unsafe {
+                        main.controller
+                            .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC)
+                    };
+                }
             }
         });
     }

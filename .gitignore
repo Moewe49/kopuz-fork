@@ -31,3 +31,9 @@ pr_comments.txt
 # Python bytecode (android-src patch scripts)
 __pycache__/
 *.pyc
+
+# scripts/measure working files
+scripts/measure/prof-seeded/
+scripts/measure/run-*/
+scripts/measure/media/
+scripts/measure/res-*.txt

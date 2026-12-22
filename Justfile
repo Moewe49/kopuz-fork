@@ -34,10 +34,14 @@ android_src := "android-src"
 android_release_base := "target/dx/kopuz/release/android/app/app/src/main"
 # Gradle app-module dir (where build.gradle lives) — target of the signing patch.
 android_module := "target/dx/kopuz/release/android/app/app"
+# `release` = R8 + resource shrinking, not debuggable. Same key and package as the
+# `debug` variant, so either one installs over the other. If R8 ever breaks
+# something: `KOPUZ_ANDROID_VARIANT=debug just android-patch`.
+android_variant := env_var_or_default("KOPUZ_ANDROID_VARIANT", "release")
 ios_app_path := "target/dx/kopuz/release/ios/kopuz.app"
 ios_ipa_dir := "target/ipa"
 
-# Build the Android app (debug runtime), patch in our Kotlin sources + manifest, assemble APK.
+# Build the Android app, patch in our Kotlin sources + manifest, assemble and check the APK.
 android-patch:
     @echo "Building Android project (dx)..."
     # Explicit arm64 target: without --target, dx defaults to x86_64-linux-android
@@ -60,18 +64,23 @@ android-patch:
     python3 {{android_src}}/patch_webview_client.py {{android_release_base}}/kotlin
     @echo "Patching manifest and icons..."
     python3 {{android_src}}/patch_manifest.py {{android_release_base}}/AndroidManifest.xml
-    # Pin debug signing to a STABLE committed keystore. `assembleDebug` otherwise
+    # Pin signing to a STABLE committed keystore. Gradle otherwise
     # signs with a per-runner debug key that CI regenerates every build, so each
     # release APK had a different signature and could never update in place (the
     # in-app updater + any sideload failed with INSTALL_FAILED_UPDATE_INCOMPATIBLE).
     # Dropping the keystore at $HOME/.android didn't take (AGP looks elsewhere on the
     # runner), so we inject the signingConfig explicitly with an absolute keystore.
-    @echo "Pinning debug signing to the committed keystore..."
+    @echo "Pinning signing to the committed keystore, configuring the release variant..."
     cp {{android_src}}/debug.keystore {{android_module}}/kopuz-debug.keystore
     python3 {{android_src}}/patch_signing.py {{android_module}}
     @echo "Building APK..."
-    cd target/dx/kopuz/release/android/app && ./gradlew assembleDebug
-    @echo "Done. APK under target/dx/kopuz/release/android/app/app/build/outputs/apk/debug/"
+    # dx already ran assembleDebug itself; drop its APK so only ours is left.
+    rm -rf {{android_module}}/build/outputs/apk
+    cd target/dx/kopuz/release/android/app && ./gradlew {{ if android_variant == "debug" { "assembleDebug" } else { "assembleRelease" } }}
+    # Refuse an APK that could not update an installed one (other key or package) or
+    # whose classes R8 stripped although Rust looks them up by name.
+    python3 {{android_src}}/verify_apk.py {{ if android_variant == "debug" { "--allow-debuggable" } else { "" } }} {{android_module}}/build/outputs/apk/{{android_variant}}/*.apk
+    @echo "Done. APK under {{android_module}}/build/outputs/apk/{{android_variant}}/"
 
 ios-build-sim:
     dx build --ios --package kopuz --release

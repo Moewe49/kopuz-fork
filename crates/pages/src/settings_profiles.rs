@@ -52,7 +52,7 @@ fn error_text(e: &ProfileError) -> String {
 /// the delete retries for a few seconds while WebView2 lets go of its files.
 #[cfg(not(target_arch = "wasm32"))]
 fn remove_login_dir_in_background(profile_id: String) {
-    let Some(dirs) = directories::ProjectDirs::from("com", "temidaradev", "kopuz") else {
+    let Some(dirs) = config::app_dirs() else {
         return;
     };
     let base = dirs.cache_dir().to_path_buf();

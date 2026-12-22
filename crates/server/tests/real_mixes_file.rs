@@ -9,7 +9,7 @@
 //! Skipped when there is no such file, so it is inert in CI and on a fresh
 //! checkout. Point it somewhere explicitly with `KOPUZ_MIXES_FILE`.
 
-use server::mixes::{MixAction, MixSet, decide};
+use server::mixes::{MixAction, MixSet, RECIPE, decide};
 
 fn on_disk() -> Option<std::path::PathBuf> {
     if let Ok(explicit) = std::env::var("KOPUZ_MIXES_FILE") {
@@ -47,12 +47,32 @@ fn a_mix_set_written_before_this_change_still_loads() {
     // has a relay configured and has run since; what matters is that the field
     // round-trips, which the parse above already proved.
 
-    // The device that wrote this has vectors, so it authors: it rebuilds
-    // locally and never reads from the relay, whatever the relay holds.
+    // The device that wrote this, as it was set up: with vectors it authors
+    // and the relay does not matter; without them (audio analysis off) it
+    // built a radio set itself, which only happens with no relay to ask.
+    let author = set.feature_version;
+    let relay = author != 0;
+
+    // Composed by an older recipe: rebuilt right after the update, however
+    // fresh it is, instead of showing the old shelf for another day.
+    if set.recipe != RECIPE {
+        assert_eq!(
+            decide(&set, set.generated + 60, author, relay),
+            MixAction::Build,
+            "an update that changes the recipe must rebuild the shelf"
+        );
+    }
+    let set = MixSet {
+        recipe: RECIPE,
+        ..set
+    };
+
+    // Fresh and of the current recipe: the device that wrote it rebuilds
+    // nothing, and an authoring one never reads from the relay.
     assert_eq!(
-        decide(&set, set.generated + 60, set.feature_version, true),
+        decide(&set, set.generated + 60, author, relay),
         MixAction::Keep,
-        "fresh, and this device authors — nothing to do"
+        "fresh, and written by this device — nothing to do"
     );
 
     // The same file, read by a phone: no vectors, so it asks rather than
