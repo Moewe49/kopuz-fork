@@ -1,3 +1,45 @@
+# HANDOFF - W1: WebView-Ressourcen + Tray-Menue (2026-12-22)
+
+Branch `perf/webview-resources` (Basis feat/genre-mixes-light e571132a). Gemessen auf dem Framework-Laptop, Release-exe alt/neu GLEICHZEITIG,
+2 Runden a 40 s, 800 Titel mit Covern, Bibliothek + Warteschlange offen: `scripts/measure/breakdown.py` (Kopf erklaert alles), Lyrics je 1 Lauf a 15 s.
+
+| ID | Ziel | Dateien | Status | Abnahme |
+|----|------|---------|--------|---------|
+| T1 | Tray-Menue ging gar nicht (auch "Beenden"): tray-icon und Fenstermenue teilen sich muda, das nur den ERSTEN Event-Handler behaelt -> Klicks kommen als MudaMenuEvent an | kopuz/src/desktop_shell.rs | fertig | t_tray.py: alt reagiert kein Eintrag, neu alle 6 (WM_COMMAND an das Tray-Fenster) |
+| W1a | Versteckt/minimiert: nach 10 s Speicherziel low, nach 15 s `IsVisible=false` (WebView2 merkt es nicht selbst, Seite blieb "visible") | kopuz/src/{webview_mem,mem_policy}.rs | fertig | t_advance.py, t_long.py: Titelwechsel weiter alle 10,0 s |
+| W1b | Edit-Ack auf versteckter Seite sofort (dort sind Timer auf 1/s gedrosselt) | kopuz/src/main.rs edit_ack_js! | fertig | cargo test -p kopuz edit_ack |
+| W1c | Lyrics: keine rAF-Schleife bei Pause, keine evals bei verstecktem Fenster | components/src/lyrics_view.rs, utils/src/ui_visibility.rs | fertig | t_lyrics.py |
+
+| Zustand | WebView-CPU ms/s alt -> neu | privates Working Set MB | reserviert (privat) MB |
+|---|---|---|---|
+| Leerlauf | 6,4 -> 6,8 | 128 -> 127 | 312 -> 311 |
+| Spielt | 16,4 -> 20,7 (Rauschen: 14-19 / 18-24) | 124 -> 123 | 343 -> 346 |
+| Pause | 4,7 -> 4,1 | 124 -> 124 | 314 -> 314 |
+| Pause, minimiert | 6,6 -> 6,1 | 13 -> 13 | 255 -> 203 (alt schwankt) |
+| Spielt, minimiert | 23,4 -> 13,7 (Rauschen: 13-34 / 6-22); Renderer 7,4 -> 2,5, GPU 1,8 -> 0 | 36 -> 25 | 201 -> 203 |
+| Wort-Lyrics, Pause | 91 -> 4 | 142 -> 136 | 328 -> 321 |
+| Wort-Lyrics, spielt, minimiert | 161 -> 6 | 132 -> 99 | 325 -> 206 |
+
+Je Prozess (Leerlauf, sichtbar; reserviert / privates Working Set MB): Browser 33/24, GPU 194/43, Renderer 59/45, Netzwerk 12/7, Storage 7/3, Crashpad 3/2.
+Kein ueberfluessiger Prozess im lokalen Betrieb. Renderer: 1,3 MB JS-Heap, 3200 Knoten; 800er-Listen sind virtualisiert; Layout 1/s nur beim Abspielen.
+
+Verworfen:
+- `IsVisible=false` SOFORT beim Verstecken: GPU gibt dann nichts mehr frei (195 statt 95 MB reserviert). Reihenfolge low -> unsichtbar ist wichtig.
+- 11 Flag-Varianten (je 1 kurzer Lauf, `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` ERGAENZT die App-Argumente): keine senkt das private Working Set
+  erkennbar. in-process-gpu und NetworkServiceInProcess2 sparen nur je 1 Prozess, disable-gpu-compositing senkt nur den reservierten Speicher (315 -> 198).
+- TrySuspend (nicht getestet, nur Ueberlegung): haelt JS an, dann fehlt der Edit-Ack und der naechste Titel startet nicht.
+
+Falle: `cargo build` buendelt keine CSS-Dateien (das macht dx) -> ohne `--css` misst man eine unformatierte Seite.
+
+Offen:
+- Nicht gemessen: Minter-WebView (youtube.com), Login-WebView, EcoQoS, GPU aus vs. an auf diesem Stand (alte Werte: F1/F2 unten).
+- Kleine Listen-Cover werden mit 400x400 geladen (31 Bilder = 5 Mpx); der Groessen-Parameter `s=` wird vom artwork-Protokoll ignoriert.
+- Wort-Lyrics sichtbar beim Abspielen: ~175 ms/s; Begrenzen auf 30 Bilder/s waere der naechste Hebel.
+- Android: nicht gemessen (kein adb/Geraet am Laptop). Aus dem Code: YtRefresh und PotMinter behalten ihre YouTube-Seite dauerhaft, ohne Abbau im
+  Leerlauf (Desktop baut den Minter nach 15 min ab).
+
+---
+
 # HANDOFF - Genre-/Daily-Mixes + kleinere exe + weniger CPU (2026-12-21)
 
 Worktree F:/kopuz-build/merge (detached, NICHT committet, alles gestaged; Branch fehlt noch), Basis
@@ -13,7 +55,7 @@ Ziel des Nutzers: Mixes nach Genre + Daily Mix statt falscher "K-Pop"-Titel; App
 | R1 | Desktop-Laufzeit: SignalWatch statt 250-ms-Polling, Player-Tick 4 s im Leerlauf, Queue-Position statt ganzer Queue speichern, Decoder-Warten 100 ms/1 s, Audio-Ausgabe zu im Leerlauf, max. 4 tokio-Worker | hooks/src/{signal_watch,use_player_task}.rs, kopuz/src/{main,queue_state}.rs, player/src/player.rs | Laptop-Agent | fertig | Messung unten |
 | A1 | Android: Engine schlaeft statt 120-ms-Poll (exo_idle), kein 200-ms-Heartbeat, Positions-Tick 1,5 s wenn App verdeckt, YtRefresh ohne Bilder/nur bei Bedarf, Release-Variante (R8) mit GLEICHEM Schluessel + verify_apk.py | hooks/src/{android_exo,exo_idle}.rs, player/src/systemint/android.rs, android-src/*, Justfile, workflows | Laptop-Agent | Rust: `cargo check --target aarch64-linux-android -p kopuz` ok; Kotlin/APK NICHT gebaut (kein SDK am PC) | CI mobile.yml + verify_apk.py; Geraetetest Pixel |
 | A2 | Merge mit Ping-Pong-Crossfade: Fade-Ticker 50/20 ms nur ab 5 s + Crossfade vor Songende bzw. waehrend Standby/Rampe, sonst 1 s, aus bei Crossfade 0; Seek setzt Ticker neu | PlaybackService.kt (scheduleFadeTick/armFadeTicker) | Claude | fertig, ungeprueft am Geraet | logcat `crossfade hand-over after N ms`, Uebergang ohne Luecke (scrcpy-WAV wie X1) |
-| W1 | WebView-Ressourcen senken (Hauptlast: ~193 MB privat, 7 Prozesse; App selbst nur ~12 MB) | crates/kopuz/src/main.rs (webview2_browser_args, Umgebung, Minter), desktop_shell.rs, server/src/ytmusic (Minter-/Decipher-WebViews), kopuz/assets/*.css, android-src (WebView) | Framework (Claude Sonnet) | offen | scripts/measure: alt/neu gleichzeitig, je 2 Runden; Aufschluesselung je WebView2-Prozess |
+| W1 | WebView-Ressourcen senken (Hauptlast: ~193 MB privat, 7 Prozesse; App selbst nur ~12 MB) | crates/kopuz/src/main.rs (webview2_browser_args, Umgebung, Minter), desktop_shell.rs, server/src/ytmusic (Minter-/Decipher-WebViews), kopuz/assets/*.css, android-src (WebView) | Framework (Claude Sonnet) | Windows Teil 1 fertig, Rest im W1-Abschnitt | scripts/measure: alt/neu gleichzeitig, je 2 Runden; Aufschluesselung je WebView2-Prozess |
 
 Tests (PC, Gesamtstand): 1385 bestanden, 0 fehlgeschlagen, 8 ignoriert (alle Lib/Bin/Integrationstests aller Crates + Doctests).
 
