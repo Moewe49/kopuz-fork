@@ -15,7 +15,6 @@ artist = アーティスト
 home = ホーム
 search = 検索
 favorites = お気に入り
-radio = ラジオ
 discover = 見つける
 logs = ログ
 activity = アクティビティ
@@ -401,19 +400,6 @@ lastfm_only = Last.fmのみ
 remove_cover = カバーを削除
 
 # Radio Page
-radio_filter_stations = ステーションをフィルタリング…
-radio_subtitle = ライブインターネットラジオストリームを聴く
-radio_no_stations_match = 検索に一致するステーションはありません
-radio_station_col = ステーション
-radio_description_col = 説明
-radio_streams_col = ストリーム
-radio_play = 再生
-radio_listen_moe_desc = アニメとK-Pop音楽を24時間年中無休で。
-radio_j1_desc = 日本の最新チャートヒットと名曲。
-radio_doujinstyle_desc = 同人音楽、ビデオゲームのサウンドトラックなど。
-radio_vocaloid_desc = 日本のボーカロイドヒット曲。何でも再生します！
-radio_asiadreamradio_desc = ジェイポップミュージックの中心 - ジェイポップ、ジェイロック、ジェイヒップホップ、ジェイジャズ、クラシック。
-radio_live_stream = ライブストリーム
 
 auto_check_updates = アップデートを自動確認
 update_available = アップデートがあります
@@ -423,16 +409,7 @@ view_release = リリースを見る
 volume_scroll_step = 音量スクロールステップ
 
 # Radio Registries
-radio_registry_url_placeholder = index.json への URL またはローカルパス
-add_radio_registry = ラジオレジストリを追加
-radio_default_registry = デフォルトレジストリ
 
-radio_registry_empty_path = レジストリパスを空にすることはできません
-radio_registry_exists = レジストリは既に存在します
-radio_registry_import_failed = レジストリのインポートに失敗しました: { $error }
-radio_registry_enable_failed = レジストリの有効化に失敗しました: { $error }
-radio_registries_active = { $enabled_count }/{ $total } アクティブ
-radio_registries_empty = レジストリが設定されていません
 offline_downloads = オフラインダウンロード
 download_quality = ダウンロード品質
 saving = 保存中...
@@ -882,3 +859,10 @@ search_loading = 検索中…
 
 skip_non_music = ミュージックビデオの音楽以外の部分（イントロ、寸劇など — データ: SponsorBlock）をスキップ
 ytdlp_skip_non_music = 音楽以外の部分（イントロ、寸劇など）をカット
+
+output_device = オーディオ出力
+output_system_default = システムのデフォルト
+output_not_connected = 未接続
+output_none_found = オーディオ出力が見つかりません
+output_switch_failed = オーディオ出力を切り替えられませんでした
+search_clear = 検索をクリア

@@ -1,5 +1,4 @@
 use components::playlist_modal::PlaylistModal;
-use components::search_bar::SearchBar;
 use components::search_genre_detail::SearchGenreDetail;
 use components::search_genres::SearchGenres;
 use components::search_results::SearchResults;
@@ -34,6 +33,12 @@ pub fn JellyfinSearch(
 ) -> Element {
     let data = use_search_data(library, search_query, config);
     let mut selected_genre = use_signal(|| None::<String>);
+    // The search bar stays visible above an open genre; typing there leaves the genre.
+    use_effect(move || {
+        if !search_query.read().trim().is_empty() && selected_genre.peek().is_some() {
+            selected_genre.set(None);
+        }
+    });
 
     let mut active_menu_track = use_signal(|| None::<std::path::PathBuf>);
     let mut active_menu_index = use_signal(|| None::<usize>);
@@ -88,7 +93,7 @@ pub fn JellyfinSearch(
 
     rsx! {
         div {
-            class: if is_modern { "px-6 pt-6 absolute inset-0 flex flex-col" } else { "p-8 absolute inset-0 flex flex-col" },
+            class: if is_modern { "px-6 pt-4 absolute inset-0 flex flex-col" } else { "px-8 pt-4 pb-8 absolute inset-0 flex flex-col" },
 
             if *show_playlist_modal.read() {
                 PlaylistModal {
@@ -233,8 +238,6 @@ pub fn JellyfinSearch(
                     selected_track_for_playlist,
                 }
             } else {
-                SearchBar { search_query: data.search_query }
-
                 // Visible feedback while a search is running (results below may
                 // still be the previous ones for a moment).
                 if !data.search_query.read().trim().is_empty()

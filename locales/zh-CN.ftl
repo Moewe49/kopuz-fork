@@ -15,7 +15,6 @@ artist = 艺术家
 home = 首页
 search = 搜索
 favorites = 收藏
-radio = 电台
 discover = 发现
 logs = 日志
 activity = 活动
@@ -401,19 +400,6 @@ lastfm_only = 仅限 Last.fm
 remove_cover = 移除封面
 
 # Radio Page
-radio_filter_stations = 过滤电台…
-radio_subtitle = 收听实时网络电台流
-radio_no_stations_match = 没有与您的搜索匹配的电台
-radio_station_col = 电台
-radio_description_col = 描述
-radio_streams_col = 流
-radio_play = 播放
-radio_listen_moe_desc = 动漫和韩国流行音乐，24/7。
-radio_j1_desc = 来自日本的当前热门歌曲和经典歌曲。
-radio_doujinstyle_desc = 同人音乐，视频游戏原声带等。
-radio_vocaloid_desc = 来自日本的Vocaloid热门歌曲。我们什么都播！
-radio_asiadreamradio_desc = J-Pop音乐的心脏 - J-Pop, J-Rock, J-HipHop, J-Jazz, 经典。
-radio_live_stream = 直播
 
 auto_check_updates = 自动检查更新
 update_available = 有可用更新
@@ -423,16 +409,7 @@ view_release = 查看发行版
 volume_scroll_step = 音量滚动步长
 
 # Radio Registries
-radio_registry_url_placeholder = 指向 index.json 的 URL 或本地路径
-add_radio_registry = 添加电台注册表
-radio_default_registry = 默认注册表
 
-radio_registry_empty_path = 注册表路径不能为空
-radio_registry_exists = 注册表已存在
-radio_registry_import_failed = 导入注册表失败: { $error }
-radio_registry_enable_failed = 启用注册表失败: { $error }
-radio_registries_active = { $enabled_count }/{ $total } 启用
-radio_registries_empty = 未配置注册表
 offline_downloads = 离线下载
 download_quality = 下载质量
 saving = 保存中...
@@ -882,3 +859,10 @@ search_loading = 正在搜索…
 
 skip_non_music = 跳过音乐视频中的非音乐部分（片头、小品 — 数据来源：SponsorBlock）
 ytdlp_skip_non_music = 剪掉非音乐部分（片头、小品）
+
+output_device = 音频输出
+output_system_default = 系统默认
+output_not_connected = 未连接
+output_none_found = 未找到音频输出设备
+output_switch_failed = 无法切换音频输出
+search_clear = 清除搜索

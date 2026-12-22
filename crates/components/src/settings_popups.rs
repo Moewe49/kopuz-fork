@@ -322,60 +322,6 @@ pub fn AddAccountPopup(on_result: EventHandler<Option<String>>) -> Element {
 }
 
 #[component]
-pub fn AddRegistryPopup(
-    registry_url: Signal<String>,
-    error: Signal<Option<String>>,
-    loading: Signal<bool>,
-    on_close: EventHandler<()>,
-    on_save: EventHandler<()>,
-) -> Element {
-    let url_placeholder = i18n::t("radio_registry_url_placeholder");
-    let cancel_text = i18n::t("cancel");
-    let save_text = i18n::t("save");
-
-    rsx! {
-        div {
-            class: "overlay",
-            onclick: move |_| { if !loading() { on_close.call(()) } },
-
-            div {
-                class: "popup",
-                role: "dialog",
-                "aria-modal": "true",
-                onclick: |e| e.stop_propagation(),
-
-                h2 { "{i18n::t(\"add_radio_registry\")}" }
-
-                if let Some(err) = error() {
-                    p { class: "error", "{err}" }
-                }
-
-                input {
-                    placeholder: "{url_placeholder}",
-                    value: "{registry_url()}",
-                    oninput: move |e| registry_url.set(e.value()),
-                    onkeydown: move |e| e.stop_propagation(),
-                    disabled: loading()
-                }
-
-                div { class: "actions",
-                    button {
-                        onclick: move |_| if !loading() { on_close.call(()) },
-                        disabled: loading(),
-                        "{cancel_text}"
-                    }
-                    button {
-                        onclick: move |_| if !loading() { on_save.call(()) },
-                        disabled: loading(),
-                        if loading() { "{i18n::t(\"saving\")}" } else { "{save_text}" }
-                    }
-                }
-            }
-        }
-    }
-}
-
-#[component]
 fn ServerServiceFields(
     server_service: Signal<MusicService>,
     server_url: Signal<String>,

@@ -15,7 +15,6 @@ artist = Wykonawca
 home = Strona Główna
 search = Szukaj
 favorites = Ulubione
-radio = Radio
 discover = Odkrywaj
 logs = Logi
 activity = Aktywność
@@ -401,19 +400,6 @@ lastfm_only = Tylko Last.fm
 remove_cover = Usuń okładkę
 
 # Radio Page
-radio_filter_stations = Filtruj stacje…
-radio_subtitle = Słuchaj na żywo stacji radiowych w internecie
-radio_no_stations_match = Żadna stacja nie pasuje do Twojego wyszukiwania
-radio_station_col = Stacja
-radio_description_col = Opis
-radio_streams_col = Strumienie
-radio_play = Odtwórz
-radio_listen_moe_desc = Muzyka z anime i koreański pop, 24/7.
-radio_j1_desc = Obecne hity i klasyczne piosenki z Japonii.
-radio_doujinstyle_desc = Muzyka doujin, ścieżki dźwiękowe z gier wideo i więcej.
-radio_vocaloid_desc = Hity Vocaloid z Japonii. Gramy wszystko!
-radio_asiadreamradio_desc = Serce muzyki J-Pop - J-Pop, J-Rock, J-HipHop, J-Jazz, klasyki.
-radio_live_stream = Transmisja na żywo
 
 auto_check_updates = Automatycznie sprawdzaj aktualizacje
 update_available = Dostępna aktualizacja
@@ -423,16 +409,7 @@ view_release = Zobacz wydanie
 volume_scroll_step = Krok przewijania głośności
 
 # Radio Registries
-radio_registry_url_placeholder = Adres URL lub ścieżka lokalna do index.json
-add_radio_registry = Dodaj Rejestr Radia
-radio_default_registry = Domyślny Rejestr
 
-radio_registry_empty_path = Ścieżka rejestru nie może być pusta
-radio_registry_exists = Rejestr już istnieje
-radio_registry_import_failed = Nie udało się zaimportować rejestru: { $error }
-radio_registry_enable_failed = Nie udało się włączyć rejestru: { $error }
-radio_registries_active = { $enabled_count }/{ $total } aktywne
-radio_registries_empty = Brak skonfigurowanych rejestrów
 offline_downloads = Pobrane offline
 download_quality = Jakość pobierania
 saving = Zapisywanie...
@@ -882,3 +859,10 @@ search_loading = Wyszukiwanie…
 
 skip_non_music = Pomijaj niemuzyczne fragmenty teledysków (intra, skecze — dane: SponsorBlock)
 ytdlp_skip_non_music = Wycinaj niemuzyczne fragmenty (intra, skecze)
+
+output_device = Wyjście audio
+output_system_default = Domyślne systemowe
+output_not_connected = Niepołączone
+output_none_found = Nie znaleziono wyjść audio
+output_switch_failed = Nie udało się zmienić wyjścia audio
+search_clear = Wyczyść wyszukiwanie

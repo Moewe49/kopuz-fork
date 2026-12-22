@@ -28,7 +28,7 @@ pub use android::{
     exo_play, exo_position, exo_prev, exo_replace_upcoming, exo_resume, exo_seek,
     exo_set_crossfade, exo_set_pause_at_end, exo_set_upcoming, exo_set_volume, exo_stop,
     exo_trim_upcoming_from, get_android_music_dir, get_files_dir, init, install_apk,
-    move_task_to_back, peek_exo_ui, request_permissions, set_background_handler, stop_session,
+    move_task_to_back, peek_exo_ui, request_permissions, set_background_handler, show_output_switcher, stop_session,
     take_back_pressed, take_exo_events, ui_visible, update_now_playing, wake_run_loop,
 };
 

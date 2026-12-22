@@ -30,26 +30,14 @@ pub enum FetchStrategy {
     LastFmOnly,
 }
 
-// Maybe host on the website?
-pub const DEFAULT_REGISTRY_URL: &str =
-    "https://raw.githubusercontent.com/Kopuz-org/kopuz/refs/heads/master/radio-registry/index.json";
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct RegistryEntry {
-    pub url: String,
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-    #[serde(default)]
-    pub is_default: bool,
+/// The audio output the user picked. The name is kept so the UI can still show it while the
+/// device is not connected.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct OutputDeviceChoice {
+    pub id: String,
+    pub name: String,
 }
 
-pub fn default_radio_registries() -> Vec<RegistryEntry> {
-    vec![RegistryEntry {
-        url: DEFAULT_REGISTRY_URL.to_string(),
-        enabled: true,
-        is_default: true,
-    }]
-}
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct YtdlpOptions {
     #[serde(default = "default_true")]
@@ -826,8 +814,9 @@ pub struct AppConfig {
     pub auto_fetch_covers: bool,
     #[serde(default)]
     pub cover_fetch_strategy: FetchStrategy,
-    #[serde(default = "default_radio_registries")]
-    pub radio_registries: Vec<RegistryEntry>,
+    /// `None` follows the system default output (desktop only).
+    #[serde(default)]
+    pub output_device: Option<OutputDeviceChoice>,
     #[serde(default)]
     pub prefer_local_lyrics: bool,
     /// Set once the first-run welcome has been shown, so it never reappears.
@@ -1023,7 +1012,7 @@ impl std::fmt::Debug for AppConfig {
             .field("artist_photo_source", &self.artist_photo_source)
             .field("auto_fetch_covers", &self.auto_fetch_covers)
             .field("cover_fetch_strategy", &self.cover_fetch_strategy)
-            .field("radio_registries", &self.radio_registries)
+            .field("output_device", &self.output_device)
             .field("prefer_local_lyrics", &self.prefer_local_lyrics)
             .field("onboarded", &self.onboarded)
             .field("show_quality_column", &self.show_quality_column)
@@ -1211,14 +1200,14 @@ pub fn default_sidebar_order() -> Vec<String> {
     vec![
         "home".to_string(),
         "search".to_string(),
+        "discover".to_string(),
         "library".to_string(),
+        "favorites".to_string(),
         "albums".to_string(),
         "artists".to_string(),
         "playlists".to_string(),
-        "favorites".to_string(),
-        "radio".to_string(),
-        "activity".to_string(),
-        "ytdlp".to_string(),
+        "podcasts-title".to_string(),
+        "audiobooks-title".to_string(),
     ]
 }
 
@@ -1330,7 +1319,7 @@ impl Default for AppConfig {
             artist_photo_source: ArtistPhotoSource::AlbumCover,
             auto_fetch_covers: false,
             cover_fetch_strategy: FetchStrategy::default(),
-            radio_registries: default_radio_registries(),
+            output_device: None,
             prefer_local_lyrics: false,
             onboarded: false,
             // port/audio
@@ -1491,20 +1480,6 @@ impl AppConfig {
         self.sidebar_order.retain(|k| all_keys.contains(k));
     }
 
-    pub fn migrate_registry_paths(&mut self) {
-        // Ensure the default registry entry is always present
-        if !self.radio_registries.iter().any(|r| r.is_default) {
-            self.radio_registries.insert(
-                0,
-                RegistryEntry {
-                    url: DEFAULT_REGISTRY_URL.to_string(),
-                    enabled: true,
-                    is_default: true,
-                },
-            );
-        }
-    }
-
     pub fn push_recent(&mut self, id: String, server: bool) {
         let list = if server {
             &mut self.recently_played_server
@@ -1558,7 +1533,6 @@ impl AppConfig {
                 Ok(mut config) => {
                     config.migrate_home_sections();
                     config.migrate_sidebar_order();
-                    config.migrate_registry_paths();
                     config.migrate_servers();
                     config.sanitize_lyrics_offsets();
                     config.sanitize_ranges();

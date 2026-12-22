@@ -15,7 +15,6 @@ artist = Előadó
 home = Kezdőlap
 search = Keresés
 favorites = Kedvencek
-radio = Rádió
 discover = Felfedezés
 logs = Naplók
 activity = Tevékenység
@@ -401,19 +400,6 @@ lastfm_only = Csak Last.fm
 remove_cover = Borító eltávolítása
 
 # Radio Page
-radio_filter_stations = Állomások szűrése…
-radio_subtitle = Hallgass élő internetes rádióállomásokat
-radio_no_stations_match = Nincs a keresésnek megfelelő állomás
-radio_station_col = Állomás
-radio_description_col = Leírás
-radio_streams_col = Folyamok
-radio_play = Lejátszás
-radio_listen_moe_desc = Anime és koreai popzene, 24/7.
-radio_j1_desc = Aktuális slágerek és klasszikus dalok Japánból.
-radio_doujinstyle_desc = Doujin zene, videojátékok zenéi és még sok más.
-radio_vocaloid_desc = Vocaloid slágerek Japánból. Mindent játszunk!
-radio_asiadreamradio_desc = A J-Pop zene szíve - J-Pop, J-Rock, J-HipHop, J-Jazz, klasszikusok.
-radio_live_stream = Élő adás
 
 auto_check_updates = Frissítések automatikus keresése
 update_available = Elérhető frissítés
@@ -423,16 +409,7 @@ view_release = Kiadás megtekintése
 volume_scroll_step = Hangerő görgetési lépés
 
 # Radio Registries
-radio_registry_url_placeholder = URL vagy helyi útvonal az index.json-hoz
-add_radio_registry = Rádió Regiszter Hozzáadása
-radio_default_registry = Alapértelmezett Regiszter
 
-radio_registry_empty_path = A nyilvántartási útvonal nem lehet üres
-radio_registry_exists = A nyilvántartás már létezik
-radio_registry_import_failed = A nyilvántartás importálása sikertelen: { $error }
-radio_registry_enable_failed = A nyilvántartás engedélyezése sikertelen: { $error }
-radio_registries_active = { $enabled_count }/{ $total } aktív
-radio_registries_empty = Nincsenek nyilvántartások konfigurálva
 offline_downloads = Offline letöltések
 download_quality = Letöltés minősége
 saving = Mentés...
@@ -885,3 +862,10 @@ search_loading = Keresés…
 
 skip_non_music = Zenei videók nem zenei részeinek kihagyása (bevezetők, jelenetek — adat: SponsorBlock)
 ytdlp_skip_non_music = Nem zenei részek kivágása (bevezetők, jelenetek)
+
+output_device = Hangkimenet
+output_system_default = Rendszer alapértelmezése
+output_not_connected = Nincs csatlakoztatva
+output_none_found = Nem található hangkimenet
+output_switch_failed = Nem sikerült hangkimenetet váltani
+search_clear = Keresés törlése

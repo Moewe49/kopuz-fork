@@ -15,7 +15,6 @@ artist = Artist
 home = Home
 search = Search
 favorites = Favorites
-radio = Radio
 discover = Discover
 logs = Logs
 activity = Activity
@@ -428,31 +427,9 @@ artist_photo = Artist Photo
 album_cover = Album Cover
 
 # Radio Page
-radio_filter_stations = Filter stations…
-radio_subtitle = Tune in to live internet radio streams
-radio_no_stations_match = No stations match your search
-radio_station_col = Station
-radio_description_col = Description
-radio_streams_col = Streams
-radio_play = Play
-radio_listen_moe_desc = Anime and Korean pop music, 24/7.
-radio_j1_desc = Current chart hits and classic songs from Japan.
-radio_doujinstyle_desc = Doujin music, video game soundtracks, and more.
-radio_vocaloid_desc = Vocaloid Hits from Japan. We play it all!
-radio_asiadreamradio_desc = The Heart of J-Pop Music - J-Pop, J-Rock, J-HipHop, J-Jazz, Classics.
-radio_live_stream = Live Stream
 
 # Radio Registries
-radio_registry_url_placeholder = URL or local path to index.json
-add_radio_registry = Add Radio Registry
-radio_default_registry = Default Registry
 
-radio_registry_empty_path = Registry path cannot be empty
-radio_registry_exists = Registry already exists
-radio_registry_import_failed = Failed to import registry: { $error }
-radio_registry_enable_failed = Failed to enable registry: { $error }
-radio_registries_active = { $enabled_count }/{ $total } active
-radio_registries_empty = No registries configured
 offline_downloads = Offline Downloads
 download_quality = Download Quality
 download_folder = Download Folder
@@ -880,3 +857,10 @@ search_loading = Searching…
 
 skip_non_music = Skip non-music parts of music videos (intros, skits — data: SponsorBlock)
 ytdlp_skip_non_music = Cut non-music parts (intros, skits)
+
+output_device = Audio output
+output_system_default = System default
+output_not_connected = Not connected
+output_none_found = No audio outputs found
+output_switch_failed = Couldn't switch the audio output
+search_clear = Clear search

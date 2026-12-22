@@ -32,7 +32,7 @@ pub fn Home(
             } else if is_modern {
                 "px-6 pt-4 pb-24 w-full"
             } else {
-                "p-8 space-y-12 pb-32 animate-fade-in w-full"
+                "px-8 pt-4 space-y-12 pb-32 animate-fade-in w-full"
             },
 
             div { class: "flex items-center justify-between mb-4",

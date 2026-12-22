@@ -30,8 +30,6 @@ pub(super) enum NextSource {
     Local,
     /// A server item (`jellyfin:<id>:…`); gapless only when an offline copy exists.
     Server { id: String },
-    /// Live radio: never chained.
-    Radio,
     /// Podcast episode (`podcast:<feed>:<episode>`): resolved to a file or a stream when it
     /// starts, never chained.
     Podcast,
@@ -42,7 +40,6 @@ pub(super) fn classify_source(path: &str) -> NextSource {
     let mut parts = path.split(':');
     let scheme = parts.next().unwrap_or_default().to_ascii_lowercase();
     match scheme.as_str() {
-        "radio" => NextSource::Radio,
         "podcast" => NextSource::Podcast,
         "jellyfin" | "subsonic" | "custom" | "ytmusic" | "soundcloud" => NextSource::Server {
             id: parts.next().unwrap_or("").to_string(),
@@ -212,7 +209,7 @@ impl PlayerController {
         };
 
         let (file, artwork) = match classify_source(path) {
-            NextSource::Radio | NextSource::Podcast => return record(true),
+            NextSource::Podcast => return record(true),
             NextSource::Local => (Some(track.path.clone()), self.album_cover_path(track)),
             NextSource::Server { id } => (
                 self.offline_path_for(&id),
@@ -379,11 +376,6 @@ mod tests {
     }
 
     #[test]
-    fn radio_is_never_chained() {
-        assert_eq!(classify_source("radio:station:stream"), NextSource::Radio);
-    }
-
-    #[test]
     fn gapless_needs_setting_on_crossfade_off_and_no_repeat_one() {
         assert!(gapless_wanted(true, 0, LoopMode::None));
         assert!(gapless_wanted(true, 0, LoopMode::Queue));
@@ -404,7 +396,7 @@ mod tests {
     }
 
     #[test]
-    fn lead_window_ignores_unknown_length_and_radio() {
+    fn lead_window_ignores_unknown_length() {
         assert!(!within_lead(0, 0));
         assert!(!within_lead(u64::MAX, 5));
     }

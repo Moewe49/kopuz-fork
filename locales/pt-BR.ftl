@@ -15,7 +15,6 @@ artist = Artista
 home = Início
 search = Buscar
 favorites = Favoritos
-radio = Rádio
 discover = Descobrir
 logs = Logs
 activity = Atividade
@@ -400,19 +399,6 @@ lastfm_only = Apenas Last.fm
 remove_cover = Remover capa
 
 # Radio Page
-radio_filter_stations = Filtrar estações…
-radio_subtitle = Sintonize estações de rádio na internet ao vivo
-radio_no_stations_match = Nenhuma estação corresponde à sua pesquisa
-radio_station_col = Estação
-radio_description_col = Descrição
-radio_streams_col = Transmissões
-radio_play = Tocar
-radio_listen_moe_desc = Música pop coreana e de anime, 24/7.
-radio_j1_desc = Sucessos atuais e músicas clássicas do Japão.
-radio_doujinstyle_desc = Música doujin, trilhas sonoras de videogames e muito mais.
-radio_vocaloid_desc = Sucessos de Vocaloid do Japão. Tocamos de tudo!
-radio_asiadreamradio_desc = O coração da música J-Pop - J-Pop, J-Rock, J-HipHop, J-Jazz, clássicos.
-radio_live_stream = Transmissão ao vivo
 
 auto_check_updates = Verificar atualizações automaticamente
 update_available = Atualização disponível
@@ -422,16 +408,7 @@ view_release = Ver lançamento
 volume_scroll_step = Passo de rolagem do volume
 
 # Radio Registries
-radio_registry_url_placeholder = URL ou caminho local para index.json
-add_radio_registry = Adicionar Registro de Rádio
-radio_default_registry = Registro Padrão
 
-radio_registry_empty_path = O caminho do registro não pode estar vazio
-radio_registry_exists = O registro já existe
-radio_registry_import_failed = Falha ao importar registro: { $error }
-radio_registry_enable_failed = Falha ao ativar registro: { $error }
-radio_registries_active = { $enabled_count }/{ $total } ativos
-radio_registries_empty = Nenhum registro configurado
 offline_downloads = Downloads Offline
 download_quality = Qualidade do Download
 saving = Salvando...
@@ -881,3 +858,10 @@ search_loading = Pesquisando…
 
 skip_non_music = Pular partes que não são música em videoclipes (intros, esquetes — dados: SponsorBlock)
 ytdlp_skip_non_music = Cortar partes que não são música (intros, esquetes)
+
+output_device = Saída de áudio
+output_system_default = Padrão do sistema
+output_not_connected = Não conectado
+output_none_found = Nenhuma saída de áudio encontrada
+output_switch_failed = Não foi possível trocar a saída de áudio
+search_clear = Limpar pesquisa

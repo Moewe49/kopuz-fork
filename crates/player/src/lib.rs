@@ -4,6 +4,8 @@ pub mod decoder;
 pub mod eq;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod gapless;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod output;
 pub mod player;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod speed;

@@ -105,7 +105,34 @@ impl PersistedQueueState {
             state.current_queue_index = pos.current_queue_index;
             state.progress_secs = pos.progress_secs;
         }
+        state.drop_radio_stations();
         Ok(state)
+    }
+
+    /// Internet radio is gone, but a queue saved by an older version can still hold a
+    /// station (`radio:<station>:<stream>`), which nothing can play any more.
+    fn drop_radio_stations(&mut self) {
+        let is_station = |t: &Track| t.path.to_string_lossy().starts_with("radio:");
+        if !self.queue.iter().any(is_station) {
+            return;
+        }
+        let kept_before = self
+            .queue
+            .iter()
+            .take(self.current_queue_index)
+            .filter(|t| !is_station(t))
+            .count();
+        if self
+            .queue
+            .get(self.current_queue_index)
+            .is_none_or(is_station)
+        {
+            self.progress_secs = 0;
+        }
+        self.queue.retain(|t| !is_station(t));
+        self.current_queue_index = kept_before.min(self.queue.len().saturating_sub(1));
+        // The order indexes the old queue; restoring builds a fresh one.
+        self.shuffle_order.clear();
     }
 
     /// The position part of this state (`None` for an empty queue).
@@ -234,5 +261,21 @@ mod tests {
     #[test]
     fn an_empty_queue_has_no_position() {
         assert_eq!(PersistedQueueState::default().position(), None);
+    }
+
+    #[test]
+    fn saved_radio_stations_are_dropped_and_the_position_follows() {
+        let dir = TempDir::new();
+        let file = dir.queue_file();
+        state(&["a.mp3", "radio:j1:hits", "b.mp3"], 2, 42).save(&file).unwrap();
+        let loaded = PersistedQueueState::load(&file).unwrap();
+        assert_eq!(loaded.queue.len(), 2);
+        assert_eq!(loaded.current_queue_index, 1);
+        assert_eq!(loaded.progress_secs, 42);
+
+        state(&["radio:j1:hits"], 0, 42).save(&file).unwrap();
+        let loaded = PersistedQueueState::load(&file).unwrap();
+        assert!(loaded.queue.is_empty());
+        assert_eq!((loaded.current_queue_index, loaded.progress_secs), (0, 0));
     }
 }

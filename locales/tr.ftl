@@ -15,7 +15,6 @@ artist = Sanatçı
 home = Ana Sayfa
 search = Ara
 favorites = Favoriler
-radio = Radyo
 discover = Keşfet
 logs = Günlükler
 activity = Aktivite
@@ -401,19 +400,6 @@ lastfm_only = Yalnızca Last.fm
 remove_cover = Kapağı kaldır
 
 # Radio Page
-radio_filter_stations = İstasyonları filtrele…
-radio_subtitle = Canlı internet radyo yayınlarını dinleyin
-radio_no_stations_match = Aramanızla eşleşen istasyon yok
-radio_station_col = İstasyon
-radio_description_col = Açıklama
-radio_streams_col = Yayınlar
-radio_play = Oynat
-radio_listen_moe_desc = Anime ve Kore pop müziği, 7/24.
-radio_j1_desc = Japonya'dan güncel liste başı şarkılar ve klasikler.
-radio_doujinstyle_desc = Doujin müziği, video oyunu müzikleri ve daha fazlası.
-radio_vocaloid_desc = Japonya'dan Vocaloid hitleri. Her şeyi çalıyoruz!
-radio_asiadreamradio_desc = J-Pop müziğinin kalbi - J-Pop, J-Rock, J-HipHop, J-Jazz, klasikler.
-radio_live_stream = Canlı Yayın
 
 auto_check_updates = Güncellemeleri otomatik denetle
 update_available = Güncelleme mevcut
@@ -423,16 +409,7 @@ view_release = Sürümü görüntüle
 volume_scroll_step = Ses kaydırma adımı
 
 # Radio Registries
-radio_registry_url_placeholder = index.json için URL veya yerel yol
-add_radio_registry = Radyo Kaydı Ekle
-radio_default_registry = Varsayılan Kayıt
 
-radio_registry_empty_path = Kayıt defteri yolu boş olamaz
-radio_registry_exists = Kayıt defteri zaten var
-radio_registry_import_failed = Kayıt defteri içe aktarılamadı: { $error }
-radio_registry_enable_failed = Kayıt defteri etkinleştirilemedi: { $error }
-radio_registries_active = { $enabled_count }/{ $total } aktif
-radio_registries_empty = Yapılandırılmış kayıt defteri yok
 offline_downloads = Çevrimdışı İndirmeler
 download_quality = İndirme Kalitesi
 saving = Kaydediliyor...
@@ -882,3 +859,10 @@ search_loading = Aranıyor…
 
 skip_non_music = Müzik videolarındaki müzik dışı bölümleri atla (giriş, kısa sketler — veri: SponsorBlock)
 ytdlp_skip_non_music = Müzik dışı bölümleri kes (giriş, sketler)
+
+output_device = Ses çıkışı
+output_system_default = Sistem varsayılanı
+output_not_connected = Bağlı değil
+output_none_found = Ses çıkışı bulunamadı
+output_switch_failed = Ses çıkışı değiştirilemedi
+search_clear = Aramayı temizle
