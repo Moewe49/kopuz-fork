@@ -97,6 +97,9 @@ pub fn OutputDeviceButton(
         let mut open = use_signal(|| false);
         let chosen = use_memo(move || config.read().output_device.clone());
 
+        // The language is loaded after the first render; without this the label stays English.
+        let language = use_memo(move || config.read().language.clone());
+        let _ = language.read();
         let title = i18n::t("output_device");
         let tooltip = match chosen.read().as_ref() {
             Some(c) => format!("{title}: {}", c.name),
