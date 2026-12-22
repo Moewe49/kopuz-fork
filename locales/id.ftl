@@ -15,7 +15,6 @@ artist = Artis
 home = Beranda
 search = Cari
 favorites = Favorit
-radio = Radio
 discover = Temukan
 logs = Log
 activity = Activitas
@@ -400,19 +399,6 @@ lastfm_only = Hanya Last.fm
 remove_cover = Hapus sampul
 
 # Radio Page
-radio_filter_stations = Saring stasiun…
-radio_subtitle = Dengarkan siaran radio internet langsung
-radio_no_stations_match = Tidak ada stasiun yang cocok dengan pencarian Anda
-radio_station_col = Stasiun
-radio_description_col = Deskripsi
-radio_streams_col = Siaran
-radio_play = Putar
-radio_listen_moe_desc = Musik anime dan pop Korea, 24/7.
-radio_j1_desc = Hits tangga lagu saat ini dan lagu klasik dari Jepang.
-radio_doujinstyle_desc = Musik doujin, soundtrack video game, dan banyak lagi.
-radio_vocaloid_desc = Hits Vocaloid dari Jepang. Kami memainkan semuanya!
-radio_asiadreamradio_desc = Jantung musik J-Pop - J-Pop, J-Rock, J-HipHop, J-Jazz, klasik.
-radio_live_stream = Siaran Langsung
 
 auto_check_updates = Periksa pembaruan otomatis
 update_available = Pembaruan tersedia
@@ -422,16 +408,7 @@ view_release = Lihat rilis
 volume_scroll_step = Langkah Gulir Volume
 
 # Radio Registries
-radio_registry_url_placeholder = URL atau jalur lokal ke index.json
-add_radio_registry = Tambah Registri Radio
-radio_default_registry = Registri Default
 
-radio_registry_empty_path = Jalur registri tidak boleh kosong
-radio_registry_exists = Registri sudah ada
-radio_registry_import_failed = Gagal mengimpor registri: { $error }
-radio_registry_enable_failed = Gagal mengaktifkan registri: { $error }
-radio_registries_active = { $enabled_count }/{ $total } aktif
-radio_registries_empty = Tidak ada registri yang dikonfigurasi
 offline_downloads = Unduhan Offline
 download_quality = Kualitas Unduhan
 saving = Menyimpan...
@@ -884,3 +861,10 @@ search_loading = Mencari…
 
 skip_non_music = Lewati bagian non-musik pada video musik (intro, skit — data: SponsorBlock)
 ytdlp_skip_non_music = Potong bagian non-musik (intro, skit)
+
+output_device = Keluaran audio
+output_system_default = Bawaan sistem
+output_not_connected = Tidak terhubung
+output_none_found = Tidak ada keluaran audio
+output_switch_failed = Gagal mengganti keluaran audio
+search_clear = Hapus pencarian

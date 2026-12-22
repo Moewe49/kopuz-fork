@@ -414,6 +414,7 @@ pub fn BottombarModern(
                         }
                     }
                 }
+                crate::output_device::OutputDeviceButton { down: position == PlayerBarPosition::Top }
                 crate::sleep_timer::SleepTimerButton {}
                 button {
                     class: "w-7 h-7 flex items-center justify-center text-slate-500 hover:text-white transition-colors",

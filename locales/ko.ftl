@@ -15,7 +15,6 @@ artist = 아티스트
 home = 홈
 search = 검색
 favorites = 즐겨찾기
-radio = 라디오
 discover = 발견
 logs = 로그
 activity = 활동
@@ -401,19 +400,6 @@ lastfm_only = Last.fm만
 remove_cover = 커버 제거
 
 # Radio Page
-radio_filter_stations = 스테이션 필터링…
-radio_subtitle = 실시간 인터넷 라디오 스트림 듣기
-radio_no_stations_match = 검색과 일치하는 스테이션이 없습니다
-radio_station_col = 스테이션
-radio_description_col = 설명
-radio_streams_col = 스트림
-radio_play = 재생
-radio_listen_moe_desc = 애니메이션 및 한국 팝 음악, 24/7.
-radio_j1_desc = 일본의 최신 차트 히트곡 및 클래식 노래.
-radio_doujinstyle_desc = 동인 음악, 비디오 게임 사운드트랙 등.
-radio_vocaloid_desc = 일본의 보컬로이드 히트곡. 모든 것을 재생합니다!
-radio_asiadreamradio_desc = 제이팝 음악의 중심 - 제이팝, 제이락, 제이힙합, 제이재즈, 클래식.
-radio_live_stream = 라이브 스트림
 
 auto_check_updates = 업데이트 자동 확인
 update_available = 업데이트가 있습니다
@@ -423,16 +409,7 @@ view_release = 릴리스 보기
 volume_scroll_step = 볼륨 스크롤 단계
 
 # Radio Registries
-radio_registry_url_placeholder = index.json의 URL 또는 로컬 경로
-add_radio_registry = 라디오 레지스트리 추가
-radio_default_registry = 기본 레지스트리
 
-radio_registry_empty_path = 레지스트리 경로를 비워둘 수 없습니다
-radio_registry_exists = 레지스트리가 이미 존재합니다
-radio_registry_import_failed = 레지스트리 가져오기 실패: { $error }
-radio_registry_enable_failed = 레지스트리 활성화 실패: { $error }
-radio_registries_active = { $enabled_count }/{ $total }개 활성화됨
-radio_registries_empty = 구성된 레지스트리가 없습니다
 offline_downloads = 오프라인 다운로드
 download_quality = 다운로드 품질
 saving = 저장 중...
@@ -882,3 +859,10 @@ search_loading = 검색 중…
 
 skip_non_music = 뮤직비디오의 비음악 구간(인트로, 스킷 — 데이터: SponsorBlock) 건너뛰기
 ytdlp_skip_non_music = 비음악 구간(인트로, 스킷) 잘라내기
+
+output_device = 오디오 출력
+output_system_default = 시스템 기본값
+output_not_connected = 연결되지 않음
+output_none_found = 오디오 출력을 찾을 수 없습니다
+output_switch_failed = 오디오 출력을 전환할 수 없습니다
+search_clear = 검색 지우기

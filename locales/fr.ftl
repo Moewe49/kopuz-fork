@@ -15,7 +15,6 @@ artist = Artiste
 home = Accueil 
 search = Chercher
 favorites = Favoris
-radio = Radio
 discover = Découvrir
 logs = Logs
 activity = Activité
@@ -402,19 +401,6 @@ artist_photo = Photo de l'artiste
 album_cover = Pochette d'album
 
 # Radio Page
-radio_filter_stations = Filtrer les stations…
-radio_subtitle = Écoutez des stations de radio Internet en direct
-radio_no_stations_match = Aucune station ne correspond à votre recherche
-radio_station_col = Station
-radio_description_col = Description
-radio_streams_col = Flux
-radio_play = Lecture
-radio_listen_moe_desc = Musique d'anime et de pop coréenne, 24/7.
-radio_j1_desc = Succès actuels et chansons classiques du Japon.
-radio_doujinstyle_desc = Musique doujin, bandes originales de jeux vidéo et plus.
-radio_vocaloid_desc = Succès Vocaloid du Japon. Nous jouons de tout !
-radio_asiadreamradio_desc = Le cœur de la musique J-Pop - J-Pop, J-Rock, J-HipHop, J-Jazz, classiques.
-radio_live_stream = Flux en direct
 
 auto_check_updates = Vérifier automatiquement les mises à jour
 update_available = Mise à jour disponible
@@ -424,16 +410,7 @@ view_release = Voir la version
 volume_scroll_step = Pas de défilement du volume
 
 # Radio Registries
-radio_registry_url_placeholder = URL ou chemin local vers index.json
-add_radio_registry = Ajouter un Registre de Radio
-radio_default_registry = Registre par Défaut
 
-radio_registry_empty_path = Le chemin du registre ne peut pas être vide
-radio_registry_exists = Le registre existe déjà
-radio_registry_import_failed = Échec de l"importation du registre : { $error }
-radio_registry_enable_failed = Échec de l"activation du registre : { $error }
-radio_registries_active = { $enabled_count }/{ $total } actifs
-radio_registries_empty = Aucun registre configuré
 offline_downloads = Téléchargements hors ligne
 download_quality = Qualité du téléchargement
 saving = Enregistrement...
@@ -883,3 +860,10 @@ search_loading = Recherche en cours…
 
 skip_non_music = Ignorer les parties non musicales des clips (intros, sketches — données : SponsorBlock)
 ytdlp_skip_non_music = Couper les parties non musicales (intros, sketches)
+
+output_device = Sortie audio
+output_system_default = Sortie par défaut du système
+output_not_connected = Non connecté
+output_none_found = Aucune sortie audio trouvée
+output_switch_failed = Impossible de changer la sortie audio
+search_clear = Effacer la recherche

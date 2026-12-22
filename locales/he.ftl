@@ -15,7 +15,6 @@ artist = אמן
 home = בית
 search = חיפוש
 favorites = מועדפים
-radio = רדיו
 discover = גלה
 logs = יומנים
 activity = פעילות
@@ -401,19 +400,6 @@ lastfm_only = Last.fm בלבד
 remove_cover = הסר עטיפה
 
 # Radio Page
-radio_filter_stations = סנן תחנות…
-radio_subtitle = האזן לתחנות רדיו חיות באינטרנט
-radio_no_stations_match = אין תחנות התואמות לחיפוש שלך
-radio_station_col = תחנה
-radio_description_col = תיאור
-radio_streams_col = זרמים
-radio_play = נגן
-radio_listen_moe_desc = מוזיקת אנימה ופופ קוריאני, 24/7.
-radio_j1_desc = להיטי מצעדים שירים קלאסיים מיפן.
-radio_doujinstyle_desc = מוזיקת דוג'ין, פסקולים של משחקי וידאו ועוד.
-radio_vocaloid_desc = להיטי ווקאלויד מיפן. אנחנו מנגנים הכל!
-radio_asiadreamradio_desc = הלב של מוזיקת ג'יי-פופ - ג'יי-פופ, ג'יי-רוק, ג'יי-היפ הופ, ג'יי-ג'אז, קלאסיקות.
-radio_live_stream = שידור חי
 
 auto_check_updates = בדיקה אוטומטית לעדכונים
 update_available = עדכון זמין
@@ -423,16 +409,7 @@ view_release = הצג גרסה
 volume_scroll_step = צעד גלילת עוצמה
 
 # Radio Registries
-radio_registry_url_placeholder = כתובת URL או נתיב מקומי אל index.json
-add_radio_registry = הוסף רשם רדיו
-radio_default_registry = רשם ברירת מחדל
 
-radio_registry_empty_path = נתיב הרשומה אינו יכול להיות ריק
-radio_registry_exists = הרשומה כבר קיימת
-radio_registry_import_failed = ייבוא הרשומה נכשל: { $error }
-radio_registry_enable_failed = הפעלת הרשומה נכשלה: { $error }
-radio_registries_active = { $enabled_count }/{ $total } פעילים
-radio_registries_empty = לא הוגדרו רשומות
 offline_downloads = הורדות לא מקוונות
 download_quality = איכות הורדה
 saving = שומר...
@@ -882,3 +859,10 @@ search_loading = מחפש…
 
 skip_non_music = דלג על חלקים לא מוזיקליים בסרטוני מוזיקה (פתיחים, סקטצ'ים — נתונים: SponsorBlock)
 ytdlp_skip_non_music = חתוך חלקים לא מוזיקליים (פתיחים, סקטצ'ים)
+
+output_device = פלט שמע
+output_system_default = ברירת המחדל של המערכת
+output_not_connected = לא מחובר
+output_none_found = לא נמצאו התקני פלט שמע
+output_switch_failed = לא ניתן להחליף את פלט השמע
+search_clear = ניקוי החיפוש

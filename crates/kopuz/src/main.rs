@@ -2800,49 +2800,6 @@ fn App() -> Element {
     #[cfg(not(target_arch = "wasm32"))]
     provide_context(presence.clone());
 
-    let mut station_registry = use_signal(radio::registry::StationRegistry::new);
-    provide_context(station_registry);
-
-    let mut last_radio_registry_key = use_signal(|| None::<String>);
-
-    use_effect(move || {
-        if !*initial_load_done.read() {
-            return;
-        }
-
-        let registry_paths: Vec<String> = config
-            .read()
-            .radio_registries
-            .iter()
-            .filter(|r| r.enabled)
-            .map(|r| r.url.clone())
-            .collect();
-
-        let key = registry_paths.join(",");
-        if *last_radio_registry_key.peek() == Some(key.clone()) {
-            return;
-        }
-        last_radio_registry_key.set(Some(key));
-
-        spawn(async move {
-            let mut new_registry = radio::registry::StationRegistry::new();
-            let mut import_count = 0;
-
-            for path in registry_paths {
-                match new_registry.import_registry(&path).await {
-                    Ok(_) => import_count += 1,
-                    Err(e) => tracing::warn!("Failed to import registry from {}: {}", path, e),
-                }
-            }
-
-            station_registry.set(new_registry);
-
-            if import_count > 0 {
-                tracing::info!("Imported {} external radio registries", import_count);
-            }
-        });
-    });
-
     let mut selected_album_id = use_signal(String::new);
     let mut selected_podcast_id = use_signal(|| None::<String>);
     let mut selected_audiobook_id = use_signal(|| None::<String>);
@@ -4288,6 +4245,19 @@ fn App() -> Element {
         }
     });
 
+    // The picked audio output. Runs once the config is loaded and on every change.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    {
+        let output_id = use_memo(move || config.read().output_device.as_ref().map(|d| d.id.clone()));
+        use_effect(move || {
+            let wanted = output_id.read().clone();
+            if let Err(e) = player.write().set_output_device(wanted) {
+                tracing::warn!("[output] switching failed: {e}");
+                components::toast::show_toast(i18n::t("output_switch_failed"));
+            }
+        });
+    }
+
     let reduce_animations = use_memo(move || config.read().reduce_animations);
     let active_source = use_memo(move || config.read().active_source);
 
@@ -4377,7 +4347,19 @@ fn App() -> Element {
                         is_fullscreen.set(!open);
                     }
                     ShortcutAction::CloseFullscreen => is_fullscreen.set(false),
-                    ShortcutAction::FocusSearch => current_route.set(Route::Search),
+                    ShortcutAction::FocusSearch => {
+                        is_fullscreen.set(false);
+                        // The bar is already there on most pages; elsewhere opening the
+                        // search page brings it, and the field is focused once mounted.
+                        let mobile = cfg!(target_os = "android");
+                        if !components::search_bar::shows_search_bar(*current_route.peek(), mobile) {
+                            current_route.set(Route::Search);
+                        }
+                        spawn(async move {
+                            utils::sleep(std::time::Duration::from_millis(50)).await;
+                            components::search_bar::focus_search_input();
+                        });
+                    }
                 }
             },
             if cfg!(any(target_os = "linux", target_os = "windows")) {
@@ -4645,9 +4627,15 @@ fn App() -> Element {
                         current_route.set(Route::Playlists);
                     },
                 }
+                div { class: "flex-1 min-w-0 min-h-0 flex flex-col",
+                if !cfg!(target_os = "android")
+                    && components::search_bar::shows_search_bar(*current_route.read(), false)
+                {
+                    components::search_bar::SearchBar { search_query, current_route }
+                }
                 div {
                     id: "main-scroll-area",
-                    class: if cfg!(target_os = "android") { "flex-1 min-h-0 flex flex-col overflow-hidden relative" } else { "flex-1 overflow-y-auto" },
+                    class: if cfg!(target_os = "android") { "flex-1 min-h-0 flex flex-col overflow-hidden relative" } else { "flex-1 min-h-0 overflow-y-auto" },
                     onscroll: move |evt| {
                         let pos = evt.scroll_top();
                         let route = *current_route.peek();
@@ -4739,6 +4727,12 @@ fn App() -> Element {
                                 }
                             }
                         }
+                    }
+
+                    if cfg!(target_os = "android")
+                        && components::search_bar::shows_search_bar(*current_route.read(), true)
+                    {
+                        components::search_bar::SearchBar { search_query, current_route }
                     }
 
                     div { class: if cfg!(target_os = "android") { "relative flex-1 min-h-0 overflow-y-auto" } else { "contents" },
@@ -5032,11 +5026,6 @@ fn App() -> Element {
                               config: config,
                           }
                         },
-                        Route::Radio => rsx! {
-                            pages::radio::Radio {
-                                config: config,
-                            }
-                        },
                         Route::Podcasts => rsx! {
                             pages::podcasts::PodcastsPage {
                                 config,
@@ -5074,6 +5063,7 @@ fn App() -> Element {
                         Route::ThemeEditor => rsx! { pages::theme_editor::ThemeEditorPage { config } },
                     }
                     }
+                }
                 }
                 Rightbar {
                     library: library,

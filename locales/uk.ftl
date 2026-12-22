@@ -15,7 +15,6 @@ artist = Виконавець
 home = Дім
 search = Пошук
 favorites = Улюблені
-radio = Радіо
 discover = Огляд
 logs = Журнали
 activity = Активність
@@ -401,19 +400,6 @@ lastfm_only = Тільки Last.fm
 remove_cover = Видалити обкладинку
 
 # Radio Page
-radio_filter_stations = Фільтр станцій…
-radio_subtitle = Слухайте прямі трансляції інтернет-радіо
-radio_no_stations_match = Немає станцій, що відповідають вашому запиту
-radio_station_col = Станція
-radio_description_col = Опис
-radio_streams_col = Потоки
-radio_play = Грати
-radio_listen_moe_desc = Аніме та корейська поп-музика, 24/7.
-radio_j1_desc = Сучасні хіти та класичні пісні з Японії.
-radio_doujinstyle_desc = Додзін-музика, саундтреки до відеоігор та інше.
-radio_vocaloid_desc = Вокалоїдні хіти з Японії. Ми граємо все!
-radio_asiadreamradio_desc = Серце Джей-поп музики - Джей-поп, Джей-рок, Джей-хіп-хоп, Джей-джаз, класика.
-radio_live_stream = Прямий ефір
 
 auto_check_updates = Автоматично перевіряти оновлення
 update_available = Доступне оновлення
@@ -423,16 +409,7 @@ view_release = Переглянути реліз
 volume_scroll_step = Крок прокрутки гучності
 
 # Radio Registries
-radio_registry_url_placeholder = URL або локальний шлях до index.json
-add_radio_registry = Додати Реєстр Радіо
-radio_default_registry = Реєстр за Замовчуванням
 
-radio_registry_empty_path = Шлях до реєстру не може бути порожнім
-radio_registry_exists = Реєстр уже існує
-radio_registry_import_failed = Не вдалося імпортувати реєстр: { $error }
-radio_registry_enable_failed = Не вдалося ввімкнути реєстр: { $error }
-radio_registries_active = { $enabled_count }/{ $total } активно
-radio_registries_empty = Реєстри не налаштовані
 offline_downloads = Офлайн-завантаження
 download_quality = Якість завантаження
 saving = Збереження...
@@ -885,3 +862,10 @@ search_loading = Пошук…
 
 skip_non_music = Пропускати немузичні частини музичних відео (інтро, скетчі — дані: SponsorBlock)
 ytdlp_skip_non_music = Вирізати немузичні частини (інтро, скетчі)
+
+output_device = Аудіовихід
+output_system_default = Системний за замовчуванням
+output_not_connected = Не підключено
+output_none_found = Аудіовиходи не знайдено
+output_switch_failed = Не вдалося перемкнути аудіовихід
+search_clear = Очистити пошук

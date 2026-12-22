@@ -15,7 +15,6 @@ artist = Künstler
 home = Start
 search = Suchen
 favorites = Favoriten
-radio = Radio
 discover = Entdecken
 logs = Protokolle
 activity = Aktivität
@@ -421,19 +420,6 @@ lastfm_only = Nur Last.fm
 remove_cover = Cover entfernen
 
 # Radio Page
-radio_filter_stations = Sender filtern…
-radio_subtitle = Hören Sie Live-Internetradio-Streams
-radio_no_stations_match = Keine Sender entsprechen Ihrer Suche
-radio_station_col = Sender
-radio_description_col = Beschreibung
-radio_streams_col = Streams
-radio_play = Abspielen
-radio_listen_moe_desc = Anime und koreanische Popmusik, 24/7.
-radio_j1_desc = Aktuelle Chart-Hits und klassische Lieder aus Japan.
-radio_doujinstyle_desc = Doujin-Musik, Videospiel-Soundtracks und mehr.
-radio_vocaloid_desc = Vocaloid-Hits aus Japan. Wir spielen alles!
-radio_asiadreamradio_desc = Das Herz der J-Pop-Musik - J-Pop, J-Rock, J-HipHop, J-Jazz, Klassiker.
-radio_live_stream = Live-Stream
 
 auto_check_updates = Automatisch nach Updates suchen
 update_available = Update verfügbar
@@ -443,16 +429,7 @@ view_release = Release ansehen
 volume_scroll_step = Lautstärke-Scrollschritt
 
 # Radio Registries
-radio_registry_url_placeholder = URL oder lokaler Pfad zu index.json
-add_radio_registry = Radio-Verzeichnis hinzufügen
-radio_default_registry = Standard-Verzeichnis
 
-radio_registry_empty_path = Registry-Pfad darf nicht leer sein
-radio_registry_exists = Registry existiert bereits
-radio_registry_import_failed = Registry-Import fehlgeschlagen: { $error }
-radio_registry_enable_failed = Registry konnte nicht aktiviert werden: { $error }
-radio_registries_active = { $enabled_count }/{ $total } aktiv
-radio_registries_empty = Keine Registries konfiguriert
 offline_downloads = Offline-Downloads
 download_quality = Download-Qualität
 download_folder = Download-Ordner
@@ -886,3 +863,10 @@ search_loading = Suche läuft…
 
 skip_non_music = Nicht-Musik-Teile in Musikvideos überspringen (Intros, Sketche – Daten: SponsorBlock)
 ytdlp_skip_non_music = Nicht-Musik-Teile herausschneiden (Intros, Sketche)
+
+output_device = Ausgabegerät
+output_system_default = Systemstandard
+output_not_connected = Nicht verbunden
+output_none_found = Keine Ausgabegeräte gefunden
+output_switch_failed = Ausgabegerät konnte nicht gewechselt werden
+search_clear = Suche leeren

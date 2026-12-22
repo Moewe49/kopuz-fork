@@ -1,3 +1,17 @@
+# HANDOFF - Leiste, Suchleiste, Ausgabegeraet, Radio raus (2026-12-22)
+
+Branch `feat/sidebar-search-output`. Vorbild fuer Aufteilung und Funktionen: neue Windows-App von Kopuz-org/kopuz. Das Original steht inzwischen
+unter EUPL 1.2, dieser Fork unter MIT: nur Ideen uebernommen, KEINEN Code kopieren.
+
+- Leiste: Eintraege und Gruppen stehen nur noch in `components/src/sidebar.rs` (`nav_sections`, `nav_tools`), beide Stile lesen von dort. Eigene Reihenfolge gilt je Gruppe.
+- Suchleiste: eine einzige `SearchBar` in `kopuz/src/main.rs` ueber den Seiten. Nicht pro Seite einbauen, sonst geht beim Seitenwechsel der Cursor verloren.
+- Ausgabegeraet: `player/src/output.rs` (Liste, Auswahl), `Player::set_output_device`, UI `components/src/output_device.rs`. Mitten im Titel bleibt das
+  Format des Titels (Windows wandelt um), der naechste Titel oeffnet das Geraet in seinem eigenen Format.
+- Android: nur der Systemdialog (`cmdShowOutputSwitcher`).
+- Internetradio komplett entfernt; Song-Radio/Autoplay ist etwas anderes und bleibt.
+- Offen: Wechsel zwischen zwei echten Geraeten (hier gab es nur eines) und der Android-Dialog auf einem Handy.
+- Lokal liefert ein reiner cargo-Build die CSS-Dateien nicht aus; fuer Bilder von Hand einspielen wie in `scripts/measure/breakdown.py`.
+
 # HANDOFF - W1: WebView-Ressourcen + Tray-Menue (2026-12-22)
 
 Branch `perf/webview-resources` (Basis feat/genre-mixes-light e571132a). Gemessen auf dem Framework-Laptop, Release-exe alt/neu GLEICHZEITIG,

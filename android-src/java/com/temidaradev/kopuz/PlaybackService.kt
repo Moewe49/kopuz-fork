@@ -953,6 +953,57 @@ class PlaybackService : MediaSessionService() {
         }
 
         /**
+         * Opens the system's output switcher (speaker, Bluetooth, cast). Android routes the
+         * audio, an app cannot pick the device itself. Called with the activity.
+         */
+        @JvmStatic
+        fun cmdShowOutputSwitcher(context: Context) {
+            main.post {
+                if (!showMediaOutputPanel(context)) {
+                    // No switcher on this device: Bluetooth settings get closest.
+                    tryStart(context, Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS))
+                }
+            }
+        }
+
+        private fun showMediaOutputPanel(context: Context): Boolean = when {
+            // Android 14+: the public API. By reflection, so the build does not depend on
+            // the compileSdk of the generated project.
+            Build.VERSION.SDK_INT >= 34 -> try {
+                val cls = Class.forName("android.media.MediaRouter2")
+                val router = cls.getMethod("getInstance", Context::class.java).invoke(null, context)
+                cls.getMethod("showSystemOutputSwitcher").invoke(router) == true
+            } catch (e: Exception) {
+                Log.w(TAG, "output switcher: $e")
+                false
+            }
+            // Android 12/13: what androidx.mediarouter sends for the same dialog.
+            Build.VERSION.SDK_INT >= 31 -> {
+                val intent = Intent("com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG")
+                    .setPackage("com.android.systemui")
+                    .putExtra("package_name", context.packageName)
+                val handled = context.packageManager.queryBroadcastReceivers(intent, 0).isNotEmpty()
+                if (handled) context.sendBroadcast(intent)
+                handled
+            }
+            // Android 10/11: a settings panel.
+            Build.VERSION.SDK_INT >= 29 -> tryStart(
+                context,
+                Intent("com.android.settings.panel.action.MEDIA_OUTPUT")
+                    .putExtra("com.android.settings.panel.extra.PACKAGE_NAME", context.packageName),
+            )
+            else -> false
+        }
+
+        private fun tryStart(context: Context, intent: Intent): Boolean = try {
+            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "output switcher: $e")
+            false
+        }
+
+        /**
          * True while the user's intent to play is being served: audio buffering/
          * playing, or the short ended/error handover to Rust (bridge lock held).
          * False when paused, stopped or the service is gone. Main thread only

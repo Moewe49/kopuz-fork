@@ -1,4 +1,4 @@
-use components::search_bar::{SearchBar, SearchSource, SearchSourceState};
+use components::search_bar::{SearchSource, SearchSourceState};
 use components::soundcloud_search::SoundCloudSearchView;
 use config::{AppConfig, MusicSource};
 use dioxus::prelude::*;
@@ -39,11 +39,8 @@ pub fn Search(
 
     rsx! {
         if is_soundcloud {
-            // SoundCloud-only view: render the shared bar (with dropdown) plus
-            // the auto-searching SoundCloud results.
             div {
-                class: "p-8 absolute inset-0 flex flex-col",
-                SearchBar { search_query }
+                class: "px-8 pt-4 absolute inset-0 flex flex-col",
                 SoundCloudSearchView { search_query }
             }
         } else if is_server {

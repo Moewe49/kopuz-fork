@@ -400,6 +400,7 @@ pub fn BottombarNormal(
                 if let Some(bar) = &spoken_bar {
                     crate::spoken_bar::SpeedChip { speed: bar.speed, down: position == PlayerBarPosition::Top }
                 }
+                crate::output_device::OutputDeviceButton { down: position == PlayerBarPosition::Top }
                 crate::sleep_timer::SleepTimerButton {}
                 button {
                     class: "text-slate-400 hover:text-white",

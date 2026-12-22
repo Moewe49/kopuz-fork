@@ -2,114 +2,8 @@ use config::MusicSource;
 #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
 use dioxus::desktop::use_window;
 use dioxus::prelude::*;
-use kopuz_route::Route;
 
-use crate::sidebar::SidebarProps;
-
-#[derive(PartialEq, Clone)]
-struct NavItem {
-    key: &'static str,
-    route: Route,
-    icon: &'static str,
-}
-
-const SECTIONS: &[(&str, &[NavItem])] = &[
-    (
-        "discover",
-        &[
-            NavItem {
-                key: "home",
-                route: Route::Home,
-                icon: "fa-solid fa-house",
-            },
-            NavItem {
-                key: "search",
-                route: Route::Search,
-                icon: "fa-solid fa-magnifying-glass",
-            },
-            NavItem {
-                key: "discover",
-                route: Route::Discover,
-                icon: "fa-solid fa-compass",
-            },
-            NavItem {
-                key: "radio",
-                route: Route::Radio,
-                icon: "fa-solid fa-radio",
-            },
-            NavItem {
-                key: "podcasts-title",
-                route: Route::Podcasts,
-                icon: "fa-solid fa-podcast",
-            },
-            NavItem {
-                key: "audiobooks-title",
-                route: Route::Audiobooks,
-                icon: "fa-solid fa-book-open",
-            },
-        ],
-    ),
-    (
-        "library",
-        &[
-            NavItem {
-                key: "library",
-                route: Route::Library,
-                icon: "fa-solid fa-music",
-            },
-            NavItem {
-                key: "albums",
-                route: Route::Album,
-                icon: "fa-solid fa-record-vinyl",
-            },
-            NavItem {
-                key: "artists",
-                route: Route::Artist,
-                icon: "fa-solid fa-user",
-            },
-            NavItem {
-                key: "favorites",
-                route: Route::Favorites,
-                icon: "fa-solid fa-heart",
-            },
-            NavItem {
-                key: "activity",
-                route: Route::Activity,
-                icon: "fa-solid fa-chart-simple",
-            },
-            NavItem {
-                key: "playlists",
-                route: Route::Playlists,
-                icon: "fa-solid fa-list",
-            },
-        ],
-    ),
-];
-
-#[cfg(all(
-    not(target_arch = "wasm32"),
-    not(target_os = "android"),
-    not(target_os = "ios")
-))]
-const TOOL_ITEMS: &[NavItem] = &[
-    NavItem {
-        key: "ytdlp",
-        route: Route::Ytdlp,
-        icon: "fa-solid fa-download",
-    },
-    NavItem {
-        key: "settings",
-        route: Route::Settings,
-        icon: "fa-solid fa-gear",
-    },
-];
-
-#[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios"))]
-const TOOL_ITEMS: &[NavItem] = &[NavItem {
-    key: "settings",
-    route: Route::Settings,
-    icon: "fa-solid fa-gear",
-}];
+use crate::sidebar::{NavItem, SidebarProps, nav_sections, nav_tools};
 
 #[component]
 pub fn SidebarModern(props: SidebarProps) -> Element {
@@ -154,6 +48,8 @@ pub fn SidebarModern(props: SidebarProps) -> Element {
         *is_collapsed.read()
     };
     let current_route = *props.current_route.read();
+
+    let sections = nav_sections(&config.read());
 
     let root_class = if is_android {
         "h-full flex flex-col shrink-0 select-none relative border-r border-white/10 overflow-hidden transition-all duration-300 ease-out"
@@ -255,21 +151,24 @@ pub fn SidebarModern(props: SidebarProps) -> Element {
             }
 
             div { class: "flex-1 overflow-y-auto overflow-x-hidden py-2",
-                for (section_key, items) in SECTIONS {
-                    div { class: "mb-2",
-                        if !collapsed {
+                for (section_idx, section) in sections.into_iter().enumerate() {
+                    div { key: "{section_idx}", class: "mb-2",
+                        if collapsed && section.title.is_some() {
+                            div { class: "h-px bg-white/10 mx-3 my-2" }
+                        }
+                        if let Some(title) = section.title.filter(|_| !collapsed) {
                             div { class: "px-4 pt-3 pb-1",
                                 span {
                                     class: "text-[10px] font-bold tracking-widest uppercase",
                                     style: "color: rgba(255,255,255,0.25);",
-                                    "{i18n::t(section_key)}"
+                                    "{i18n::t(title)}"
                                 }
                             }
                         }
-                        for item in *items {
+                        for item in section.items {
                             ModernNavItem {
                                 key: "{item.key}",
-                                item: item.clone(),
+                                item,
                                 active: crate::sidebar::route_is_active(current_route, item.route),
                                 collapsed,
                                 onclick: move |_| {
@@ -295,10 +194,10 @@ pub fn SidebarModern(props: SidebarProps) -> Element {
             div {
                 class: "shrink-0 py-2 border-t border-white/5",
                 style: "padding-bottom: max(env(safe-area-inset-bottom), 8px);",
-                for item in TOOL_ITEMS {
+                for item in nav_tools().iter().copied() {
                     ModernNavItem {
                         key: "{item.key}",
-                        item: item.clone(),
+                        item,
                         active: crate::sidebar::route_is_active(current_route, item.route),
                         collapsed,
                         onclick: move |_| {
@@ -332,7 +231,7 @@ fn ModernNavItem(
             } else {
                 "padding: 6px 10px;"
             },
-            title: if collapsed { i18n::t(item.key) } else { String::new() },
+            title: if collapsed { i18n::t(item.label) } else { String::new() },
             onclick: move |evt| onclick.call(evt),
 
             div {
@@ -353,7 +252,7 @@ fn ModernNavItem(
                     } else {
                         "color: rgba(255,255,255,0.7);"
                     },
-                    "{i18n::t(item.key)}"
+                    "{i18n::t(item.label)}"
                 }
             }
         }

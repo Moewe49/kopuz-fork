@@ -23,6 +23,7 @@ pub mod lyrics_view;
 pub mod metadata_modal;
 pub mod mini_player_button;
 pub mod onboarding;
+pub mod output_device;
 pub mod playlist_add;
 pub mod playlist_detail;
 pub mod playlist_menu;

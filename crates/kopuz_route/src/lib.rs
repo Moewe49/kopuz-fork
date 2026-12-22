@@ -14,7 +14,6 @@ pub enum Route {
     Playlists,
     Favorites,
     Activity,
-    Radio,
     /// Podcast subscriptions overview.
     Podcasts,
     /// One podcast (selected feed id lives in the root component, like Album).

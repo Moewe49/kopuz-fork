@@ -15,7 +15,6 @@ artist = Artist
 home = Acasă
 search = Căutare
 favorites = Favorite
-radio = Radio
 discover = Descoperă
 logs = Jurnale
 activity = Activitate
@@ -401,19 +400,6 @@ lastfm_only = Doar Last.fm
 remove_cover = Elimină coperta
 
 # Radio Page
-radio_filter_stations = Filtrează stațiile…
-radio_subtitle = Ascultă posturi de radio online live
-radio_no_stations_match = Niciun post nu corespunde căutării tale
-radio_station_col = Post
-radio_description_col = Descriere
-radio_streams_col = Fluxuri
-radio_play = Redare
-radio_listen_moe_desc = Muzică anime și k-pop, 24/7.
-radio_j1_desc = Hituri actuale și melodii clasice din Japonia.
-radio_doujinstyle_desc = Muzică doujin, coloane sonore de jocuri video și altele.
-radio_vocaloid_desc = Hituri Vocaloid din Japonia. Punem orice!
-radio_asiadreamradio_desc = Inima muzicii J-Pop - J-Pop, J-Rock, J-HipHop, J-Jazz, clasice.
-radio_live_stream = Transmisie în direct
 
 auto_check_updates = Verifică automat actualizările
 update_available = Actualizare disponibilă
@@ -423,16 +409,7 @@ view_release = Vezi lansarea
 volume_scroll_step = Pas de derulare a volumului
 
 # Radio Registries
-radio_registry_url_placeholder = URL sau cale locală către index.json
-add_radio_registry = Adaugă Registru Radio
-radio_default_registry = Registru Implicit
 
-radio_registry_empty_path = Calea registrului nu poate fi goală
-radio_registry_exists = Registrul există deja
-radio_registry_import_failed = Importul registrului a eșuat: { $error }
-radio_registry_enable_failed = Activarea registrului a eșuat: { $error }
-radio_registries_active = { $enabled_count }/{ $total } active
-radio_registries_empty = Niciun registru configurat
 offline_downloads = Descărcări Offline
 download_quality = Calitatea descărcării
 saving = Se salvează...
@@ -885,3 +862,10 @@ search_loading = Se caută…
 
 skip_non_music = Sari peste părțile non-muzicale din videoclipuri (intro-uri, schețe — date: SponsorBlock)
 ytdlp_skip_non_music = Taie părțile non-muzicale (intro-uri, schețe)
+
+output_device = Ieșire audio
+output_system_default = Implicit al sistemului
+output_not_connected = Neconectat
+output_none_found = Nu s-au găsit ieșiri audio
+output_switch_failed = Ieșirea audio nu a putut fi schimbată
+search_clear = Șterge căutarea

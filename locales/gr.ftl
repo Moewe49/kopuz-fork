@@ -15,7 +15,6 @@ artist = Καλλιτέχνης
 home = Αρχική
 search = Αναζήτηση
 favorites = Αγαπημένα
-radio = Ραδιόφωνο
 discover = Ανακάλυψη
 logs = Καταγραφές
 activity = Δραστηριότητες
@@ -401,19 +400,6 @@ lastfm_only = Μόνο Last.fm
 remove_cover = Αφαίρεση εξωφύλλου
 
 # Radio Page
-radio_filter_stations = Φιλτράρισμα σταθμών…
-radio_subtitle = Συντονιστείτε σε ζωντανές ροές διαδικτυακού ραδιοφώνου
-radio_no_stations_match = Κανένας σταθμός δεν ταιριάζει με την αναζήτησή σας
-radio_station_col = Σταθμός
-radio_description_col = Περιγραφή
-radio_streams_col = Ροές
-radio_play = Αναπαραγωγή
-radio_listen_moe_desc = Μουσική anime και κορεατική ποπ, 24/7.
-radio_j1_desc = Τρέχουσες επιτυχίες και κλασικά τραγούδια από την Ιαπωνία.
-radio_doujinstyle_desc = Μουσική doujin, soundtrack βιντεοπαιχνιδιών και πολλά άλλα.
-radio_vocaloid_desc = Επιτυχίες Vocaloid από την Ιαπωνία. Παίζουμε τα πάντα!
-radio_asiadreamradio_desc = Η καρδιά της μουσικής J-Pop - J-Pop, J-Rock, J-HipHop, J-Jazz, κλασικά.
-radio_live_stream = Ζωντανή μετάδοση
 
 auto_check_updates = Αυτόματος έλεγχος ενημερώσεων
 update_available = Διαθέσιμη ενημέρωση
@@ -423,16 +409,7 @@ view_release = Προβολή έκδοσης
 volume_scroll_step = Βήμα κύλισης έντασης
 
 # Radio Registries
-radio_registry_url_placeholder = Διεύθυνση URL ή τοπική διαδρομή για το index.json
-add_radio_registry = Προσθήκη Μητρώου Ραδιοφώνου
-radio_default_registry = Προεπιλεγμένο Μητρώο
 
-radio_registry_empty_path = Η διαδρομή μητρώου δεν μπορεί να είναι κενή
-radio_registry_exists = Το μητρώο υπάρχει ήδη
-radio_registry_import_failed = Αποτυχία εισαγωγής μητρώου: { $error }
-radio_registry_enable_failed = Αποτυχία ενεργοποίησης μητρώου: { $error }
-radio_registries_active = { $enabled_count }/{ $total } ενεργά
-radio_registries_empty = Δεν έχουν ρυθμιστεί μητρώα
 offline_downloads = Λήψεις εκτός σύνδεσης
 download_quality = Ποιότητα λήψης
 saving = Αποθήκευση...
@@ -885,3 +862,10 @@ search_loading = Αναζήτηση…
 
 skip_non_music = Παράλειψη των μη μουσικών τμημάτων των μουσικών βίντεο (εισαγωγές, σκετς — δεδομένα: SponsorBlock)
 ytdlp_skip_non_music = Αποκοπή μη μουσικών τμημάτων (εισαγωγές, σκετς)
+
+output_device = Έξοδος ήχου
+output_system_default = Προεπιλογή συστήματος
+output_not_connected = Μη συνδεδεμένο
+output_none_found = Δεν βρέθηκαν έξοδοι ήχου
+output_switch_failed = Δεν ήταν δυνατή η αλλαγή εξόδου ήχου
+search_clear = Καθαρισμός αναζήτησης

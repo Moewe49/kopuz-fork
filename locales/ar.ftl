@@ -15,7 +15,6 @@ artist = الفنان
 home = الرئيسية
 search = بحث
 favorites = المفضلة
-radio = Radio
 discover = Discover
 logs = السجلات
 activity = النشاط
@@ -401,19 +400,6 @@ lastfm_only = Last.fm فقط
 remove_cover = إزالة الغلاف
 
 # Radio Page
-radio_filter_stations = تصفية المحطات…
-radio_subtitle = استمع إلى محطات الراديو المباشرة عبر الإنترنت
-radio_no_stations_match = لا توجد محطات تطابق بحثك
-radio_station_col = محطة
-radio_description_col = الوصف
-radio_streams_col = البث
-radio_play = تشغيل
-radio_listen_moe_desc = موسيقى الأنمي والبوب الكوري، 24/7.
-radio_j1_desc = أحدث الأغاني الناجحة والأغاني الكلاسيكية من اليابان.
-radio_doujinstyle_desc = موسيقى الدوجين، الموسيقى التصويرية لألعاب الفيديو، والمزيد.
-radio_vocaloid_desc = أغاني فوكالويد من اليابان. نحن نشغل كل شيء!
-radio_asiadreamradio_desc = قلب موسيقى الجي-بوب - جي-بوب، جي-روك، جي-هيب هوب، جي-جاز، الكلاسيكيات.
-radio_live_stream = بث مباشر
 
 auto_check_updates = التحقق التلقائي من التحديثات
 update_available = تحديث متوفر
@@ -423,16 +409,7 @@ view_release = عرض الإصدار
 volume_scroll_step = خطوة تمرير الصوت
 
 # Radio Registries
-radio_registry_url_placeholder = مسار محلي أو رابط لـ index.json
-add_radio_registry = إضافة سجل راديو
-radio_default_registry = السجل الافتراضي
 
-radio_registry_empty_path = لا يمكن أن يكون مسار السجل فارغًا
-radio_registry_exists = السجل موجود بالفعل
-radio_registry_import_failed = فشل استيراد السجل: { $error }
-radio_registry_enable_failed = فشل تمكين السجل: { $error }
-radio_registries_active = { $enabled_count }/{ $total } نشط
-radio_registries_empty = لم يتم تكوين أي سجلات
 offline_downloads = التنزيلات دون اتصال
 download_quality = جودة التنزيل
 saving = جارٍ الحفظ...
@@ -882,3 +859,10 @@ search_loading = جارٍ البحث…
 
 skip_non_music = تخطي الأجزاء غير الموسيقية في مقاطع الفيديو الموسيقية (مقدمات، مشاهد قصيرة — البيانات: SponsorBlock)
 ytdlp_skip_non_music = قص الأجزاء غير الموسيقية (مقدمات، مشاهد قصيرة)
+
+output_device = مخرج الصوت
+output_system_default = افتراضي النظام
+output_not_connected = غير متصل
+output_none_found = لم يتم العثور على مخارج صوت
+output_switch_failed = تعذر تبديل مخرج الصوت
+search_clear = مسح البحث

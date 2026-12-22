@@ -15,7 +15,6 @@ artist = Артист
 home = Главная
 search = Поиск
 favorites = Избранное
-radio = Радио
 discover = Обзор
 logs = Журналы
 activity = Активность
@@ -402,19 +401,6 @@ lastfm_only = Только Last.fm
 remove_cover = Удалить обложку
 
 # Radio Page
-radio_filter_stations = Фильтр станций…
-radio_subtitle = Слушайте прямые трансляции интернет-радио
-radio_no_stations_match = Нет станций, соответствующих вашему запросу
-radio_station_col = Станция
-radio_description_col = Описание
-radio_streams_col = Потоки
-radio_play = Играть
-radio_listen_moe_desc = Аниме и корейская поп-музыка, 24/7.
-radio_j1_desc = Современные хиты и классические песни из Японии.
-radio_doujinstyle_desc = Додзин-музыка, саундтреки к видеоиграм и многое другое.
-radio_vocaloid_desc = Вокалоидные хиты из Японии. Мы играем все!
-radio_asiadreamradio_desc = Сердце Джей-поп музыки - Джей-поп, Джей-рок, Джей-хип-хоп, Джей-джаз, классика.
-radio_live_stream = Прямой эфир
 
 auto_check_updates = Автоматически проверять обновления
 update_available = Доступно обновление
@@ -424,16 +410,7 @@ view_release = Открыть релиз
 volume_scroll_step = Шаг прокрутки громкости
 
 # Radio Registries
-radio_registry_url_placeholder = URL или локальный путь к index.json
-add_radio_registry = Добавить Реестр Радио
-radio_default_registry = Реестр по Умолчанию
 
-radio_registry_empty_path = Путь к реестру не может быть пустым
-radio_registry_exists = Реестр уже существует
-radio_registry_import_failed = Не удалось импортировать реестр: { $error }
-radio_registry_enable_failed = Не удалось включить реестр: { $error }
-radio_registries_active = { $enabled_count }/{ $total } активно
-radio_registries_empty = Реестры не настроены
 offline_downloads = Офлайн-загрузки
 download_quality = Качество загрузки
 saving = Сохранение...
@@ -886,3 +863,10 @@ search_loading = Поиск…
 
 skip_non_music = Пропускать немузыкальные фрагменты клипов (вступления, сценки — данные: SponsorBlock)
 ytdlp_skip_non_music = Вырезать немузыкальные фрагменты (вступления, сценки)
+
+output_device = Аудиовыход
+output_system_default = Системный по умолчанию
+output_not_connected = Не подключено
+output_none_found = Аудиовыходы не найдены
+output_switch_failed = Не удалось переключить аудиовыход
+search_clear = Очистить поиск

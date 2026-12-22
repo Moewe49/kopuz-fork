@@ -13,7 +13,6 @@ members = [
    "crates/discord-presence",
    "crates/scrobble",
    "crates/i18n",
-   "crates/radio",
    "crates/embed",
    "crates/relay",
 ]
@@ -75,7 +74,6 @@ server = { path = "./crates/server" }
 kopuz_route = { path = "./crates/kopuz_route" }
 discord-presence = { path = "./crates/discord-presence" }
 scrobble = { path = "./crates/scrobble" }
-radio = { path = "./crates/radio" }
 # Default features are off on purpose: neither reqwest nor axum should
 # reach a device unless a crate has asked for that half by name.
 relay = { path = "./crates/relay", default-features = false }
@@ -97,8 +95,6 @@ opt-level = "s"
 [profile.release.package.components]
 opt-level = "s"
 [profile.release.package.i18n]
-opt-level = "s"
-[profile.release.package.radio]
 opt-level = "s"
 [profile.release.package.scrobble]
 opt-level = "s"

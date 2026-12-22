@@ -85,7 +85,6 @@ impl PlayerController {
             .next()
             .unwrap_or_default()
             .to_ascii_lowercase();
-        let is_radio_item = scheme.as_str() == "radio";
         let is_soundcloud_item = scheme.as_str() == "soundcloud";
         let is_server_item = matches!(
             scheme.as_str(),
@@ -97,7 +96,7 @@ impl PlayerController {
             return;
         }
 
-        if !(is_server_item || is_radio_item) {
+        if !is_server_item {
             self.play_local_file(req);
             return;
         }
@@ -105,15 +104,13 @@ impl PlayerController {
         let mut parts = path_str.split(':').skip(1);
         let item = StreamItem {
             id: parts.next().unwrap_or("").to_string(),
-            stream_id: parts.next().unwrap_or("").to_string(),
-            is_radio_item,
             is_soundcloud_item,
             podcast: None,
         };
 
         // Check offline cache first
         #[cfg(not(target_arch = "wasm32"))]
-        if is_server_item && self.try_play_offline(&req, &item.id) {
+        if self.try_play_offline(&req, &item.id) {
             return;
         }
 
@@ -424,8 +421,6 @@ impl PlayerController {
         let cover_url = self.spoken_cover_url(&req.track).unwrap_or_default();
         let item = StreamItem {
             id: episode_id,
-            stream_id: String::new(),
-            is_radio_item: false,
             is_soundcloud_item: false,
             podcast: Some(super::stream::PodcastStream {
                 url,

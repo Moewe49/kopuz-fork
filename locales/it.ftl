@@ -15,7 +15,6 @@ artist = Artista
 home = Home
 search = Cerca
 favorites = Preferiti 
-radio = Radio
 discover = Esplora
 logs = Log
 activity = Attività
@@ -402,31 +401,9 @@ artist_photo = Foto dell'artista
 album_cover = Copertina dell'album
 
 # Radio Page
-radio_filter_stations = Filtra stazioni…
-radio_subtitle = Sintonizza trasmissioni radio via internet dal vivo
-radio_no_stations_match = Nessuna stazione radio conforme alle tue ricerche
-radio_station_col = Stazione
-radio_description_col = Descrizione
-radio_streams_col = Trasmissioni
-radio_play = Riproduci
-radio_listen_moe_desc = Musica pop coreana e anime, 24/7.
-radio_j1_desc = Successi attuali e canzoni classiche del Giappone.
-radio_doujinstyle_desc = Musica doujin, colonne sonore di videogiochi e altro.
-radio_vocaloid_desc = Successi Vocaloid giapponesi. Li trasmettiamo tutti!
-radio_asiadreamradio_desc = Il cuore della musica J-Pop - J-Pop, J-Rock, J-HipHop, J-Jazz, classici.
-radio_live_stream = Trasmesso dal vivo
 
 # Radio Registries
-radio_registry_url_placeholder = URL o percorso locale per index.json
-add_radio_registry = Aggiungi Elenco Radio
-radio_default_registry = Elenco Predefinito
 
-radio_registry_empty_path = Il percorso dell'elenco non può essere vuoto
-radio_registry_exists = L'elenco esiste già
-radio_registry_import_failed = Errore nell'importare l'elenco: { $error }
-radio_registry_enable_failed = Errore nell'abilitare l'elenco: { $error }
-radio_registries_active = { $enabled_count }/{ $total } attivi
-radio_registries_empty = Nessun elenco configurato
 offline_downloads = Scaricati senza connessione
 download_quality = Qualità del download
 saving = Salvando...
@@ -876,3 +853,10 @@ search_loading = Ricerca in corso…
 
 skip_non_music = Salta le parti non musicali dei video musicali (intro, sketch — dati: SponsorBlock)
 ytdlp_skip_non_music = Taglia le parti non musicali (intro, sketch)
+
+output_device = Uscita audio
+output_system_default = Predefinita di sistema
+output_not_connected = Non connesso
+output_none_found = Nessuna uscita audio trovata
+output_switch_failed = Impossibile cambiare l'uscita audio
+search_clear = Cancella ricerca

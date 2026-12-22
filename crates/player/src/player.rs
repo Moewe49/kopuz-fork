@@ -90,10 +90,10 @@ const WEB_EQ_BAND_Q: [f32; config::EQ_BAND_COUNT] = [1.41; config::EQ_BAND_COUNT
 #[cfg(not(target_arch = "wasm32"))]
 use crate::eq::Equalizer;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::systemint;
+use crate::{output, systemint};
 use config::{ChannelMode, EqualizerSettings};
 #[cfg(not(target_arch = "wasm32"))]
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::{DeviceTrait, StreamTrait};
 #[cfg(not(target_arch = "wasm32"))]
 use rb::{RB, RbConsumer, RbInspector, RbProducer, SpscRb};
 #[cfg(not(target_arch = "wasm32"))]
@@ -280,6 +280,13 @@ pub struct Player {
     stream_shared: StreamShared,
     /// Set by the cpal error callback of the current stream (device lost or switched).
     stream_broken: Arc<AtomicBool>,
+    /// The output the user picked (cpal device id), or `None` to follow the system.
+    wanted_output: Option<String>,
+    /// Id of the device the current stream was opened on.
+    opened_output: Option<String>,
+    /// The stream runs in another format than its device (switched mid-track); the next
+    /// track goes back to the native one.
+    output_converted: bool,
     active_consumer: Arc<Mutex<Option<Arc<Mutex<rb::Consumer<f32>>>>>>,
     fading_consumer: Arc<Mutex<Option<Arc<Mutex<rb::Consumer<f32>>>>>>,
     crossfade_state: Arc<Mutex<Option<CrossfadeState>>>,
@@ -357,17 +364,6 @@ impl Player {
             let _ = stream.pause();
             self.output_running.store(false, Ordering::Relaxed);
         }
-    }
-
-    /// Default output device plus its preferred stream config.
-    fn open_default_output() -> Result<(cpal::Device, cpal::StreamConfig), String> {
-        let device = cpal::default_host()
-            .default_output_device()
-            .ok_or_else(|| "no output device available".to_string())?;
-        let supported_config = device
-            .default_output_config()
-            .map_err(|e| format!("no default output config: {e}"))?;
-        Ok((device, Self::preferred_stream_config(&supported_config)))
     }
 
     fn build_stream(
@@ -564,27 +560,98 @@ impl Player {
         Ok(stream)
     }
 
-    /// (Re)builds the output stream when it is missing or was flagged broken by the cpal error
-    /// callback. Each stream gets its own flag so a dying old stream cannot poison the new one.
-    /// With `allow_format_change == false` (mid-track resume) a device whose channel count or
-    /// sample rate differs is refused, because the running decoder is bound to the old format.
-    fn ensure_output_stream(&mut self, allow_format_change: bool) -> Result<(), String> {
-        let broken = self.stream_broken.load(Ordering::Acquire);
-        if self._stream.is_some() && !broken {
+    /// Makes sure a working output stream exists on the right device.
+    ///
+    /// `track_change == true` (a new track starts): also moves to the picked output when it
+    /// came back, or to the new system default when that changed since the last track, and
+    /// takes over that device's own format.
+    ///
+    /// `track_change == false` (mid-track resume or recovery): the running decoder is bound
+    /// to the current format, so a replacement device is opened with exactly that format.
+    fn ensure_output_stream(&mut self, track_change: bool) -> Result<(), String> {
+        let usable = self._stream.is_some() && !self.stream_broken.load(Ordering::Acquire);
+        if usable && !track_change {
             return Ok(());
         }
-        let (device, config) = Self::open_default_output()?;
-        if !allow_format_change
-            && self._stream.is_some()
-            && !same_output_format(&config, &self.stream_config)
+        // Already on the picked device: no need to ask the system anything.
+        if usable && !self.output_converted
+            && self.wanted_output.is_some()
+            && self.wanted_output == self.opened_output
         {
-            return Err("new output device has a different format".to_string());
+            return Ok(());
         }
+        let (device, id) = match output::pick_device(self.wanted_output.as_deref()) {
+            Ok(picked) => picked,
+            // The lookup failed but the running stream still works: keep playing on it.
+            Err(_) if usable => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        if usable && !self.output_converted && id.is_some() && id == self.opened_output {
+            return Ok(());
+        }
+        self.open_stream_on(&device, id, track_change || self._stream.is_none())
+    }
+
+    /// Opens a stream on `device` and makes it the current one. On an error the previous
+    /// stream stays in place.
+    ///
+    /// Each stream gets its own "broken" flag so a dying old stream cannot poison the new
+    /// one. With `own_format == false` the current format is kept and the system converts:
+    /// WASAPI shared mode and the ALSA/PipeWire default do, others may refuse.
+    fn open_stream_on(
+        &mut self,
+        device: &cpal::Device,
+        id: Option<String>,
+        own_format: bool,
+    ) -> Result<(), String> {
+        let supported = device
+            .default_output_config()
+            .map_err(|e| format!("no default output config: {e}"))?;
+        let own = Self::preferred_stream_config(&supported);
+        let converted = !own_format && !same_output_format(&own, &self.stream_config);
+        let config = if !converted {
+            own
+        } else {
+            cpal::StreamConfig {
+                buffer_size: cpal::BufferSize::Default,
+                ..self.stream_config.clone()
+            }
+        };
         let new_broken = Arc::new(AtomicBool::new(false));
-        let stream = Self::build_stream(&device, &config, &self.stream_shared, new_broken.clone())?;
+        let stream = Self::build_stream(device, &config, &self.stream_shared, new_broken.clone())?;
         self.stream_config = config;
         self.stream_broken = new_broken;
+        self.opened_output = id;
+        self.output_converted = converted;
         self._stream = Some(stream);
+        Ok(())
+    }
+
+    /// Picks the output device: a [`output::OutputDevice::id`], or `None` for the system
+    /// default. A playing or paused track moves over at once and keeps its position; while
+    /// idle the choice takes effect with the next track.
+    ///
+    /// A device that is not connected plays through the system default until a track starts
+    /// after it came back. On an error the old output keeps playing and the choice is tried
+    /// again with the next track.
+    pub fn set_output_device(&mut self, wanted: Option<String>) -> Result<(), String> {
+        if self.wanted_output == wanted {
+            return Ok(());
+        }
+        self.wanted_output = wanted;
+        if self._stream.is_none() {
+            return Ok(());
+        }
+        let (device, id) = output::pick_device(self.wanted_output.as_deref())?;
+        let broken = self.stream_broken.load(Ordering::Acquire);
+        if !broken && id.is_some() && id == self.opened_output {
+            return Ok(());
+        }
+        let was_running = self.output_running.load(Ordering::Relaxed);
+        self.open_stream_on(&device, id, false)?;
+        if was_running {
+            self.play_output_stream();
+        }
         Ok(())
     }
 
@@ -638,6 +705,9 @@ impl Player {
             _stream: None,
             stream_shared,
             stream_broken,
+            wanted_output: None,
+            opened_output: None,
+            output_converted: false,
             active_consumer,
             fading_consumer,
             crossfade_state,
@@ -3056,5 +3126,33 @@ mod metadata_refresh_tests {
             refreshed_duration(Duration::ZERO, Duration::ZERO),
             Duration::ZERO
         );
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod output_switch_tests {
+    use super::*;
+
+    /// Needs an audio device: `cargo test -p player -- --ignored mid_track_switch`.
+    #[test]
+    #[ignore = "needs a real audio output"]
+    fn mid_track_switch_keeps_the_format_until_the_next_track() {
+        let (device, id) = crate::output::pick_device(None).unwrap();
+        let native = device.default_output_config().unwrap().sample_rate();
+        let running = if native == 44_100 { 48_000 } else { 44_100 };
+
+        let mut player = Player::new();
+        player.stream_config.sample_rate = running;
+        player.open_stream_on(&device, id, false).unwrap();
+        assert_eq!(player.stream_config.sample_rate, running);
+        assert!(player.output_converted);
+        // The device really consumes audio in the converted format.
+        player.play_output_stream();
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!player.stream_broken.load(Ordering::Acquire));
+
+        player.ensure_output_stream(true).unwrap();
+        assert_eq!(player.stream_config.sample_rate, native);
+        assert!(!player.output_converted);
     }
 }

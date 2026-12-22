@@ -1154,6 +1154,20 @@ pub fn exo_set_crossfade(ms: i32) {
     });
 }
 
+/// Opens the system's output switcher (speaker, Bluetooth, cast) for our media session.
+pub fn show_output_switcher() {
+    call_playback_service(|env, class| {
+        let activity = activity_obj();
+        env.call_static_method(
+            class,
+            "cmdShowOutputSwitcher",
+            "(Landroid/content/Context;)V",
+            &[JValue::Object(&activity)],
+        )?
+        .v()
+    });
+}
+
 /// Make ExoPlayer pause at the end of each media item (end-of-track sleep timer).
 pub fn exo_set_pause_at_end(enabled: bool) {
     call_playback_service(|env, class| {

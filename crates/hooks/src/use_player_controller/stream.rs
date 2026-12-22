@@ -1,4 +1,4 @@
-//! Playing a track that has to be fetched over the network: internet radio and the
+//! Playing a track that has to be fetched over the network: the
 //! Jellyfin / Subsonic / YouTube Music / SoundCloud backends.
 //!
 //! Resolving is split in two. [`PlayerController::resolve_stream_source`] runs
@@ -26,11 +26,9 @@ use utils::range_source::ReResolver;
 #[cfg(target_arch = "wasm32")]
 use std::time::Duration;
 
-/// What the queue entry's path (`scheme:id[:stream_id]`) says about the stream.
+/// What the queue entry's path (`scheme:id`) says about the stream.
 pub(super) struct StreamItem {
     pub(super) id: String,
-    pub(super) stream_id: String,
-    pub(super) is_radio_item: bool,
     pub(super) is_soundcloud_item: bool,
     /// Set for a podcast episode that is streamed (not downloaded).
     pub(super) podcast: Option<PodcastStream>,
@@ -60,7 +58,7 @@ struct ResolvedStream {
 }
 
 impl PlayerController {
-    /// Starts a radio / server track: resolve its URL, show it as loading, and spawn the
+    /// Starts a server track: resolve its URL, show it as loading, and spawn the
     /// task that opens and plays it.
     pub(super) fn play_stream(&mut self, req: PlayRequest, item: StreamItem) {
         let Some((stream_url, cover_url)) = self.resolve_stream_source(&req, &item) else {
@@ -92,13 +90,6 @@ impl PlayerController {
     ) -> Option<(String, String)> {
         if let Some(podcast) = &item.podcast {
             Some((podcast.url.clone(), podcast.cover_url.clone()))
-        } else if item.is_radio_item {
-            self.station_registry
-                .read()
-                .get(&item.id)
-                .and_then(|s| s.streams.iter().find(|st| st.id == item.stream_id))
-                .map(|s| s.url.clone())
-                .map(|stream_url| (stream_url, String::new()))
         } else if item.is_soundcloud_item {
             // SoundCloud resolves through yt-dlp asynchronously
             // (like YT), independent of any active server. The
@@ -202,7 +193,6 @@ impl PlayerController {
         phys_idx: Option<usize>,
     ) {
         let mut ctrl = *self;
-        let is_radio_path = req.track.path.to_string_lossy().starts_with("radio:");
         let podcast_hint = item.podcast.as_ref().map(|p| p.extension);
 
         spawn(async move {
@@ -226,7 +216,7 @@ impl PlayerController {
                 return;
             }
             let Some(opened) =
-                open_stream_source(url, is_radio_path, format, user_agent, reresolve, podcast_hint)
+                open_stream_source(url, format, user_agent, reresolve, podcast_hint)
                     .await
             else {
                 // A stale open failure must not clear the newer track's loading state.
@@ -242,7 +232,6 @@ impl PlayerController {
                     opened,
                     duration_secs,
                     &cover_url,
-                    is_radio_path,
                 );
             }
         });
@@ -440,8 +429,8 @@ impl PlayerController {
         }
     }
 
-    /// Success tail of a stream start: engine hand-off, UI state, radio now-playing
-    /// metadata, and (for non-radio tracks) scrobbling + OS artwork.
+    /// Success tail of a stream start: engine hand-off, UI state, scrobbling
+    /// and OS artwork.
     fn start_stream_playback(
         &mut self,
         req: &PlayRequest,
@@ -449,7 +438,6 @@ impl PlayerController {
         opened: OpenedSource,
         duration_secs: u64,
         cover_url: &str,
-        is_radio_path: bool,
     ) {
         let meta = req.now_playing_meta(duration_secs, Some(cover_url.to_string()));
         if let Err(e) = self.engine_play(req, opened, meta) {
@@ -465,49 +453,19 @@ impl PlayerController {
         self.is_playing.set(true);
         self.skip_in_progress.set(false);
 
-        self.start_radio_metadata(item, is_radio_path);
-        // Don't scrobble if the track is a radio item or a podcast episode
-        if !is_radio_path {
-            if item.podcast.is_none() {
-                spawn(scrobbling::scrobble_server_track(
-                    self.config,
-                    self.play_generation,
-                    req.track.clone(),
-                    item.id.clone(),
-                    req.current_gen,
-                ));
-            }
-            if !cover_url.is_empty() {
-                self.spawn_cover_artwork_refresh(req, cover_url, duration_secs);
-            }
+        // Podcast episodes are not scrobbled.
+        if item.podcast.is_none() {
+            spawn(scrobbling::scrobble_server_track(
+                self.config,
+                self.play_generation,
+                req.track.clone(),
+                item.id.clone(),
+                req.current_gen,
+            ));
         }
-    }
-
-    /// Replaces the previous radio metadata task: radio streams carry no tags, so a
-    /// provider pushes now-playing info into the UI signals for as long as it plays.
-    fn start_radio_metadata(&mut self, item: &StreamItem, is_radio_path: bool) {
-        self.cancel_radio_task();
-        if !is_radio_path {
-            return;
+        if !cover_url.is_empty() {
+            self.spawn_cover_artwork_refresh(req, cover_url, duration_secs);
         }
-        let Some(provider) = self.station_registry.read().create_provider(&item.id) else {
-            tracing::warn!("[radio] No metadata provider for station: {}", item.id);
-            return;
-        };
-        let mut ctrl = *self;
-        let stream_id = item.stream_id.clone();
-        let task = spawn(async move {
-            use radio::provider::RadioMetadataProvider;
-            let mut rx = provider.start(&stream_id);
-            while let Some(meta) = rx.recv().await {
-                ctrl.current_song_title.set(meta.title.clone());
-                ctrl.current_song_artist.set(meta.artist.clone());
-                ctrl.current_song_album.set(meta.station.clone());
-                ctrl.current_song_cover_url
-                    .set(meta.cover_url.unwrap_or_default());
-            }
-        });
-        self.radio_task.set(Some(task));
     }
 
     /// Downloads the remote cover to a temp file and swaps it into the OS now-playing
@@ -577,14 +535,13 @@ fn youtube_reresolver(video_id: &str, cookies: String) -> ReResolver {
 #[cfg(not(target_arch = "wasm32"))]
 async fn open_stream_source(
     url: String,
-    is_radio: bool,
     format: Option<AudioFormat>,
     user_agent: Option<String>,
     reresolve: Option<ReResolver>,
     podcast: Option<Option<&'static str>>,
 ) -> Option<OpenedSource> {
     let open = tokio::task::spawn_blocking(move || {
-        open_stream_blocking(url, is_radio, format, user_agent, reresolve, podcast)
+        open_stream_blocking(url, format, user_agent, reresolve, podcast)
     });
     // A half-dead connection (sleep, network change) must not leave the
     // player in the loading state forever.
@@ -597,16 +554,12 @@ async fn open_stream_source(
 #[cfg(not(target_arch = "wasm32"))]
 fn open_stream_blocking(
     url: String,
-    is_radio: bool,
     format: Option<AudioFormat>,
     user_agent: Option<String>,
     reresolve: Option<ReResolver>,
     podcast: Option<Option<&'static str>>,
 ) -> std::io::Result<OpenedSource> {
-    if is_radio {
-        let stream = utils::stream_buffer::StreamBuffer::with_user_agent(url, true, user_agent);
-        Ok(decoder::from_stream_with_hint(stream, "ogg"))
-    } else if let Some(extension) = podcast {
+    if let Some(extension) = podcast {
         // Podcast episode: seekable HTTP ranges (resume position, skip buttons). Hosts
         // without Range support fall back to the linear reader below.
         match utils::range_source::RangeStreamSource::new(url.clone(), user_agent.clone(), None) {
@@ -704,7 +657,7 @@ impl PlayerController {
             ctrl.is_playing.set(started);
             ctrl.skip_in_progress.set(false);
 
-            if started && !item.is_radio_item && item.podcast.is_none() {
+            if started && item.podcast.is_none() {
                 spawn(scrobbling::scrobble_server_track(
                     ctrl.config,
                     ctrl.play_generation,

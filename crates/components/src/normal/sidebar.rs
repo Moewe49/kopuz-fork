@@ -2,223 +2,8 @@ use config::MusicSource;
 #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
 use dioxus::desktop::use_window;
 use dioxus::prelude::*;
-use kopuz_route::Route;
 
-use crate::sidebar::SidebarProps;
-
-#[derive(PartialEq, Clone)]
-struct SidebarItem {
-    key: &'static str,
-    route: Route,
-    icon: &'static str,
-}
-
-#[cfg(all(
-    not(target_arch = "wasm32"),
-    not(target_os = "android"),
-    not(target_os = "ios")
-))]
-const TOP_MENU: &[SidebarItem] = &[
-    SidebarItem {
-        key: "home",
-        route: Route::Home,
-        icon: "fa-solid fa-house",
-    },
-    SidebarItem {
-        key: "search",
-        route: Route::Search,
-        icon: "fa-solid fa-magnifying-glass",
-    },
-    SidebarItem {
-        key: "discover",
-        route: Route::Discover,
-        icon: "fa-solid fa-compass",
-    },
-    SidebarItem {
-        key: "library",
-        route: Route::Library,
-        icon: "fa-solid fa-book",
-    },
-    SidebarItem {
-        key: "albums",
-        route: Route::Album,
-        icon: "fa-solid fa-music",
-    },
-    SidebarItem {
-        key: "artists",
-        route: Route::Artist,
-        icon: "fa-solid fa-user",
-    },
-    SidebarItem {
-        key: "playlists",
-        route: Route::Playlists,
-        icon: "fa-solid fa-list",
-    },
-    SidebarItem {
-        key: "favorites",
-        route: Route::Favorites,
-        icon: "fa-solid fa-heart",
-    },
-    SidebarItem {
-        key: "radio",
-        route: Route::Radio,
-        icon: "fa-solid fa-radio",
-    },
-    SidebarItem {
-        key: "podcasts-title",
-        route: Route::Podcasts,
-        icon: "fa-solid fa-podcast",
-    },
-    SidebarItem {
-        key: "audiobooks-title",
-        route: Route::Audiobooks,
-        icon: "fa-solid fa-book-open",
-    },
-    SidebarItem {
-        key: "activity",
-        route: Route::Activity,
-        icon: "fa-solid fa-chart-simple",
-    },
-    SidebarItem {
-        key: "ytdlp",
-        route: Route::Ytdlp,
-        icon: "fa-solid fa-download",
-    },
-];
-
-#[cfg(any(target_os = "android", target_os = "ios"))]
-const TOP_MENU: &[SidebarItem] = &[
-    SidebarItem {
-        key: "home",
-        route: Route::Home,
-        icon: "fa-solid fa-house",
-    },
-    SidebarItem {
-        key: "search",
-        route: Route::Search,
-        icon: "fa-solid fa-magnifying-glass",
-    },
-    SidebarItem {
-        key: "discover",
-        route: Route::Discover,
-        icon: "fa-solid fa-compass",
-    },
-    SidebarItem {
-        key: "library",
-        route: Route::Library,
-        icon: "fa-solid fa-book",
-    },
-    SidebarItem {
-        key: "albums",
-        route: Route::Album,
-        icon: "fa-solid fa-music",
-    },
-    SidebarItem {
-        key: "artists",
-        route: Route::Artist,
-        icon: "fa-solid fa-user",
-    },
-    SidebarItem {
-        key: "playlists",
-        route: Route::Playlists,
-        icon: "fa-solid fa-list",
-    },
-    SidebarItem {
-        key: "favorites",
-        route: Route::Favorites,
-        icon: "fa-solid fa-heart",
-    },
-    SidebarItem {
-        key: "radio",
-        route: Route::Radio,
-        icon: "fa-solid fa-radio",
-    },
-    SidebarItem {
-        key: "podcasts-title",
-        route: Route::Podcasts,
-        icon: "fa-solid fa-podcast",
-    },
-    SidebarItem {
-        key: "audiobooks-title",
-        route: Route::Audiobooks,
-        icon: "fa-solid fa-book-open",
-    },
-    SidebarItem {
-        key: "activity",
-        route: Route::Activity,
-        icon: "fa-solid fa-chart-simple",
-    },
-];
-
-#[cfg(target_arch = "wasm32")]
-const TOP_MENU: &[SidebarItem] = &[
-    SidebarItem {
-        key: "home",
-        route: Route::Home,
-        icon: "fa-solid fa-house",
-    },
-    SidebarItem {
-        key: "search",
-        route: Route::Search,
-        icon: "fa-solid fa-magnifying-glass",
-    },
-    SidebarItem {
-        key: "discover",
-        route: Route::Discover,
-        icon: "fa-solid fa-compass",
-    },
-    SidebarItem {
-        key: "library",
-        route: Route::Library,
-        icon: "fa-solid fa-book",
-    },
-    SidebarItem {
-        key: "albums",
-        route: Route::Album,
-        icon: "fa-solid fa-music",
-    },
-    SidebarItem {
-        key: "artists",
-        route: Route::Artist,
-        icon: "fa-solid fa-user",
-    },
-    SidebarItem {
-        key: "playlists",
-        route: Route::Playlists,
-        icon: "fa-solid fa-list",
-    },
-    SidebarItem {
-        key: "favorites",
-        route: Route::Favorites,
-        icon: "fa-solid fa-heart",
-    },
-    SidebarItem {
-        key: "radio",
-        route: Route::Radio,
-        icon: "fa-solid fa-radio",
-    },
-    SidebarItem {
-        key: "podcasts-title",
-        route: Route::Podcasts,
-        icon: "fa-solid fa-podcast",
-    },
-    SidebarItem {
-        key: "audiobooks-title",
-        route: Route::Audiobooks,
-        icon: "fa-solid fa-book-open",
-    },
-    SidebarItem {
-        key: "activity",
-        route: Route::Activity,
-        icon: "fa-solid fa-chart-simple",
-    },
-];
-
-const BOTTOM_MENU: &[SidebarItem] = &[SidebarItem {
-    key: "settings",
-    route: Route::Settings,
-    icon: "fa-solid fa-gear",
-}];
+use crate::sidebar::{NavItem, SidebarProps, nav_sections, nav_tools, swapped_order};
 
 #[component]
 pub fn SidebarNormal(props: SidebarProps) -> Element {
@@ -284,22 +69,7 @@ pub fn SidebarNormal(props: SidebarProps) -> Element {
         (true, true) => "right: calc(50% + 2px); width: calc(50% - 4px);",
     };
 
-    let ordered_items: Vec<SidebarItem> = {
-        let order = config.read().sidebar_order.clone();
-        let mut items: Vec<SidebarItem> = order
-            .iter()
-            .filter_map(|key| TOP_MENU.iter().find(|item| item.key == key).cloned())
-            .collect();
-        for item in TOP_MENU {
-            if !order.iter().any(|k| k == item.key) {
-                items.push(item.clone());
-            }
-        }
-        items
-    };
-
-    let _item_count = ordered_items.len();
-    let order_len = config.read().sidebar_order.len();
+    let sections = nav_sections(&config.read());
 
     let root_class = if is_android {
         "h-full bg-[#0a0a0a]/97 text-slate-400 flex flex-col flex-shrink-0 select-none relative border-r border-white/10 overflow-hidden transition-all duration-300 ease-out".to_string()
@@ -399,34 +169,38 @@ pub fn SidebarNormal(props: SidebarProps) -> Element {
                 }
 
                 nav {
-                    class: "flex-1 px-3 space-y-1",
-                    for (idx, item) in ordered_items.into_iter().enumerate() {
-                        SidebarLink {
-                            key: "{item.key}",
-                            item: item.clone(),
-                            collapsed: is_collapsed,
-                            active: crate::sidebar::route_is_active(*props.current_route.read(), item.route),
-                            is_rtl,
-                            can_move_up: idx > 0 && idx < order_len,
-                            can_move_down: idx + 1 < order_len,
-                            onclick: move |_| {
-                                props.on_navigate.call(item.route);
-                                if is_android { mobile_collapsed.set(true); }
-                            },
-                            on_move_up: move |_| {
-                                let mut order = config.peek().sidebar_order.clone();
-                                if idx > 0 {
-                                    order.swap(idx, idx - 1);
-                                    config.write().sidebar_order = order;
+                    class: "flex-1 px-3 pb-3",
+                    for (section_idx, section) in sections.into_iter().enumerate() {
+                        div { key: "{section_idx}", class: "space-y-0.5",
+                            if let Some(title) = section.title {
+                                if *is_collapsed.read() {
+                                    div { class: "h-px bg-white/10 mx-3 my-3" }
+                                } else {
+                                    div {
+                                        class: "px-3 pt-5 pb-1.5 text-[11px] font-bold tracking-widest uppercase text-white/35",
+                                        "{i18n::t(title)}"
+                                    }
                                 }
-                            },
-                            on_move_down: move |_| {
-                                let mut order = config.peek().sidebar_order.clone();
-                                if idx + 1 < order.len() {
-                                    order.swap(idx, idx + 1);
-                                    config.write().sidebar_order = order;
+                            }
+                            for (idx, item) in section.items.iter().copied().enumerate() {
+                                SidebarLink {
+                                    key: "{item.key}",
+                                    item,
+                                    collapsed: is_collapsed,
+                                    active: crate::sidebar::route_is_active(*props.current_route.read(), item.route),
+                                    is_rtl,
+                                    move_up: idx.checked_sub(1).map(|i| section.items[i].key),
+                                    move_down: section.items.get(idx + 1).map(|i| i.key),
+                                    onclick: move |_| {
+                                        props.on_navigate.call(item.route);
+                                        if is_android { mobile_collapsed.set(true); }
+                                    },
+                                    on_swap: move |other: &'static str| {
+                                        let order = swapped_order(&config.peek().sidebar_order, item.key, other);
+                                        config.write().sidebar_order = order;
+                                    },
                                 }
-                            },
+                            }
                         }
                     }
                     if !*is_collapsed.read() {
@@ -442,22 +216,19 @@ pub fn SidebarNormal(props: SidebarProps) -> Element {
             }
 
             nav {
-                class: "shrink-0 px-3 pt-2 space-y-1 border-t border-white/5",
+                class: "shrink-0 px-3 pt-2 space-y-0.5 border-t border-white/5",
                 style: "padding-bottom: max(env(safe-area-inset-bottom), 8px);",
-                for item in BOTTOM_MENU {
+                for item in nav_tools().iter().copied() {
                     SidebarLink {
-                        item: item.clone(),
+                        key: "{item.key}",
+                        item,
                         collapsed: is_collapsed,
                         active: crate::sidebar::route_is_active(*props.current_route.read(), item.route),
                         is_rtl,
-                        can_move_up: false,
-                        can_move_down: false,
                         onclick: move |_| {
                             props.on_navigate.call(item.route);
                             if is_android { mobile_collapsed.set(true); }
                         },
-                        on_move_up: move |_| {},
-                        on_move_down: move |_| {},
                     }
                 }
             }
@@ -481,16 +252,23 @@ pub fn SidebarNormal(props: SidebarProps) -> Element {
 
 #[component]
 fn SidebarLink(
-    item: SidebarItem,
+    item: NavItem,
     collapsed: Signal<bool>,
     active: bool,
     is_rtl: bool,
-    can_move_up: bool,
-    can_move_down: bool,
+    /// Neighbours in the same group this entry can trade places with.
+    #[props(default)]
+    move_up: Option<&'static str>,
+    #[props(default)]
+    move_down: Option<&'static str>,
     onclick: EventHandler<MouseEvent>,
-    on_move_up: EventHandler<()>,
-    on_move_down: EventHandler<()>,
+    #[props(default)]
+    on_swap: EventHandler<&'static str>,
 ) -> Element {
+    let can_move_up = move_up.is_some();
+    let can_move_down = move_down.is_some();
+    // Touch targets stay large; a desktop row can be denser so everything fits.
+    let row_padding = if cfg!(target_os = "android") { "py-3" } else { "py-1.5" };
     let is_collapsed = *collapsed.read();
     let alignment_class = if is_collapsed {
         "justify-center"
@@ -518,19 +296,19 @@ fn SidebarLink(
     rsx! {
         div { class: "flex items-center group",
             a {
-                class: "flex flex-1 items-center {alignment_class} relative p-3 rounded-lg transition-all duration-200 cursor-pointer {active_class}",
-                title: if is_collapsed { i18n::t(item.key) } else { String::new() },
+                class: "flex flex-1 items-center {alignment_class} relative {row_padding} rounded-lg transition-all duration-200 cursor-pointer {active_class}",
+                title: if is_collapsed { i18n::t(item.label) } else { String::new() },
                 onclick: move |evt| onclick.call(evt),
 
                 div {
                     class: "flex items-center justify-center w-6 h-6 shrink-0 transition-transform group-active:scale-95",
-                    i { class: "{item.icon} text-lg" }
+                    i { class: "{item.icon} text-base" }
                 }
 
                 if !is_collapsed {
                     span {
-                        class: "ml-4 text-sm font-medium tracking-tight {opacity_class} transition-opacity",
-                        "{i18n::t(item.key)}"
+                        class: "ml-3 text-sm font-medium tracking-tight {opacity_class} transition-opacity",
+                        "{i18n::t(item.label)}"
                     }
                 }
 
@@ -553,7 +331,7 @@ fn SidebarLink(
                         },
                         onclick: move |evt| {
                             evt.stop_propagation();
-                            if can_move_up { on_move_up.call(()); }
+                            if let Some(other) = move_up { on_swap.call(other); }
                         },
                         i { class: "fa-solid fa-chevron-up text-[9px]" }
                     }
@@ -565,7 +343,7 @@ fn SidebarLink(
                         },
                         onclick: move |evt| {
                             evt.stop_propagation();
-                            if can_move_down { on_move_down.call(()); }
+                            if let Some(other) = move_down { on_swap.call(other); }
                         },
                         i { class: "fa-solid fa-chevron-down text-[9px]" }
                     }

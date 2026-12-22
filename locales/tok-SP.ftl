@@ -15,7 +15,6 @@ artist = 󱤑󱥉
 home = 󱥭
 search = 󱥄󱤃
 favorites = 󱥅
-radio = ilo kalama
 discover = lukin sin
 logs = 󱥠󱥡
 activity = 󱥉
@@ -402,19 +401,6 @@ lastfm_only = Last.fm only
 remove_cover = Remove cover
 
 # Radio Page
-radio_filter_stations = o lukin e ilo kalama…
-radio_subtitle = o kute e ilo kalama linja
-radio_no_stations_match = ilo kalama ala li sama wile sina
-radio_station_col = ilo kalama
-radio_description_col = sona
-radio_streams_col = linja kalama
-radio_play = o kalama
-radio_listen_moe_desc = kalama musi pi ma Nijon en ma Kanto.
-radio_j1_desc = kalama musi suli pi ma Nijon.
-radio_doujinstyle_desc = kalama musi pi musi sitelen.
-radio_vocaloid_desc = kalama musi pi ilo kalama.
-radio_asiadreamradio_desc = insa pi kalama musi J-Pop - J-Pop, J-Rock, J-HipHop, J-Jazz, kalama pi tenpo pini.
-radio_live_stream = linja kalama tenpo ni
 
 auto_check_updates = lukin pi sin namako lon tenpo ale
 update_available = sin namako li lon
@@ -424,16 +410,7 @@ view_release = o lukin e lipu pi sin namako
 volume_scroll_step = nasin tawa kalama
 
 # Radio Registries
-radio_registry_url_placeholder = URL anu nasin tawa lipu index.json
-add_radio_registry = o pana e lipu kalama ilo
-radio_default_registry = lipu pi nanpa wan
 
-radio_registry_empty_path = nasin pi lipu ijo li ken ala ala
-radio_registry_exists = lipu ijo li lon pini
-radio_registry_import_failed = kama jo e lipu ijo li pakala: { $error }
-radio_registry_enable_failed = open e lipu ijo li pakala: { $error }
-radio_registries_active = lipu ijo { $enabled_count } tan { $total } li pali
-radio_registries_empty = lipu ijo ala li lon
 offline_downloads = ijo tawa ilo
 download_quality = pona pi ijo tawa ilo
 saving = awen...
@@ -883,3 +860,10 @@ search_loading = li alasa…
 
 skip_non_music = o weka e kon ala pi kalama lon vidio kalama (open, musi nasa) — kepeken SponsorBlock
 ytdlp_skip_non_music = o weka e kon ala pi kalama (open, musi nasa)
+
+output_device = ilo kalama
+output_system_default = ilo kalama pi ilo sona
+output_not_connected = ilo li lon ala
+output_none_found = ilo kalama li lon ala
+output_switch_failed = mi ken ala ante e ilo kalama
+search_clear = o weka e nimi alasa

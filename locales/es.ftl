@@ -15,7 +15,6 @@ artist = Artista
 home = Inicio
 search = Buscar
 favorites = Favoritos
-radio = Radio
 discover = Descubrir
 logs = Logs
 activity = Actividad
@@ -402,19 +401,6 @@ lastfm_only = Solo Last.fm
 remove_cover = Eliminar portada
 
 # Radio Page
-radio_filter_stations = Filtrar estaciones…
-radio_subtitle = Sintoniza transmisiones de radio por internet en vivo
-radio_no_stations_match = Ninguna estación coincide con tu búsqueda
-radio_station_col = Estación
-radio_description_col = Descripción
-radio_streams_col = Transmisiones
-radio_play = Reproducir
-radio_listen_moe_desc = Música pop coreana y anime, 24/7.
-radio_j1_desc = Éxitos actuales y canciones clásicas de Japón.
-radio_doujinstyle_desc = Música doujin, bandas sonoras de videojuegos y más.
-radio_vocaloid_desc = Éxitos de Vocaloid de Japón. ¡Tocamos de todo!
-radio_asiadreamradio_desc = El corazón de la música J-Pop - J-Pop, J-Rock, J-HipHop, J-Jazz, clásicos.
-radio_live_stream = Transmisión en vivo
 
 auto_check_updates = Buscar actualizaciones automáticamente
 update_available = Actualización disponible
@@ -424,16 +410,7 @@ view_release = Ver lanzamiento
 volume_scroll_step = Paso de desplazamiento del volumen
 
 # Radio Registries
-radio_registry_url_placeholder = URL o ruta local a index.json
-add_radio_registry = Añadir Registro de Radio
-radio_default_registry = Registro Predeterminado
 
-radio_registry_empty_path = La ruta del registro no puede estar vacía
-radio_registry_exists = El registro ya existe
-radio_registry_import_failed = Error al importar el registro: { $error }
-radio_registry_enable_failed = Error al habilitar el registro: { $error }
-radio_registries_active = { $enabled_count }/{ $total } activos
-radio_registries_empty = No hay registros configurados
 offline_downloads = Descargas sin conexión
 download_quality = Calidad de descarga
 saving = Guardando...
@@ -883,3 +860,10 @@ search_loading = Buscando…
 
 skip_non_music = Omitir las partes no musicales de los videos musicales (intros, sketches — datos: SponsorBlock)
 ytdlp_skip_non_music = Recortar las partes no musicales (intros, sketches)
+
+output_device = Salida de audio
+output_system_default = Predeterminada del sistema
+output_not_connected = No conectado
+output_none_found = No se encontraron salidas de audio
+output_switch_failed = No se pudo cambiar la salida de audio
+search_clear = Borrar búsqueda

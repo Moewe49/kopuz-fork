@@ -99,8 +99,6 @@ pub struct PlayerController {
     /// The next track the cpal engine was asked to chain gaplessly (see `gapless`).
     gapless_queued: Signal<Option<QueuedGapless>>,
     pub pending_crossfade_ui: Signal<Option<PendingCrossfadeUiState>>,
-    pub radio_task: Signal<Option<dioxus_core::Task>>,
-    pub station_registry: Signal<radio::registry::StationRegistry>,
     /// User-visible playback error. Set when something needs the user's
     /// attention (expired YT cookies, a failed stream resolve, …).
     /// Rendered as a banner by whoever subscribes — currently the
@@ -581,7 +579,6 @@ impl PlayerController {
 
         if rm.now_empty {
             self.play_generation.with_mut(|g| *g += 1);
-            self.cancel_radio_task();
             self.clear_pending_resume();
             self.clear_pending_crossfade_ui();
             self.player.write().stop();
@@ -753,7 +750,6 @@ impl PlayerController {
         // Starting a new track clears the previous track's error banner —
         // otherwise a 403 from a skipped YT track lingers on screen.
         self.playback_error.set(None);
-        self.cancel_radio_task();
 
         // Android: playback runs in the native ExoPlayer service (survives
         // backgrounding); route there and skip the cpal path entirely.
@@ -1227,45 +1223,6 @@ impl PlayerController {
         self.invalidate_gapless();
         self.loop_mode.set(mode);
     }
-    fn cancel_radio_task(&mut self) {
-        if let Some(task) = self.radio_task.take() {
-            task.cancel();
-        }
-    }
-    pub fn play_radio(&mut self, station_id: &str, stream_id: &str) {
-        let path = format!("radio:{}:{}", station_id, stream_id);
-        let track = Track {
-            path: std::path::PathBuf::from(path),
-            album_id: "".to_string(),
-            title: stream_id.to_string(),
-            artist: station_id.to_string(),
-            album: "Live Radio".to_string(),
-            duration: u64::MAX,
-            khz: 0,
-            bitrate: 0,
-            bit_depth: 0,
-            replay_gain: Default::default(),
-            format: String::new(),
-            track_number: None,
-            disc_number: None,
-            musicbrainz_release_id: None,
-            musicbrainz_recording_id: None,
-            musicbrainz_track_id: None,
-            playlist_item_id: None,
-            artists: vec![],
-        };
-
-        let mut q = self.queue.write();
-        q.clear();
-        q.push(track);
-        drop(q);
-
-        self.shuffle_order.set(vec![0]);
-        self.current_queue_index.set(0);
-        self.history.write().clear();
-        self.play_track_no_history_with_transition(0, false);
-    }
-
     pub fn toggle_loop(&mut self) {
         self.invalidate_gapless();
         self.loop_mode.with_mut(|l| *l = l.next());
@@ -1283,7 +1240,6 @@ impl PlayerController {
         // or post a stale error banner / clear is_loading for the new
         // backend's first track.
         self.play_generation.with_mut(|g| *g += 1);
-        self.cancel_radio_task();
         self.player.write().stop_for_transition();
         self.is_playing.set(false);
         self.is_loading.set(false);
@@ -1304,15 +1260,7 @@ impl PlayerController {
         crate::android_exo::pause();
         #[cfg(not(target_os = "android"))]
         {
-            let idx = *self.current_queue_index.peek();
-            let is_radio = self
-                .get_track_at(idx)
-                .is_some_and(|t| t.path.to_string_lossy().starts_with("radio:"));
-            if is_radio {
-                self.player.write().stop_for_transition();
-            } else {
-                self.player.write().pause();
-            }
+            self.player.write().pause();
         }
         self.is_playing.set(false);
     }
@@ -1343,17 +1291,11 @@ impl PlayerController {
     #[cfg(not(target_os = "android"))]
     fn resume_local_engine(&mut self) {
         let idx = *self.current_queue_index.peek();
-        let is_radio = self
-            .get_track_at(idx)
-            .is_some_and(|t| t.path.to_string_lossy().starts_with("radio:"));
-
-        if is_radio || !self.player.peek().can_resume() {
+        if !self.player.peek().can_resume() {
             if let Some(track) = self.get_track_at(idx) {
-                if !is_radio {
-                    let progress_secs =
-                        Self::clamp_resume_secs(&track, *self.current_song_progress.peek());
-                    self.set_pending_resume_for_track(&track, progress_secs);
-                }
+                let progress_secs =
+                    Self::clamp_resume_secs(&track, *self.current_song_progress.peek());
+                self.set_pending_resume_for_track(&track, progress_secs);
                 self.play_track_no_history(idx);
             }
             return;
@@ -1550,8 +1492,6 @@ pub fn use_player_controller(
     let pending_resume = use_signal(|| None::<PendingResumeState>);
     let gapless_queued = use_signal(|| None::<QueuedGapless>);
     let pending_crossfade_ui = use_signal(|| None::<PendingCrossfadeUiState>);
-    let radio_task = use_signal(|| None::<dioxus_core::Task>);
-    let station_registry = use_context::<Signal<radio::registry::StationRegistry>>();
     let playback_error = use_signal(|| None::<String>);
     let spoken = use_context::<crate::use_spoken::SpokenStore>();
     let spoken_paused_at = use_signal(|| None::<u64>);
@@ -1583,8 +1523,6 @@ pub fn use_player_controller(
         pending_resume,
         gapless_queued,
         pending_crossfade_ui,
-        radio_task,
-        station_registry,
         playback_error,
         spoken,
         spoken_paused_at,
