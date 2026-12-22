@@ -20,7 +20,8 @@ use dioxus::desktop::trayicon::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
 };
 use dioxus::desktop::{
-    WindowCloseBehaviour, use_tray_icon_event_handler, use_tray_menu_event_handler,
+    WindowCloseBehaviour, use_muda_event_handler, use_tray_icon_event_handler,
+    use_tray_menu_event_handler,
 };
 use dioxus::prelude::*;
 use hooks::use_player_controller::PlayerController;
@@ -51,6 +52,19 @@ const ID_NEXT: &str = "kopuz.tray.next";
 const ID_PREV: &str = "kopuz.tray.prev";
 const ID_MINI: &str = "kopuz.tray.mini";
 const ID_QUIT: &str = "kopuz.tray.quit";
+
+/// The command behind a tray menu item; `None` for ids that are not ours.
+fn command_for_menu_id(id: &str) -> Option<ShellCommand> {
+    Some(match id {
+        ID_TOGGLE => ShellCommand::ToggleMain,
+        ID_PLAY => ShellCommand::TogglePlay,
+        ID_NEXT => ShellCommand::Next,
+        ID_PREV => ShellCommand::Prev,
+        ID_MINI => ShellCommand::ToggleMini,
+        ID_QUIT => ShellCommand::Quit,
+        _ => return None,
+    })
+}
 
 /// Edge length of the tray icon bitmap; the OS scales it to its own size.
 const TRAY_ICON_PX: u32 = 64;
@@ -269,18 +283,17 @@ pub fn use_desktop_shell(ctrl: PlayerController, config: Signal<AppConfig>) {
         }
     });
 
-    use_tray_menu_event_handler(move |event| {
-        let cmd = match event.id().0.as_str() {
-            ID_TOGGLE => ShellCommand::ToggleMain,
-            ID_PLAY => ShellCommand::TogglePlay,
-            ID_NEXT => ShellCommand::Next,
-            ID_PREV => ShellCommand::Prev,
-            ID_MINI => ShellCommand::ToggleMini,
-            ID_QUIT => ShellCommand::Quit,
-            _ => return,
-        };
-        dispatch.call(cmd);
-    });
+    // tray-icon re-exports muda, and muda keeps only the first event handler set
+    // in the process. Dioxus sets the window menu's first, so tray menu clicks
+    // arrive as `MudaMenuEvent` and its own tray menu hook stays silent. Listen
+    // to both: a click is delivered through exactly one of them.
+    let on_menu = move |id: &str| {
+        if let Some(cmd) = command_for_menu_id(id) {
+            dispatch.call(cmd);
+        }
+    };
+    use_muda_event_handler(move |event| on_menu(event.id().0.as_str()));
+    use_tray_menu_event_handler(move |event| on_menu(event.id().0.as_str()));
 
     // Left click toggles the window. Only the release counts: the press and
     // the release both arrive as `Click` events.
@@ -309,4 +322,25 @@ pub fn use_desktop_shell(ctrl: PlayerController, config: Signal<AppConfig>) {
             dispatch.call(ShellCommand::CloseMini);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_tray_menu_item_has_its_command() {
+        for (id, cmd) in [
+            (ID_TOGGLE, ShellCommand::ToggleMain),
+            (ID_PLAY, ShellCommand::TogglePlay),
+            (ID_NEXT, ShellCommand::Next),
+            (ID_PREV, ShellCommand::Prev),
+            (ID_MINI, ShellCommand::ToggleMini),
+            (ID_QUIT, ShellCommand::Quit),
+        ] {
+            assert_eq!(command_for_menu_id(id), Some(cmd), "{id}");
+        }
+        // The window menu shares the channel; its ids must not trigger anything.
+        assert_eq!(command_for_menu_id("dioxus-toggle-dev-tools"), None);
+    }
 }
