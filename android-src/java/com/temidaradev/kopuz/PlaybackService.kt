@@ -419,13 +419,29 @@ class PlaybackService : MediaSessionService() {
         private var fadeLenMs = 1L
         /** The fader was started silently and is not audible yet; the main player still plays. */
         private var faderStarting = false
+        /** Where the fader's tail starts (main-player item position, ms). */
+        private var faderStartPos = 0L
+        /** When the silent fader was told to play, to measure its audio start-up. */
+        private var faderStartedAt = 0L
         private var fadeOutFrom = 1f
         private var fadeIn = 1f
         private const val FADE_TICK_MS = 50L
         /** Prepare the fader this long before the fade, so its tail is buffered. */
         private const val FADER_PREPARE_LEAD_MS = 5_000L
-        /** Start the (silent) fader this long before its tail begins: covers its audio start-up. */
-        private const val FADER_START_LEAD_MS = 250L
+        /**
+         * Start the (silent) fader this long before the main player reaches its tail, so
+         * the fader's audio start-up is over by the time the two meet. Learned from the
+         * last crossfade (how long the fader really took to become audible), so the swap
+         * neither repeats nor skips a piece of the outgoing song.
+         */
+        @Volatile private var faderStartLeadMs = 200L
+        private const val FADER_LEAD_MIN_MS = 50L
+        private const val FADER_LEAD_MAX_MS = 600L
+        /** The fader counts as audible once its position has moved this far: positions
+         *  advance from the audio output's playback head, i.e. sound really came out. */
+        private const val FADER_AUDIBLE_MS = 40L
+        /** Give up on a fader that never becomes audible: the song then ends normally. */
+        private const val FADER_START_TIMEOUT_MS = 2_000L
 
         @JvmStatic fun cmdSetCrossfade(ms: Int) {
             crossfadeMs = ms.coerceIn(0, 12_000)
@@ -438,6 +454,7 @@ class PlaybackService : MediaSessionService() {
             faderForIndex = -1
             fadeStartedAt = 0L
             faderStarting = false
+            faderStartedAt = 0L
         }
 
         /** Stop a fade (pause, seek, skip, new queue): the main player gets full volume. */
@@ -490,7 +507,20 @@ class PlaybackService : MediaSessionService() {
                 // full volume. Only once the fader's audio is really flowing do we swap:
                 // otherwise the outgoing song would drop out for the fader's start-up time
                 // (a short "pause", then both songs).
-                if (ready0.isPlaying) {
+                // `isPlaying` alone is not enough: it is true as soon as the fader is READY
+                // with playWhenReady, before any sound has left the device. Swapping then
+                // muted the main player into silence (the short "stop" on every crossfade).
+                // The position only advances once audio is really being played out.
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (ready0.isPlaying && ready0.currentPosition >= faderStartPos + FADER_AUDIBLE_MS) {
+                    // Learn the start-up time for the next crossfade.
+                    val took = now - faderStartedAt - FADER_AUDIBLE_MS
+                    faderStartLeadMs = took.coerceIn(FADER_LEAD_MIN_MS, FADER_LEAD_MAX_MS)
+                    android.util.Log.d(
+                        "KopuzCrossfade",
+                        "swap: fader audible after ${took}ms, offset fader-main=" +
+                            "${ready0.currentPosition - p.currentPosition}ms"
+                    )
                     faderStarting = false
                     val tail = (p.duration - ready0.currentPosition).coerceAtLeast(1L)
                     fadeLenMs = minOf(crossfadeMs.toLong(), tail)
@@ -501,6 +531,11 @@ class PlaybackService : MediaSessionService() {
                     crossfadeSwitching = true
                     p.volume = 0f
                     p.seekToNextMediaItem()
+                } else if (now - faderStartedAt > FADER_START_TIMEOUT_MS) {
+                    // Never became audible: no crossfade this time, the song ends normally.
+                    android.util.Log.d("KopuzCrossfade", "fader never became audible; no crossfade")
+                    releaseFader()
+                    faderForIndex = p.currentMediaItemIndex
                 }
                 return
             }
@@ -517,8 +552,9 @@ class PlaybackService : MediaSessionService() {
             if (remaining <= cf + FADER_PREPARE_LEAD_MS && faderForIndex != idx) {
                 releaseFader()
                 val item = p.currentMediaItem ?: return
+                faderStartPos = (dur - cf).coerceAtLeast(0L)
                 fader = newFader(context).apply {
-                    setMediaItem(item, (dur - cf).coerceAtLeast(0L))
+                    setMediaItem(item, faderStartPos)
                     volume = 0f
                     playWhenReady = false
                     prepare()
@@ -527,7 +563,7 @@ class PlaybackService : MediaSessionService() {
                 return
             }
             val ready = fader
-            if (remaining <= cf + FADER_START_LEAD_MS && ready != null && faderForIndex == idx &&
+            if (remaining <= cf + faderStartLeadMs && ready != null && faderForIndex == idx &&
                 ready.playbackState == Player.STATE_READY
             ) {
                 // Already positioned at (duration - crossfade) and buffered: start it
@@ -536,6 +572,7 @@ class PlaybackService : MediaSessionService() {
                 ready.volume = 0f
                 ready.playWhenReady = true
                 faderStarting = true
+                faderStartedAt = android.os.SystemClock.elapsedRealtime()
             }
         }
 
