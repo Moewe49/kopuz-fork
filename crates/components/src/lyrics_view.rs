@@ -189,8 +189,11 @@ pub fn LyricsView(
         let lyrics = lyrics.read().clone();
 
         // scroll to top on lyrics change
+        // and forget the old song's active line: the line nodes are reused by
+        // index, so a new song on the same index would otherwise neither scroll
+        // to it nor prime its words (seen after a track change while hidden)
         let _scroll_to_top = eval(&format!(
-            "document.getElementById('{layout}-lyrics-content')?.scrollTo({{ top: 0, left: 0, behavior: 'smooth' }});"
+            "document.getElementById('{layout}-lyrics-content')?.scrollTo({{ top: 0, left: 0, behavior: 'smooth' }}); window.__{layout}_updateLyrics?.(-1, 0, false);"
         ));
 
         async move {

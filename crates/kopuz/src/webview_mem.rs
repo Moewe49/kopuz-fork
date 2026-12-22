@@ -23,7 +23,7 @@ mod imp {
     use std::time::Instant;
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
-        ICoreWebView2, ICoreWebView2_19, ICoreWebView2Controller, ICoreWebView2Environment,
+        COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC, ICoreWebView2, ICoreWebView2_19, ICoreWebView2Controller, ICoreWebView2Environment,
     };
     use windows_core::Interface;
 
@@ -120,6 +120,15 @@ mod imp {
                 // window's WebView, used on the thread that created it.
                 if let Err(e) = unsafe { main.controller.SetIsVisible(shown) } {
                     tracing::debug!("[webview-mem] SetIsVisible failed: {e}");
+                } else if shown && main.window.is_focused() {
+                    // The window took focus before this ran, while the page was
+                    // still invisible, so WebView2 may not have taken it over:
+                    // keyboard shortcuts would wait for a click.
+                    // SAFETY: as above.
+                    let _ = unsafe {
+                        main.controller
+                            .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC)
+                    };
                 }
             }
         });
