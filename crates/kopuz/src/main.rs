@@ -986,6 +986,12 @@ macro_rules! edit_ack_js {
           }
         }
       }
+      // A hidden page (minimized, tray) draws no frames and clamps timers to
+      // once a second, which would hold back the next song: apply right away.
+      if (document.visibilityState === "hidden") {
+        finish();
+        return;
+      }
       requestAnimationFrame(finish);
       setTimeout(finish, 250);
     };
@@ -5205,6 +5211,16 @@ mod edit_ack_filter_tests {
     fn desktop_head_acks_edits_without_a_frame() {
         assert_installs_edit_ack(EDIT_ACK_FILTER);
         assert!(EDIT_ACK_FILTER.contains("function patch(ip) { kzPatchEditAck(ip); }"));
+    }
+
+    #[test]
+    fn hidden_page_applies_edits_without_waiting_for_frame_or_timer() {
+        for script in [EDIT_ACK_FILTER, ANDROID_INPUT_FILTER] {
+            let hidden = script
+                .find("if (document.visibilityState === \"hidden\") {")
+                .expect("hidden branch");
+            assert!(hidden < script.find("requestAnimationFrame(finish);").unwrap());
+        }
     }
 
     #[test]

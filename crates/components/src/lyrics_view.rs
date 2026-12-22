@@ -150,7 +150,8 @@ pub fn LyricsView(
                     frame = 0;
                     if (!currEl || !currEl.isConnected || !currEl.querySelector('[data-cs]')) return;
                     paintWords(currEl, clockNow());
-                    frame = requestAnimationFrame(tick);
+                    // paused: the clock stands still, so there is nothing to animate
+                    if (clock.playing) frame = requestAnimationFrame(tick);
                 }};
                 window.__{layout}_stopLyrics = () => {{
                     if (frame) cancelAnimationFrame(frame);
@@ -175,7 +176,7 @@ pub fn LyricsView(
                     }}
                     if (nextEl) {{
                         paintWords(nextEl, time);
-                        if (!frame && nextEl.querySelector('[data-cs]')) {{
+                        if (playing && !frame && nextEl.querySelector('[data-cs]')) {{
                             frame = requestAnimationFrame(tick);
                         }}
                     }}
@@ -205,6 +206,13 @@ pub fn LyricsView(
                 let mut last_sent_at = web_time::Instant::now();
 
                 loop {
+                    // Nobody sees the lines while the window is minimized or in
+                    // the tray; the next visible tick scrolls to the current one.
+                    if !utils::ui_visibility::visible() {
+                        last_sent = None;
+                        utils::sleep(std::time::Duration::from_millis(500)).await;
+                        continue;
+                    }
                     // peek: an offset change applies on the next tick without restarting the loop
                     let offset_secs =
                         config.peek().lyrics_offset_for(&track_key.peek()) as f64 / 1000.0;

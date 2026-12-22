@@ -12,6 +12,7 @@ pub mod subsonic_image;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod temp_cover;
 pub mod themes;
+pub mod ui_visibility;
 use std::path::Path;
 use std::sync::Arc;
 
