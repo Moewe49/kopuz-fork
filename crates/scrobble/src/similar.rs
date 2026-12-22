@@ -152,7 +152,10 @@ async fn artist_mbid_once(client: &reqwest::Client, name: &str) -> Lookup {
         .query(&[
             ("query", format!("artist:\"{cleaned}\"").as_str()),
             ("fmt", "json"),
-            ("limit", "1"),
+            // Several candidates, not one: the search ranks a phrase hit inside a
+            // longer name as highly as an exact one ("Tokyo" → "Tokyo Blade",
+            // score 100), so the right artist has to be picked by name below.
+            ("limit", "10"),
         ])
         .header(reqwest::header::USER_AGENT, USER_AGENT)
         .send()
@@ -166,22 +169,62 @@ async fn artist_mbid_once(client: &reqwest::Client, name: &str) -> Lookup {
     let Ok(body) = serde_json::from_str::<serde_json::Value>(&text) else {
         return Lookup::Unavailable;
     };
-    read_mbid(&body)
+    read_mbid(&body, &cleaned)
+}
+
+/// Comparable form of an artist name: lowercase, letters and digits only, so
+/// "DuaLipa" meets "Dua Lipa" and "PinkPantheress" meets "Pink Pantheress".
+fn name_key(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 /// Split out from the request so the three outcomes can be tested without a
 /// network.
-pub fn read_mbid(body: &serde_json::Value) -> Lookup {
+///
+/// Only an artist whose name (or one of its aliases) is the name asked for
+/// counts. Taking the top hit regardless was measured to turn the rapper
+/// "Tokyo" into the metal band "Tokyo Blade" — and its related artists (Iron
+/// Maiden, Ozzy Osbourne, …) into every second track of a hyperpop autoplay.
+/// No match is `NotFound`: one seed artist fewer is far better than a wrong one.
+pub fn read_mbid(body: &serde_json::Value, name: &str) -> Lookup {
     if body.get("error").is_some() {
         return Lookup::Unavailable;
     }
-    match body.pointer("/artists/0/id").and_then(|v| v.as_str()) {
-        Some(id) => Lookup::Found(id.to_string()),
-        // An `artists` array that is present and empty is a real answer;
-        // anything else means the response was not the shape expected.
-        None if body.get("artists").is_some() => Lookup::NotFound,
-        None => Lookup::Unavailable,
+    // An `artists` array that is present is a real answer; anything else
+    // means the response was not the shape expected.
+    let Some(artists) = body.get("artists").and_then(|v| v.as_array()) else {
+        return Lookup::Unavailable;
+    };
+    let want = name_key(name);
+    if want.is_empty() {
+        return Lookup::NotFound;
     }
+    let matches = |a: &serde_json::Value| {
+        let named = a
+            .get("name")
+            .and_then(|v| v.as_str())
+            .is_some_and(|n| name_key(n) == want);
+        let aliased = a
+            .get("aliases")
+            .and_then(|v| v.as_array())
+            .is_some_and(|al| {
+                al.iter().any(|x| {
+                    x.get("name")
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|n| name_key(n) == want)
+                })
+            });
+        named || aliased
+    };
+    artists
+        .iter()
+        .find(|a| matches(a))
+        .and_then(|a| a.get("id").and_then(|v| v.as_str()))
+        .map(|id| Lookup::Found(id.to_string()))
+        .unwrap_or(Lookup::NotFound)
 }
 
 /// Artists commonly listened to alongside this one, strongest first.
@@ -313,20 +356,50 @@ mod tests {
         let busy = serde_json::json!({
             "error": "The MusicBrainz web server is currently busy. Please try again later."
         });
-        assert_eq!(read_mbid(&busy), Lookup::Unavailable);
+        assert_eq!(read_mbid(&busy, "Ariana Grande"), Lookup::Unavailable);
 
         let empty = serde_json::json!({"artists": []});
-        assert_eq!(read_mbid(&empty), Lookup::NotFound);
+        assert_eq!(read_mbid(&empty, "Ariana Grande"), Lookup::NotFound);
 
         let hit = serde_json::json!({"artists": [{"id": "f4fd", "name": "Ariana Grande"}]});
-        assert_eq!(read_mbid(&hit), Lookup::Found("f4fd".into()));
+        assert_eq!(read_mbid(&hit, "Ariana Grande"), Lookup::Found("f4fd".into()));
 
         // A shape nobody expected is not evidence of absence either.
-        assert_eq!(read_mbid(&serde_json::json!({})), Lookup::Unavailable);
+        assert_eq!(read_mbid(&serde_json::json!({}), "x"), Lookup::Unavailable);
         assert_eq!(
-            read_mbid(&serde_json::json!("nonsense")),
+            read_mbid(&serde_json::json!("nonsense"), "x"),
             Lookup::Unavailable
         );
+    }
+
+    /// The measured failure behind metal in a hyperpop autoplay: the search
+    /// ranks "Tokyo Blade" first for "Tokyo". A longer name that merely
+    /// contains the one asked for is not that artist.
+    #[test]
+    fn a_top_hit_with_a_different_name_is_not_the_artist() {
+        let body = serde_json::json!({"artists": [
+            {"id": "blade", "name": "Tokyo Blade", "score": 100},
+            {"id": "club", "name": "Tokyo Police Club", "score": 94},
+        ]});
+        assert_eq!(read_mbid(&body, "Tokyo"), Lookup::NotFound);
+
+        // The exact name further down the list is the one taken.
+        let body = serde_json::json!({"artists": [
+            {"id": "blade", "name": "Tokyo Blade", "score": 100},
+            {"id": "tokyo", "name": "TOKYO", "score": 90},
+        ]});
+        assert_eq!(read_mbid(&body, "Tokyo"), Lookup::Found("tokyo".into()));
+    }
+
+    /// Spacing, case and aliases are not a different artist.
+    #[test]
+    fn spacing_case_and_aliases_still_match() {
+        let body = serde_json::json!({"artists": [{"id": "dl", "name": "Dua Lipa"}]});
+        assert_eq!(read_mbid(&body, "DuaLipa"), Lookup::Found("dl".into()));
+        let body = serde_json::json!({"artists": [
+            {"id": "s", "name": "Slayyyter", "aliases": [{"name": "$layyyter"}]}
+        ]});
+        assert_eq!(read_mbid(&body, "$layyyter"), Lookup::Found("s".into()));
     }
 
     /// A name that reduces to nothing must be answered without a request —

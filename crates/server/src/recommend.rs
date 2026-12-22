@@ -168,6 +168,12 @@ pub async fn from_artist_graph(
             if reader::candidates::reject(&track.title).is_some() {
                 continue;
             }
+            // A search for an artist name also returns other people's uploads
+            // that merely mention it ("Kelly and Ozzy Osbourne…" by a channel
+            // called "ツ"). Only the artist's own tracks were asked for.
+            if !by_artist(&track, artist) {
+                continue;
+            }
             let key = track_key(&track.path);
             if exclude.contains(&key) || !seen.insert(key) {
                 continue;
@@ -177,6 +183,26 @@ pub async fn from_artist_graph(
         }
     }
     out
+}
+
+/// Comparable form of an artist name: lowercase letters and digits only.
+fn name_key(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Whether `track` credits `artist` (alone or as one of several).
+fn by_artist(track: &Track, artist: &str) -> bool {
+    let want = name_key(artist);
+    if want.is_empty() {
+        return false;
+    }
+    std::iter::once(&track.artist)
+        .chain(track.artists.iter())
+        .map(|a| name_key(&scrobble::similar::clean_artist(a)))
+        .any(|k| k.contains(&want))
 }
 
 /// Seed videos for the radio side, spread across the finished queue.
@@ -493,6 +519,18 @@ mod tests {
             assert_eq!(track_key(Path::new(path)), path, "path: {path}");
             assert!(!track_key(Path::new(path)).is_empty());
         }
+    }
+
+    /// A search for "Ozzy Osbourne" returns re-uploads by random channels;
+    /// those are not the artist's tracks. Features and duets still are.
+    #[test]
+    fn only_the_searched_artists_own_tracks_count() {
+        let upload = track("ytmusic:x", "ツ", "Kelly and Ozzy Osbourne - Changes");
+        assert!(!by_artist(&upload, "Ozzy Osbourne"));
+        let own = track("ytmusic:y", "Ozzy Osbourne - Topic", "Crazy Train");
+        assert!(by_artist(&own, "Ozzy Osbourne"));
+        let duet = track("ytmusic:z", "Kelly Osbourne & Ozzy Osbourne", "Changes");
+        assert!(by_artist(&duet, "Ozzy Osbourne"));
     }
 
     /// Both sources have to be reachable early. Appending B after A means a
